@@ -1,0 +1,18 @@
+{
+  "item_id": "5ad5d49886f77455f9731921",
+  "item_name": "Power substation utility cabin key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests access related to Power substation utility cabin. Exact door, container or quest use is unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Power_substation_utility_cabin_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Power"
+}

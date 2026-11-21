@@ -1,0 +1,18 @@
+{
+  "item_id": "591ae8f986f77406f854be45",
+  "item_name": "Yotota car key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests access related to Yotota car. Exact door, container or quest use is unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Yotota_car_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Yotota"
+}

@@ -1,0 +1,21 @@
+{
+  "item_name": "Machinery key",
+  "map": "Customs",
+  "unlocks": "Driver-side door of the orange tanker truck at the construction site",
+  "lock_location": "Construction area, Customs — orange fuel tanker truck, driver's door.",
+  "behind_lock": [
+    "Quest-related truck cabin; no regular loot is documented when Background Check is not active."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Customs: blue jackets in room 205 of the three-story Dorms (documented guaranteed spawn; subject to patches)."
+  ],
+  "notes": [
+    "Used for the Background Check task."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Machinery_key"
+}

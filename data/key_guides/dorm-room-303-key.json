@@ -1,0 +1,25 @@
+{
+  "item_name": "Dorm room 303 key",
+  "map": "Customs",
+  "unlocks": "Room 303 on the third floor of the three-story Dorms building.",
+  "lock_location": "Customs — three-story Dorms, third floor, room 303.",
+  "behind_lock": [
+    "One wooden crate.",
+    "Loose weapons and a possible rare weapon spawn; not guaranteed."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Customs — key cabinet at the guard desk in two-story Dorms.",
+    "Customs — a Tigr vehicle near the military checkpoint (Scav Checkpoint extraction).",
+    "Customs — hanging tool cabinet upstairs in Warehouse 6, near the fuel silos."
+  ],
+  "notes": [
+    "This room is used during Golden Swag.",
+    "The key is also listed as an item to find for Trust Regain."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Dorm_room_303_key"
+}

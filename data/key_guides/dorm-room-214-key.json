@@ -1,0 +1,25 @@
+{
+  "item_name": "Dorm room 214 key",
+  "map": "Customs",
+  "unlocks": "Room 214 in the three-story Dorms building.",
+  "lock_location": "Three-story Dorms on Customs, second floor, door 214.",
+  "behind_lock": [
+    "One safe and potential loose ammunition.",
+    "A red mug where the Dorm room 203 key can spawn."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Customs: between pallets inside garage number 88 on the eastern side of the map."
+  ],
+  "notes": [
+    "Relevant to Shaking Up the Teller (Prapor).",
+    "The Dorm room 203 key in the red mug is a possible spawn, not guaranteed."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Dorm_room_214_key",
+  "research_source": "https://kappapath.com/keys/dorm-room-214-key",
+  "research_review_date": "2026-11-21"
+}

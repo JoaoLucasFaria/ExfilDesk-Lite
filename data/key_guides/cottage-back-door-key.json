@@ -1,0 +1,29 @@
+{
+  "item_name": "Cottage back door key",
+  "map": "Shoreline",
+  "unlocks": "The rear entrance of the eastern locked cottage.",
+  "lock_location": "Eastern cottage on Shoreline, back door.",
+  "behind_lock": [
+    "Two safes (one with a separate lock), a PC block and several sports bags.",
+    "Gun cabinets, a jacket and possible loose valuables or weapons.",
+    "A potential TerraGroup Labs Yellow keycard spawn."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Shoreline: on bundled barrels in the yard of the locked villa.",
+    "Shoreline: key rack inside the unlocked villa.",
+    "Shoreline: key rack in the garage of house number 5, east of the western village.",
+    "Shoreline: key rack in the barn of house number 4, east of the western village."
+  ],
+  "notes": [
+    "Required for Tarkov-Style Diplomacy (Therapist).",
+    "Locked safes or other containers may have separate access requirements."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Cottage_back_door_key",
+  "research_source": "https://kappapath.com/keys/cottage-back-door-key",
+  "research_review_date": "2026-11-21"
+}

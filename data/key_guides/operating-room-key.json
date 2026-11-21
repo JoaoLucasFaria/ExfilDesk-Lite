@@ -1,0 +1,26 @@
+{
+  "item_name": "Operating room key",
+  "map": "Lighthouse",
+  "unlocks": "The operating room at the water treatment plant.",
+  "lock_location": "Lighthouse, water treatment plant, office building #1, ground floor.",
+  "behind_lock": [
+    "A medbag, a dead Scav and potential loose electronics or valuables."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Lighthouse: laboratory area on the first floor of water treatment plant building #1.",
+    "Lighthouse: desk in the western office of water treatment plant building #2.",
+    "Lighthouse: desk in the upstairs left office of building #2."
+  ],
+  "notes": [
+    "Used for Broadcast - Part 1 (Mechanic).",
+    "The water treatment plant may be dangerous; this guide does not cover enemy encounters."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Operating_room_key",
+  "research_source": "https://kappapath.com/keys/operating-room-key",
+  "research_review_date": "2026-11-21"
+}

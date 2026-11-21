@@ -1,0 +1,23 @@
+{
+  "item_name": "RB-SMP key",
+  "map": "Reserve",
+  "unlocks": "A medical room in the HQ (White Bishop) building.",
+  "lock_location": "Reserve, HQ / White Bishop building, second floor.",
+  "behind_lock": [
+    "Possible loose medical supplies and stimulants."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets",
+    "Common fund stash (Shturman crate)"
+  ],
+  "fixed_spawns": [],
+  "notes": [
+    "Needed for Disease History (Therapist).",
+    "No sufficiently specific fixed spawn was confirmed in the source consulted."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/RB-SMP_key",
+  "research_source": "https://kappapath.com/keys/rb-smp-key",
+  "research_review_date": "2026-11-21"
+}

@@ -1,0 +1,19 @@
+{
+  "item_id": "68c14b734a7e0bada00f8fd4",
+  "item_name": "Reprogrammed keycard for A.P.'s apartment lock (Green)",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests card-based access related to Reprogrammed keycard for A.P.'s apartment lock (Green). Specific use and lock are unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Access cards may have quest-specific or special activation requirements; usage not verified.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Reprogrammed_keycard_for_A.P.%27s_apartment_lock_(Green)",
+  "catalog_category": "Keycard",
+  "catalog_short_name": "A.P. Green"
+}

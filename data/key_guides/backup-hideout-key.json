@@ -1,0 +1,19 @@
+{
+  "item_id": "6398fd8ad3de3849057f5128",
+  "item_name": "Backup hideout key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests access related to Backup hideout. Exact door, container or quest use is unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Listed in API quest requirements: Missing Informant.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Backup_hideout_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Hideout"
+}

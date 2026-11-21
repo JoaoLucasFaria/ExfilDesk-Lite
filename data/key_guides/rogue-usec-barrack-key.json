@@ -1,0 +1,19 @@
+{
+  "item_id": "62a9cb937377a65d7b070cef",
+  "item_name": "Rogue USEC barrack key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Lighthouse (name-based)",
+  "unlocks": "Name suggests access related to Rogue USEC barrack (USEC/Rogue area). Exact door, permissions and use are unverified.",
+  "lock_location": "Likely associated with USEC/Rogue area; precise location unverified.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Map/area hint is derived from the item name, not a verified spawn or lock position.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Rogue_USEC_barrack_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Barrack"
+}

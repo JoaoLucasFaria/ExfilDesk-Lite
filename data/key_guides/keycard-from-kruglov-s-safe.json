@@ -1,0 +1,20 @@
+{
+  "item_id": "67bdf0e67c1ef7a648043531",
+  "item_name": "Keycard from Kruglov's safe",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests card-based access related to Keycard from Kruglov's safe. Specific use and lock are unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Access cards may have quest-specific or special activation requirements; usage not verified.",
+    "No official-wiki link was provided by the item catalog; source research required.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "",
+  "catalog_category": "Keycard",
+  "catalog_short_name": "Kruglov"
+}

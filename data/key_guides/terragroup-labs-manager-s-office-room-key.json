@@ -1,0 +1,19 @@
+{
+  "item_id": "5c1e2a1e86f77431ea0ea84c",
+  "item_name": "TerraGroup Labs manager's office room key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "The Lab (name-based)",
+  "unlocks": "Name suggests access related to TerraGroup Labs manager's office room (TerraGroup Labs). Exact door, permissions and use are unverified.",
+  "lock_location": "Likely associated with TerraGroup Labs; precise location unverified.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Map/area hint is derived from the item name, not a verified spawn or lock position.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/TerraGroup_Labs_manager%27s_office_room_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "TGL MO"
+}

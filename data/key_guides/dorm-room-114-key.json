@@ -1,0 +1,21 @@
+{
+  "item_name": "Dorm room 114 key",
+  "map": "Customs",
+  "unlocks": "Room 114 in the two-story Dorms building.",
+  "lock_location": "Customs — two-story Dorms, first floor, door 114.",
+  "behind_lock": [
+    "One safe, one PC block and one medcase."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Customs — blue jacket inside the trunk of a blue car at the checkpoint."
+  ],
+  "notes": [
+    "Room 114 is a required location for Therapist’s Pharmacist quest."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Dorm_room_114_key"
+}

@@ -1,0 +1,23 @@
+{
+  "item_name": "Portable bunkhouse key",
+  "map": "Customs",
+  "unlocks": "Upper-level portable bunkhouse cabin containing the Bad Rep Evidence quest location.",
+  "lock_location": "Customs — second-story portable cabin between the bus depot and construction area.",
+  "behind_lock": [
+    "One or two small weapon boxes (5x2).",
+    "Potential loose ammunition packs.",
+    "Quest-related Secure Folder 0031 during Bad Rep Evidence."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Factory — on the ground beneath a jacket in the locked room next to the office; Factory emergency exit key is needed. This spawn is described as uncommon."
+  ],
+  "notes": [
+    "Required to access the folder for Prapor’s Bad Rep Evidence quest."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Portable_bunkhouse_key"
+}

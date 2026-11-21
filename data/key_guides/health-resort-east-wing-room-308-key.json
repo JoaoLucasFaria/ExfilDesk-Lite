@@ -1,0 +1,20 @@
+{
+  "item_id": "5a145d7b86f7744cbb6f4a13",
+  "item_name": "Health Resort east wing room 308 key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Shoreline (name-based)",
+  "unlocks": "Name suggests access related to Health Resort east wing room 308 (Health Resort). Exact door, permissions and use are unverified.",
+  "lock_location": "Likely associated with Health Resort; precise location unverified.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Listed in API quest requirements: Cargo X.",
+    "Map/area hint is derived from the item name, not a verified spawn or lock position.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Health_Resort_east_wing_room_308_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "E308 San"
+}

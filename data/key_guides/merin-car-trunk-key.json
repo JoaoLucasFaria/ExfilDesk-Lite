@@ -1,0 +1,19 @@
+{
+  "item_id": "61aa5b518f5e7a39b41416e2",
+  "item_name": "Merin car trunk key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Lighthouse (name-based)",
+  "unlocks": "Name suggests access related to Merin car trunk (Merin car). Exact door, permissions and use are unverified.",
+  "lock_location": "Likely associated with Merin car; precise location unverified.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Map/area hint is derived from the item name, not a verified spawn or lock position.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Merin_car_trunk_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Merin"
+}

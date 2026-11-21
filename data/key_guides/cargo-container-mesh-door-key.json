@@ -1,0 +1,18 @@
+{
+  "item_id": "63a39fdf1e21260da44a0256",
+  "item_name": "Cargo container mesh door key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests access related to Cargo container mesh door. Exact door, container or quest use is unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Cargo_container_mesh_door_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Container"
+}

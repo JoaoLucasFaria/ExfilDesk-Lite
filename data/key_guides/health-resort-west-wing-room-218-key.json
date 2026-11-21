@@ -1,0 +1,23 @@
+{
+  "item_name": "Health Resort west wing room 218 key",
+  "map": "Shoreline",
+  "unlocks": "West Wing room 218 of the Health Resort; rooms 221 and 222 are connected via balconies",
+  "lock_location": "Health Resort, West Wing, second floor — room 218.",
+  "behind_lock": [
+    "Room 218: 2 weapon cabinets, 2 wooden crates, potential Red keycard spawn and weapon spawn in bathroom",
+    "Room 221 (via balcony): weapon box, weapon spawn and possible medical supplies",
+    "Room 222 (via balcony): sport bags, medical bags, weapon spawn and loose loot"
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Shoreline: locker in a second-floor toilet inside the Health Resort administration building."
+  ],
+  "notes": [
+    "Balcony access links rooms 218, 221 and 222; one of the relevant keys may provide access to the connected rooms."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Health_Resort_west_wing_room_218_key"
+}

@@ -1,0 +1,19 @@
+{
+  "item_id": "5ad7247386f7747487619dc3",
+  "item_name": "Goshan cash register key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Interchange (name-based)",
+  "unlocks": "Name suggests access related to Goshan cash register (Goshan). Exact door, permissions and use are unverified.",
+  "lock_location": "Likely associated with Goshan; precise location unverified.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Map/area hint is derived from the item name, not a verified spawn or lock position.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Goshan_cash_register_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Goshan reg."
+}

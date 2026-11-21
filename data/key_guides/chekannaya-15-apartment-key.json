@@ -1,0 +1,20 @@
+{
+  "item_id": "63a39fc0af870e651d58e6ae",
+  "item_name": "Chekannaya 15 apartment key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Streets of Tarkov (name-based)",
+  "unlocks": "Name suggests access related to Chekannaya 15 apartment (Chekannaya). Exact door, permissions and use are unverified.",
+  "lock_location": "Likely associated with Chekannaya; precise location unverified.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Listed in API quest requirements: House Arrest - Part 2.",
+    "Map/area hint is derived from the item name, not a verified spawn or lock position.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Chekannaya_15_apartment_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Chek. 15"
+}

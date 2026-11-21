@@ -1,0 +1,22 @@
+{
+  "item_name": "RB-KSM key",
+  "map": "Reserve",
+  "unlocks": "A medical room in the HQ (White Bishop) building.",
+  "lock_location": "Reserve, HQ / White Bishop building, second floor.",
+  "behind_lock": [
+    "Potential loose medical supplies and a sports bag."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets"
+  ],
+  "fixed_spawns": [],
+  "notes": [
+    "Needed for Disease History (Therapist).",
+    "No sufficiently specific fixed spawn was confirmed in the source consulted."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/RB-KSM_key",
+  "research_source": "https://kappapath.com/keys/rb-ksm-key",
+  "research_review_date": "2026-11-21"
+}

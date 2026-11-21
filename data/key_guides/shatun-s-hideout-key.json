@@ -1,0 +1,18 @@
+{
+  "item_id": "664d3db6db5dea2bad286955",
+  "item_name": "Shatun's hideout key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests access related to Shatun's hideout. Exact door, container or quest use is unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Shatun%27s_hideout_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Shatun"
+}

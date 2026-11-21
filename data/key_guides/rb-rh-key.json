@@ -1,0 +1,21 @@
+{
+  "item_name": "RB-RH key",
+  "map": "Reserve",
+  "unlocks": "Airspace Control Center security room in the White King building",
+  "lock_location": "White King, third floor; approach via the hallway after the grate entrance or by the metal stairs near the server room.",
+  "behind_lock": [
+    "Weapon rack spawn",
+    "Potential weapon spawn on the table",
+    "2 drawer containers"
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [],
+  "notes": [
+    "No specific fixed key spawn was confirmed in the reviewed source."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/RB-RH_key"
+}

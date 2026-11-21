@@ -1,0 +1,29 @@
+{
+  "item_name": "Dorm room 220 key",
+  "map": "Customs",
+  "unlocks": "Room 220 in the three-story Dorms building.",
+  "lock_location": "Three-story Dorms on Customs, second floor, door 220.",
+  "behind_lock": [
+    "A jacket and a sports bag.",
+    "Possible ZB-014 key spawn.",
+    "Loose roubles may spawn in the room."
+  ],
+  "loot_sources": [
+    "Drawers",
+    "Jackets",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Customs: inside a train car on the western side.",
+    "Customs: back of an intact yellow truck near warehouse #7.",
+    "Customs: on a wooden crate on the second floor of the warehouse near the ZB-1011 bunker extraction.",
+    "Customs: tool trolley in the small building between the northern fuel silos near ZB-1011."
+  ],
+  "notes": [
+    "Relevant to Chemical - Part 1 and Chemical - Part 2 (Skier).",
+    "Some sources document this key as quest-provided; availability depends on the current quest rules."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Dorm_room_220_key",
+  "research_source": "https://kappapath.com/keys/dorm-room-220-key",
+  "research_review_date": "2026-11-21"
+}

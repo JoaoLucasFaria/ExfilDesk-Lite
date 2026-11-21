@@ -1,0 +1,18 @@
+{
+  "item_id": "591afe0186f77431bd616a11",
+  "item_name": "ZB-014 key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests access related to ZB-014. Exact door, container or quest use is unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/ZB-014_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "ZB-014"
+}

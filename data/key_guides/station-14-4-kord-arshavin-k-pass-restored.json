@@ -1,0 +1,19 @@
+{
+  "item_id": "68cc09872bdcc15c010c2668",
+  "item_name": "Station 14-4 KORD Arshavin K. pass (Restored)",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Exact use has not been verified. Item is classified as a key-type by the API.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Access cards may have quest-specific or special activation requirements; usage not verified.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Station_14-4_KORD_Arshavin_K._pass_(Restored)",
+  "catalog_category": "Keycard",
+  "catalog_short_name": "14-4 rst."
+}

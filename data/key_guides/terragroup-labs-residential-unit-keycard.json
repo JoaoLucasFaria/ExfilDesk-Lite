@@ -1,0 +1,20 @@
+{
+  "item_id": "6711039f9e648049e50b3307",
+  "item_name": "TerraGroup Labs residential unit keycard",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "The Lab (name-based)",
+  "unlocks": "Name suggests access related to TerraGroup Labs residential unit (TerraGroup Labs). Exact door, permissions and use are unverified.",
+  "lock_location": "Likely associated with TerraGroup Labs; precise location unverified.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Map/area hint is derived from the item name, not a verified spawn or lock position.",
+    "Access cards may have quest-specific or special activation requirements; usage not verified.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/TerraGroup_Labs_residential_unit_keycard",
+  "catalog_category": "Keycard",
+  "catalog_short_name": "Res. unit"
+}

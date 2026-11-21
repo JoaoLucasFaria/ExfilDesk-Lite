@@ -1,0 +1,19 @@
+{
+  "item_id": "6391fcf5744e45201147080f",
+  "item_name": "Primorsky Ave apartment key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Streets of Tarkov (name-based)",
+  "unlocks": "Name suggests access related to Primorsky Ave apartment (Primorsky). Exact door, permissions and use are unverified.",
+  "lock_location": "Likely associated with Primorsky; precise location unverified.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Map/area hint is derived from the item name, not a verified spawn or lock position.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Primorsky_Ave_apartment_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Primorsky"
+}

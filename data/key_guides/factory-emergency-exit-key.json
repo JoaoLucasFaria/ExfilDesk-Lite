@@ -1,0 +1,25 @@
+{
+  "item_name": "Factory emergency exit key",
+  "map": "Factory; Customs",
+  "unlocks": "Factory: Cellars and Med Tent Gate extractions and an office-area locked room. Customs: ZB-013 extraction and crane-yard guard building.",
+  "lock_location": "Factory — Cellars underground exit, Med Tent Gate and locked room on the office area’s third floor. Customs — ZB-013 basement door and guard-building doors near the crane yard.",
+  "behind_lock": [
+    "Factory office-area room: a jacket and a possible Portable bunkhouse key spawn.",
+    "Customs crane-yard guard building: drawer, wooden crate and potential loose weapon mods.",
+    "This key opens extraction doors; access alone does not guarantee that an extraction is usable."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Customs — table beside the broken television in the guard desk room of three-story Dorms.",
+    "Customs — blue locker in Warehouse 7."
+  ],
+  "notes": [
+    "Used for Health Care Privacy - Part 6 and Is This a Reference? according to the community wiki.",
+    "Avoid treating the extraction doors as loot rooms; extraction availability depends on raid conditions."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Factory_emergency_exit_key"
+}

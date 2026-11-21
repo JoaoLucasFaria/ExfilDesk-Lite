@@ -1,0 +1,25 @@
+{
+  "item_name": "OLI logistics department office key",
+  "map": "Interchange",
+  "unlocks": "The OLI logistics department office in the ULTRA shopping mall.",
+  "lock_location": "Interchange, inside the OLI logistics department office area.",
+  "behind_lock": [
+    "A PC block and possible loose loot.",
+    "The location contains quest-related cargo route documents for A Big Loss."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Customs: inside the trunk of a blue car near the shortcut between the Factory area and the new gas station."
+  ],
+  "notes": [
+    "Required for A Big Loss (Ragman).",
+    "The known fixed spawn is on Customs although the lock is on Interchange."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/OLI_logistics_department_office_key",
+  "research_source": "https://kappapath.com/keys/oli-logistics-department-office-key",
+  "research_review_date": "2026-11-21"
+}

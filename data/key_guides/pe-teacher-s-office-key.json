@@ -1,0 +1,18 @@
+{
+  "item_id": "64ccc268c41e91416064ebc7",
+  "item_name": "PE teacher's office key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests access related to PE teacher's office. Exact door, container or quest use is unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/PE_teacher%27s_office_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "PE"
+}

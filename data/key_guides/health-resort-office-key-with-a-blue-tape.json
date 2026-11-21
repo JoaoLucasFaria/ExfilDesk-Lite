@@ -1,0 +1,25 @@
+{
+  "item_name": "Health Resort office key with a blue tape",
+  "map": "Shoreline",
+  "unlocks": "Room 110 of the Health Resort east wing.",
+  "lock_location": "Shoreline, Health Resort east wing, first floor, room 110.",
+  "behind_lock": [
+    "A PC and a plastic suitcase.",
+    "Possible loose medical items and valuables.",
+    "Potential LEDX spawns in the bathroom and a possible graphics card spawn near the desk."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags",
+    "Sanitar (possible drop)"
+  ],
+  "fixed_spawns": [],
+  "notes": [
+    "Used for Chemistry Closet (Mechanic).",
+    "Rare valuables are possible spawns, not guaranteed."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Health_Resort_office_key_with_a_blue_tape",
+  "research_source": "https://kappapath.com/keys/health-resort-office-key-with-a-blue-tape",
+  "research_review_date": "2026-11-21"
+}

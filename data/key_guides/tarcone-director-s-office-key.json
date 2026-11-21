@@ -1,0 +1,27 @@
+{
+  "item_name": "Tarcone Director's office key",
+  "map": "Customs",
+  "unlocks": "Tarcone director's office in the eastern red Paradigm warehouse",
+  "lock_location": "At the top of the staircase in the red Paradigm warehouse on Customs.",
+  "behind_lock": [
+    "1 safe and 3 PC blocks",
+    "1 sport bag and 1 jacket",
+    "Potential loose loot and an Intelligence folder spawn",
+    "Access to the second room, whose door must be breached for the relevant quests"
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Customs: key cabinet at the guard desk in two-story Dorms.",
+    "Customs: metal shelf in the new gas station storage room.",
+    "Customs: several documented warehouse-area loose spawns near the crane yard."
+  ],
+  "notes": [
+    "Required to access quest locations for Delivery From the Past and Farming - Part 3.",
+    "The door to the second room must be breached."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Tarcone_Director%27s_office_key"
+}

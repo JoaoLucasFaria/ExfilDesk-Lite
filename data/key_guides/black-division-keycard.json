@@ -1,0 +1,19 @@
+{
+  "item_id": "6866ad3853330f9b83064cf9",
+  "item_name": "Black Division keycard",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests card-based access related to Black Division. Specific use and lock are unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Access cards may have quest-specific or special activation requirements; usage not verified.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Black_Division_keycard",
+  "catalog_category": "Keycard",
+  "catalog_short_name": "BD"
+}

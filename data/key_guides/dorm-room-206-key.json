@@ -1,0 +1,20 @@
+{
+  "item_name": "Dorm room 206 key",
+  "map": "Customs",
+  "unlocks": "Room 206 in the two-story Dorms building, used in Operation Aquarius - Part 1.",
+  "lock_location": "Customs — two-story Dorms, second floor, door 206.",
+  "behind_lock": [
+    "Potential water-related loose loot, including bottled water, Aquamari, purified water and water filters.",
+    "Check between boxes and on or inside wooden crates."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [],
+  "notes": [
+    "Therapist’s Operation Aquarius - Part 1 requires access to the room."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Dorm_room_206_key"
+}

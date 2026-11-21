@@ -1,0 +1,20 @@
+{
+  "item_name": "Portable cabin key",
+  "map": "Customs",
+  "unlocks": "Portable customs-control guard cabin next to the trailer park.",
+  "lock_location": "Customs — guard cabin beside the trailer park area.",
+  "behind_lock": [
+    "Three jackets.",
+    "Potential loose loot."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [],
+  "notes": [
+    "Different from the Portable bunkhouse key and Trailer park portable cabin key; check the exact item name."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Portable_cabin_key"
+}

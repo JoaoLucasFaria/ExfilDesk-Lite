@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import unicodedata
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -185,22 +186,83 @@ class ItemSearchIndex:
             callback()
 
 
+def _fold_search(text: str) -> str:
+    """Make English searches insensitive to case and common accents."""
+    decomposed = unicodedata.normalize("NFKD", str(text).casefold())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
 def normalize_search(text: str) -> str:
-    """Search without case, punctuation or whitespace differences."""
-    return "".join(ch for ch in text.casefold() if ch.isalnum())
+    """Normalize spelling for exact and partial name/shortName matching."""
+    return "".join(char for char in _fold_search(text) if char.isalnum())
+
+
+def _search_words(text: str) -> tuple[str, ...]:
+    """Split on punctuation and letter/digit boundaries (e.g. W218)."""
+    return tuple(re.findall(r"[^\W\d_]+|\d+", _fold_search(text)))
+
+
+def _word_matches(query_word: str, item_word: str) -> bool:
+    # A numeric query such as "218" must not match room 1218.
+    if query_word.isdecimal():
+        return query_word == item_word
+    return item_word.startswith(query_word)
+
+
+def _all_words_match(query_words: tuple[str, ...],
+                     item_words: tuple[str, ...]) -> bool:
+    """Every query word must match some word, regardless of order or gaps."""
+    return all(any(_word_matches(word, item) for item in item_words)
+               for word in query_words)
+
+
+def _in_order(query_words: tuple[str, ...],
+              item_words: tuple[str, ...]) -> bool:
+    """Prefer naturally ordered matches, allowing intermediate words."""
+    next_position = 0
+    for word in query_words:
+        for position in range(next_position, len(item_words)):
+            if _word_matches(word, item_words[position]):
+                next_position = position + 1
+                break
+        else:
+            return False
+    return True
 
 
 def search_index(items: list[dict], query: str) -> list[dict]:
-    """Match and rank both `name` and `shortName`. No API requests."""
+    """Search item names and short names by phrase OR independent words.
+
+    Examples: "west wing 218", "wing 218", "218", "gas an", "GasAn".
+    Exact/full and short-name matches keep their previous ranking; multiword
+    matches can skip intervening words or appear in another order.
+    """
     needle = normalize_search(query)
     if not needle:
         return items[:]
 
-    ranked: list[tuple[int, str, dict]] = []
+    query_words = _search_words(query)
+    numeric_only = len(query_words) == 1 and query_words[0].isdecimal()
+
+    ranked: list[tuple[int, str, str, dict]] = []
     for item in items:
-        name = normalize_search(str(item.get("name") or ""))
-        short = normalize_search(str(item.get("shortName") or ""))
-        if needle == name:
+        raw_name = str(item.get("name") or "")
+        raw_short = str(item.get("shortName") or "")
+        name = normalize_search(raw_name)
+        short = normalize_search(raw_short)
+
+        # Require a full numeric token for number-only queries. "218" must
+        # find W218 and room 218, but not room 1218.
+        if numeric_only:
+            name_words = _search_words(raw_name)
+            short_words = _search_words(raw_short)
+            if query_words[0] in name_words:
+                rank = 0
+            elif query_words[0] in short_words:
+                rank = 1
+            else:
+                continue
+        elif needle == name:
             rank = 0
         elif needle == short:
             rank = 1
@@ -212,8 +274,26 @@ def search_index(items: list[dict], query: str) -> list[dict]:
             rank = 4
         elif needle in short:
             rank = 5
+        elif len(query_words) >= 2:
+            name_words = _search_words(raw_name)
+            short_words = _search_words(raw_short)
+            if _in_order(query_words, name_words):
+                rank = 6
+            elif _all_words_match(query_words, name_words):
+                rank = 7
+            elif _in_order(query_words, short_words):
+                rank = 8
+            elif _all_words_match(query_words, short_words):
+                rank = 9
+            elif _all_words_match(query_words, name_words + short_words):
+                rank = 10
+            else:
+                continue
         else:
             continue
-        ranked.append((rank, str(item.get("name") or "").casefold(), item))
-    ranked.sort(key=lambda value: (value[0], value[1]))
-    return [item for _rank, _name, item in ranked]
+
+        ranked.append((rank, raw_name.casefold(),
+                       str(item.get("id") or ""), item))
+
+    ranked.sort(key=lambda row: (row[0], row[1], row[2]))
+    return [item for _rank, _name, _id, item in ranked]

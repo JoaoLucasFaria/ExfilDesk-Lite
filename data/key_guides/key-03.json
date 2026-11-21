@@ -1,0 +1,18 @@
+{
+  "item_id": "679baa5a59b8961f370dd685",
+  "item_name": "Key 03",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Exact use has not been verified. Item is classified as a key-type by the API.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Key_03",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Key 03"
+}

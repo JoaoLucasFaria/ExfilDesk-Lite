@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.ui.key_details_html import key_details_html
 from app.services.item_browser import ItemBrowser
 from app.services.trader_price_catalog import TraderPriceCatalog
 from app.services.trader_purchase_offers import TraderPurchaseOffers
@@ -407,6 +408,10 @@ class ItemsPage(QWidget):
                 parts.append(
                     f'<p><a href="{esc(wiki)}">Open original wiki page</a></p>'
                 )
+
+        # Key usage and acquisition notes are curated independently of
+        # the game's personal progress, and require no additional network calls.
+        parts.extend(key_details_html(item))
 
         # Trader data is requested only after an item is selected.
         mode = str(self.mode_combo.currentData() or "regular")

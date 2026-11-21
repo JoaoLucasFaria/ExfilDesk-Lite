@@ -1,0 +1,18 @@
+{
+  "item_id": "658199972dc4e60f6d556a2f",
+  "item_name": "Underground parking utility room key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests access related to Underground parking utility room. Exact door, container or quest use is unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Underground_parking_utility_room_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Utility"
+}

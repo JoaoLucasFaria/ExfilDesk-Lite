@@ -1,0 +1,20 @@
+{
+  "item_id": "63a39e1d234195315d4020bd",
+  "item_name": "Primorsky 46-48 skybridge key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Streets of Tarkov (name-based)",
+  "unlocks": "Name suggests access related to Primorsky 46-48 skybridge (Primorsky). Exact door, permissions and use are unverified.",
+  "lock_location": "Likely associated with Primorsky; precise location unverified.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Listed in API quest requirements: Audiophile, Ballet Lover, Spotter.",
+    "Map/area hint is derived from the item name, not a verified spawn or lock position.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Primorsky_46-48_skybridge_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Skybridge 46-48"
+}

@@ -1,0 +1,20 @@
+{
+  "item_id": "63a399193901f439517cafb6",
+  "item_name": "Car dealership director's office room key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Streets of Tarkov (name-based)",
+  "unlocks": "Name suggests access related to Car dealership director's office room (Car dealership). Exact door, permissions and use are unverified.",
+  "lock_location": "Likely associated with Car dealership; precise location unverified.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Listed in API quest requirements: Your Car Needs a Service.",
+    "Map/area hint is derived from the item name, not a verified spawn or lock position.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Car_dealership_director%27s_office_room_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "LexOs"
+}

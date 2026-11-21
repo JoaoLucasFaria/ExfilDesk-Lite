@@ -1,0 +1,20 @@
+{
+  "item_id": "5addaffe86f77470b455f900",
+  "item_name": "Kiba Arms inner grate door key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Interchange (name-based)",
+  "unlocks": "Name suggests access related to Kiba Arms inner grate door (KIBA Arms). Exact door, permissions and use are unverified.",
+  "lock_location": "Likely associated with KIBA Arms; precise location unverified.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Listed in API quest requirements: Provocation.",
+    "Map/area hint is derived from the item name, not a verified spawn or lock position.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Kiba_Arms_inner_grate_door_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "KIBA inner"
+}

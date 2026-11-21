@@ -1,0 +1,19 @@
+{
+  "item_id": "5a0ea79b86f7741d4a35298e",
+  "item_name": "Health Resort universal utility room key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Shoreline (name-based)",
+  "unlocks": "Name suggests access related to Health Resort universal utility room (Health Resort). Exact door, permissions and use are unverified.",
+  "lock_location": "Likely associated with Health Resort; precise location unverified.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Map/area hint is derived from the item name, not a verified spawn or lock position.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Health_Resort_universal_utility_room_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "San util."
+}

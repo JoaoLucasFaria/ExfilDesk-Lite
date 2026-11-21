@@ -1,0 +1,19 @@
+{
+  "item_id": "5ad5d20586f77449be26d877",
+  "item_name": "OLI outlet utility room key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Interchange (name-based)",
+  "unlocks": "Name suggests access related to OLI outlet utility room (OLI). Exact door, permissions and use are unverified.",
+  "lock_location": "Likely associated with OLI; precise location unverified.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Map/area hint is derived from the item name, not a verified spawn or lock position.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/OLI_outlet_utility_room_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "OLI util."
+}

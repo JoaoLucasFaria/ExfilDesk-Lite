@@ -1,0 +1,28 @@
+{
+  "item_name": "Dorm room 203 key",
+  "map": "Customs",
+  "unlocks": "Room 203 in the three-story Dorms building.",
+  "lock_location": "Three-story Dorms on Customs, second floor, door 203.",
+  "behind_lock": [
+    "Two sports bags (potential loot).",
+    "Quest-related valuables for Shaking Up the Teller."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Customs: red mug inside Dorm room 214 (requires access to room 214).",
+    "Customs: northern table on the top floor of crane-yard warehouse #4.",
+    "Customs: table with a lamp near the forklift in crane-yard warehouse #5.",
+    "Customs: workshop table on the second floor of warehouse #6 by the fuel silos."
+  ],
+  "notes": [
+    "Used for Shaking Up the Teller (Prapor).",
+    "Fixed spawns are documented locations, not guaranteed in every raid."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Dorm_room_203_key",
+  "research_source": "https://kappapath.com/keys/dorm-room-203-key",
+  "research_review_date": "2026-11-21"
+}

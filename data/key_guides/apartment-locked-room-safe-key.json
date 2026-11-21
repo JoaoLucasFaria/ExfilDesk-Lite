@@ -1,0 +1,19 @@
+{
+  "item_id": "63a39ddda3a2b32b5f6e007a",
+  "item_name": "Apartment locked room safe key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests access related to Apartment locked room safe. Exact door, container or quest use is unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "No official-wiki link was provided by the item catalog; source research required.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Apt. safe"
+}

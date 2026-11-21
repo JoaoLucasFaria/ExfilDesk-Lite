@@ -1,0 +1,22 @@
+{
+  "item_name": "Unknown key",
+  "map": "Customs",
+  "unlocks": "Locked cabin at the crane yard, used to recover Secure Folder 0048 for The Extortionist.",
+  "lock_location": "Customs — the cabin at the crane yard, near the construction/industrial area.",
+  "behind_lock": [
+    "Secure Folder 0048 for The Extortionist when the quest is active.",
+    "No regular loot is documented for the locked cabin outside the quest."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Customs — on the dead messenger Scav in a bush behind the garages. The community wiki documents one key there per raid; verify after patches."
+  ],
+  "notes": [
+    "Needed to access the location for Skier’s quest The Extortionist."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Unknown_key"
+}

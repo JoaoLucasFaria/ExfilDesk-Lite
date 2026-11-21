@@ -1,0 +1,28 @@
+{
+  "item_name": "Health Resort west wing room 306 key",
+  "map": "Shoreline",
+  "unlocks": "Room 306 in the Health Resort west wing.",
+  "lock_location": "Shoreline, Health Resort west wing, third floor, room 306.",
+  "behind_lock": [
+    "Potential TerraGroup Labs Blue keycard spawn.",
+    "Possible loose currency, medication and an M4A1 weapon spawn.",
+    "Two dead Scavs may be looted in the room."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Shoreline: stretcher next to an ambulance in the yard of the locked villa.",
+    "Shoreline: rear of the ambulance parked in front of the Health Resort.",
+    "Factory: locker on the second floor of the office area."
+  ],
+  "notes": [
+    "Needed for Health Care Privacy - Part 2 (Therapist).",
+    "Potential valuables and weapon spawns are not guaranteed."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Health_Resort_west_wing_room_306_key",
+  "research_source": "https://kappapath.com/keys/health-resort-west-wing-room-306-key",
+  "research_review_date": "2026-11-21"
+}

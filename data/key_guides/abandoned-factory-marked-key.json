@@ -1,0 +1,19 @@
+{
+  "item_id": "63a3a93f8a56922e82001f5d",
+  "item_name": "Abandoned factory marked key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests access related to Abandoned factory marked. Exact door, container or quest use is unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "Listed in API quest requirements: Broadcast - Part 4.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Abandoned_factory_marked_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Aband."
+}

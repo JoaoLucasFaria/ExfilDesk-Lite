@@ -1,0 +1,24 @@
+{
+  "item_name": "RB-ST key",
+  "map": "Reserve",
+  "unlocks": "Repair warehouse / equipment-service garage in the Reserve repair point buildings.",
+  "lock_location": "Reserve — garage/repair warehouses in the south-west part of the map, near the repair point buildings.",
+  "behind_lock": [
+    "Weapon boxes and grenade boxes.",
+    "Potential ammunition, weapon mods and electronics.",
+    "Possible military battery, OFZ shell, phased array element, military cable and related military loot spawns."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Reserve — third-floor dining room of the Black Knight repair building; documented spots include a sofa armrest, kitchen worktop and wooden desk."
+  ],
+  "notes": [
+    "Used for Surplus Goods, Revision - Reserve and Snatch.",
+    "A key can also be rewarded by Spa Tour - Part 7, according to the community wiki."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/RB-ST_key"
+}

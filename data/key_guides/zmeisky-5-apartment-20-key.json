@@ -1,0 +1,18 @@
+{
+  "item_id": "63a39df18a56922e82001f25",
+  "item_name": "Zmeisky 5 apartment 20 key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests access related to Zmeisky 5 apartment 20. Exact door, container or quest use is unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Zmeisky_5_apartment_20_key",
+  "catalog_category": "Mechanical Key",
+  "catalog_short_name": "Zm apt. 20"
+}

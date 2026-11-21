@@ -1,0 +1,19 @@
+{
+  "item_id": "67449b6c89d5e1ddc603f504",
+  "item_name": "Case key",
+  "review_status": "draft_auto",
+  "evidence_level": "catalog_and_name_only",
+  "map": "Not verified",
+  "unlocks": "Name suggests access related to Case. Exact door, container or quest use is unverified.",
+  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
+  "behind_lock": [],
+  "loot_sources": [],
+  "fixed_spawns": [],
+  "notes": [
+    "The API did not classify this item as a key; it still requires classification review.",
+    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Case_key",
+  "catalog_category": "Other",
+  "catalog_short_name": "Case key"
+}

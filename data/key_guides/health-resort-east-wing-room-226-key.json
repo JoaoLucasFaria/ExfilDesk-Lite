@@ -1,0 +1,24 @@
+{
+  "item_name": "Health Resort east wing room 226 key",
+  "map": "Shoreline",
+  "unlocks": "East Wing room 226 in the Health Resort; balcony connects to room 222.",
+  "lock_location": "Shoreline — Health Resort East Wing, second floor, room 226.",
+  "behind_lock": [
+    "Room 226: weapon box, possible LEDX spawns and medical/provision/currency loot.",
+    "Room 222 via the balcony: potential valuables (including a Bitcoin spawn), weapon rack, weapon box, grenade box and toolbox.",
+    "Shared balcony: possible weapon locker."
+  ],
+  "loot_sources": [
+    "Jackets",
+    "Drawers",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [
+    "Shoreline — key rack close to the central stairs on the second floor of the Health Resort East Wing.",
+    "Shoreline — overturned shelf in East Wing room 218."
+  ],
+  "notes": [
+    "Rooms 226 and 222 are linked by their balcony; a key to one connected room can allow access to the other via that route."
+  ],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Health_Resort_east_wing_room_226_key"
+}
