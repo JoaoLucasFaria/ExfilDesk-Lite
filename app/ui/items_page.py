@@ -32,6 +32,8 @@ from PySide6.QtWidgets import (
 
 from app.ui.key_details_html import key_details_html
 from app.services.item_browser import ItemBrowser
+from app.services.item_spawn_locations import ItemSpawnLocations
+from app.services.item_loot_guides import get_container_guide
 from app.services.trader_price_catalog import TraderPriceCatalog
 from app.services.trader_purchase_offers import TraderPurchaseOffers
 from app.services.item_recipe_catalog import ItemRecipeCatalog, resolve_recipe_source_name
@@ -88,6 +90,12 @@ class ItemsPage(QWidget):
         self.hideout_requirements = ItemHideoutRequirements(
             api, Path(__file__).resolve().parents[2] / "cache"
         )
+        self.spawn_locations = ItemSpawnLocations(
+            api, Path(__file__).resolve().parents[2] / "cache" / "item_spawn_locations"
+        )
+        self._where_requested = False
+        self._where_view = "all"  # all, containers, loose
+        self._where_show_more = False
         self._recipe_show_all = False
         self._recipe_names: dict[str, str] = {}
         self._recipe_names_length = -1
@@ -245,6 +253,7 @@ class ItemsPage(QWidget):
         self.search_timer.stop()
         self._clear_image()
         self._recipe_show_all = False
+        self._where_show_more = False
         self.item_title.setText("Select an item")
         self.details.setHtml("<p>Searching...</p>")
         self.browser.search_items(
@@ -348,6 +357,7 @@ class ItemsPage(QWidget):
             return
         self._clear_image()
         self._recipe_show_all = False
+        self._where_show_more = False
         self.item_title.setText(current.text().split("\n", 1)[0])
         self.details.setHtml("<p>Loading item details...</p>")
         self.browser.load_item_details(item_id, self._on_details_updated)
@@ -413,6 +423,9 @@ class ItemsPage(QWidget):
         # the game's personal progress, and require no additional network calls.
         parts.extend(key_details_html(item))
 
+        # Recorded map markers are opt-in and do not promise guaranteed loot.
+        parts.extend(self._where_to_find_html(item))
+
         # Trader data is requested only after an item is selected.
         mode = str(self.mode_combo.currentData() or "regular")
         self.trader_prices.ensure(mode)
@@ -441,6 +454,196 @@ class ItemsPage(QWidget):
             "Flea Market data is intentionally excluded.</small></p>"
         )
         self.details.setHtml("".join(parts))
+
+    def _where_to_find_html(self, item: dict) -> list[str]:
+        """Separate reviewed container sources from map-level loose loot."""
+        parts = ["<hr><h3>Where to find</h3>"]
+        view_names = (
+            ("all", "All sources"),
+            ("containers", "Containers only"),
+            ("loose", "Loose loot only"),
+        )
+        filters = []
+        for view, label in view_names:
+            if view == self._where_view:
+                filters.append(f"<b>[{esc(label)}]</b>")
+            else:
+                filters.append(f'<a href="where://view-{view}">{esc(label)}</a>')
+        parts.append("<p><b>Show:</b> " + " &nbsp; | &nbsp; ".join(filters) + "</p>")
+        if self._where_view in ("all", "containers"):
+            parts.extend(self._container_sources_html(item))
+        if self._where_view in ("all", "loose"):
+            parts.extend(self._loose_loot_html(str(item.get("id") or "")))
+        return parts
+
+    def _container_sources_html(self, item: dict) -> list[str]:
+        """Only show item-specific container types backed by a curated source."""
+        parts = ["<h4>Container types (reviewed guides)</h4>"]
+        guide = get_container_guide(item)
+        if guide is None:
+            parts.append(
+                "<p>Container types have not yet been reviewed for this item. "
+                "This does <b>not</b> mean the item cannot be found in bags, "
+                "caches or other searchable containers.</p>"
+            )
+            wiki = item.get("wikiLink")
+            if isinstance(wiki, str) and urlparse(wiki).scheme == "https" \
+                    and urlparse(wiki).hostname in {
+                        "escapefromtarkov.fandom.com",
+                    }:
+                parts.append(
+                    f'<p><a href="{esc(wiki)}">Check item locations on the wiki</a></p>'
+                )
+        else:
+            containers = guide["containers"]
+            parts.append(
+                f"<p><b>{len(containers)} listed container type(s).</b> "
+                "These are potential sources, not guaranteed drops or exact "
+                "in-raid probabilities.</p>"
+            )
+            parts.append("<ul>")
+            for row in containers:
+                alias = row.get("also_known_as")
+                extra = f" <small>({esc(alias)})</small>" if alias else ""
+                parts.append(f"<li>{esc(row['name'])}{extra}</li>")
+            parts.append("</ul>")
+            notes = guide.get("map_notes") or []
+            if notes:
+                parts.append("<p><b>Example areas mentioned by the wiki:</b></p><ul>")
+                parts.extend(f"<li>{esc(note)}</li>" for note in notes)
+                parts.append("</ul>")
+            parts.append(
+                f'<p><small>Curated reference: <a href="{esc(guide["source"])}">'
+                "Official Escape from Tarkov Wiki</a>. Lists can change after "
+                "game updates and are not automatically synchronized.</small></p>"
+            )
+        item_id = str(item.get("id") or "").lower()
+        if len(item_id) == 24 and all(c in "0123456789abcdef" for c in item_id):
+            parts.append(
+                f'<p><small><a href="https://www.xiaomeow.com/items/{item_id}">'
+                "View community container loot tables for this item</a> "
+                "(external; SPT-derived sample estimates, not verified live "
+                "PvP/PvE drop rates).</small></p>"
+            )
+        return parts
+
+    def _loose_loot_html(self, item_id: str) -> list[str]:
+        """Describe known loose-loot map markers, not speculative container drops."""
+        parts = ["<h4>Recorded loose loot (map markers)</h4>"]
+        source = self.spawn_locations
+        if not self._where_requested:
+            parts.append(
+                '<p><a href="where://load">Look up recorded map spawns</a></p>'
+                '<p><small>Optional search across maps. Downloads compact map '
+                'markers only when requested and reuses a local cache.</small></p>'
+            )
+            return parts
+
+        checked = source.checked_maps
+        total = len(source.maps)
+        if source.state == "loading":
+            if total:
+                parts.append(f"<p>Checking map markers: {checked} / {total} maps...</p>")
+            else:
+                parts.append("<p>Loading the map list...</p>")
+        elif source.state == "error":
+            error = "; ".join(list(source.errors.values())[:2])
+            parts.append(f"<p>Map markers unavailable: {esc(error or 'Unknown error')}</p>")
+            parts.append('<p><a href="where://refresh">Retry map search</a></p>')
+            return parts
+        elif source.state == "partial":
+            parts.append(
+                f"<p><b>Partial coverage:</b> {len(source.index)} of {total} maps "
+                "have data. Some results may be missing.</p>"
+            )
+        elif source.state == "idle":
+            parts.append('<p><a href="where://load">Load map markers</a></p>')
+            return parts
+
+        maps_with_markers, indexed_pairs, position_entries = source.indexed_coverage
+        if source.state != "loading":
+            parts.append(
+                f"<p><small>Source coverage: {len(source.index)} / {total} "
+                f"maps loaded, {maps_with_markers} with item positions; "
+                f"{indexed_pairs} map-item entries, {position_entries} item-position "
+                "records indexed.</small></p>"
+            )
+
+        found = source.for_item(item_id)
+        if found:
+            total_points = sum(len(row["positions"]) for row in found)
+            parts.append(
+                f"<p><b>{total_points} recorded position(s) on "
+                f"{len(found)} map(s).</b> These are potential spawns, not guarantees.</p>"
+            )
+            parts.append("<ul>")
+            positions_to_show = 100 if self._where_show_more else 5
+            has_hidden = False
+            for row in found:
+                name, slug, coords = row["name"], row["slug"], row["positions"]
+                url = f"https://tarkov.dev/map/{slug}"
+                parts.append(
+                    f'<li><b>{esc(name)}</b> ({len(coords)} positions) — '
+                    f'<a href="{esc(url)}">View map</a>'
+                )
+                if coords:
+                    formatted = [
+                        f"({x:g}, {y:g}, {z:g})" for x, y, z in coords[:positions_to_show]
+                    ]
+                    parts.append(f"<br><small>Game XYZ: {esc('; '.join(formatted))}</small>")
+                    if len(coords) > positions_to_show:
+                        has_hidden = True
+                        parts.append(
+                            f"<br><small>+ {len(coords) - positions_to_show} "
+                            "additional coordinates not shown</small>"
+                        )
+                parts.append("</li>")
+            parts.append("</ul>")
+            if has_hidden and not self._where_show_more:
+                parts.append(
+                    '<p><a href="where://more">Show up to 100 positions per map</a></p>'
+                )
+            if self._where_show_more:
+                parts.append('<p><a href="where://less">Show fewer positions</a></p>')
+        elif source.state not in ("loading", "error"):
+            if position_entries == 0:
+                parts.append(
+                    "<p><b>No usable item-position records in the downloaded "
+                    "map data.</b> Source coverage may be missing or incomplete; "
+                    "this is not evidence that items have no raid spawns.</p>"
+                )
+            else:
+                parts.append(
+                    "<p>No specific loose-loot positions recorded for this "
+                    "item in the available dataset. Other acquisition methods "
+                    "and unrecorded spawns are not covered.</p>"
+                )
+
+        if source.errors:
+            parts.append(
+                f"<p><small>{len(source.errors)} map request(s) failed or used "
+                "older cached data. Results are incomplete.</small></p>"
+            )
+        if source.warning:
+            parts.append(f"<p><small>{esc(source.warning)}</small></p>")
+        if source.state != "loading":
+            parts.append('<p><a href="where://refresh">Refresh map markers</a></p>')
+        parts.append(
+            '<p><small>Source: '
+            '<a href="https://api.tarkov-stammtisch.de/">Tarkov Stammtisch API</a>. '
+            'Map coordinates are raw game coordinates, not pins on the linked map. '
+            'Loose-loot data excludes containers, scav/boss inventories, quest '
+            'rewards, and unlisted/randomized spawns. No spawn chance is provided. '
+            'PvP/PvE may differ.</small></p>'
+        )
+        return parts
+
+    def _on_spawns_updated(self) -> None:
+        """Keep the reading position while map results arrive asynchronously."""
+        scrollbar = self.details.verticalScrollBar()
+        previous_position = scrollbar.value()
+        self._render_details()
+        scrollbar.setValue(previous_position)
 
     def _on_recipes_updated(self) -> None:
         """Refresh only the visible item when async recipe data changes."""
@@ -863,6 +1066,24 @@ class ItemsPage(QWidget):
         return f"<li>{name} — {esc('; '.join(info))}</li>"
 
     def _open_link(self, url: QUrl) -> None:
+        if url.scheme() == "where":
+            action = url.host()
+            if action in ("view-all", "view-containers", "view-loose"):
+                self._where_view = action.removeprefix("view-")
+            elif action in ("load", "refresh"):
+                self._where_requested = True
+                self._where_show_more = False
+                self.spawn_locations.ensure(
+                    self._on_spawns_updated, force=action == "refresh"
+                )
+            elif action == "more":
+                self._where_show_more = True
+            elif action == "less":
+                self._where_show_more = False
+            else:
+                return
+            self._render_details()
+            return
         if url.scheme() == "hideout" and url.host() == "refresh":
             mode = str(self.mode_combo.currentData() or "regular")
             self.hideout_requirements.ensure(mode, self._render_details, force=True)
