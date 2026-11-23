@@ -1,7 +1,13 @@
 """Independent companion window for pinned Tarkov quests."""
 
-from PySide6.QtCore import Qt
+import json
+
+from PySide6.QtCore import Qt, QSize, Signal, QTimer
+from PySide6.QtGui import QImageReader, QPixmap, QColor
 from PySide6.QtWidgets import (
+    QGraphicsScene,
+    QGraphicsPixmapItem,
+    QSizePolicy,
     QAbstractSpinBox,
     QCheckBox,
     QFrame,
@@ -19,6 +25,141 @@ from app.services.cache_manager import CacheManager
 from app.services.progress_manager import ProgressManager
 from pathlib import Path
 from PySide6.QtCore import QSettings, QByteArray
+from app.models.guide_catalog import get_quest_guide
+from app.services.guide_images import GuideImageCache
+from app.ui.guide_viewer import GuideDialog, ZoomView
+
+class ClickableGuideLabel(QLabel):
+    """A label that opens a quest's visual guide when clicked."""
+
+    clicked = Signal()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+
+        super().mouseReleaseEvent(event)
+
+
+
+class ResponsiveGuidePreview(ZoomView):
+    """Large, interactive quest-map preview."""
+
+    clicked = Signal()
+
+    def __init__(self, text="Loading preview..."):
+        scene = QGraphicsScene()
+        super().__init__(scene)
+
+        self._scene = scene
+        self._auto_fit = True
+        self._press_pos = None
+
+        self._image_item = QGraphicsPixmapItem()
+        scene.addItem(self._image_item)
+
+        self._status_item = scene.addText(text)
+        self._status_item.setDefaultTextColor(
+            QColor("#9babad")
+        )
+        self._status_item.setPos(12, 12)
+
+        scene.setSceneRect(0, 0, 560, 120)
+
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
+
+        self.setMinimumHeight(400)
+
+        self.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+
+        self.setToolTip(
+            "Mouse wheel: zoom | Drag: move | "
+            "Click: open image gallery"
+        )
+
+    def setText(self, text):
+        """Display a loading or error message."""
+
+        self._image_item.setPixmap(QPixmap())
+        self._status_item.setPlainText(text)
+        self._status_item.setVisible(True)
+        self._scene.setSceneRect(0, 0, 560, 120)
+
+    def set_image(self, pixmap):
+        """Set the original image for interactive zoom."""
+
+        self._status_item.setVisible(False)
+        self._image_item.setPixmap(pixmap)
+        self._scene.setSceneRect(
+            self._image_item.boundingRect()
+        )
+
+        self._auto_fit = True
+        QTimer.singleShot(0, self.fit_image)
+
+    def fit_image(self):
+        """Fit the entire map inside the available area."""
+
+        if self._image_item.pixmap().isNull():
+            return
+
+        self.resetTransform()
+        super().fit_image()
+        self._auto_fit = True
+
+    def wheelEvent(self, event):
+        """Use the mouse wheel to zoom over the map."""
+
+        if self._image_item.pixmap().isNull():
+            event.ignore()
+            return
+
+        self._auto_fit = False
+        super().wheelEvent(event)
+
+    def resizeEvent(self, event):
+        """Adapt to window resizing unless manually zoomed."""
+
+        super().resizeEvent(event)
+
+        if (
+            self._auto_fit
+            and not self._image_item.pixmap().isNull()
+        ):
+            QTimer.singleShot(0, self.fit_image)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_pos = event.position()
+        else:
+            self._press_pos = None
+
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        """Open gallery on click, but not after dragging."""
+
+        should_open = (
+            event.button() == Qt.MouseButton.LeftButton
+            and self._press_pos is not None
+            and (
+                event.position() - self._press_pos
+            ).manhattanLength() < 7
+        )
+
+        self._press_pos = None
+        super().mouseReleaseEvent(event)
+
+        if should_open:
+            self.clicked.emit()
 
 
 class CompanionWindow(QWidget):
@@ -47,6 +188,27 @@ class CompanionWindow(QWidget):
         self.progress = progress
         self.cache = cache
         self.mode = mode
+
+        self.guide_images = GuideImageCache(
+            project_dir / "cache" / "guide_images",
+            self,
+        )
+
+        self._preview_generation = 0
+
+        self._guide_previews = []
+
+        self._collapsed_quests = {
+            "regular": set(),
+            "pve": set(),
+        }
+
+        self._hidden_previews = {
+            "regular": set(),
+            "pve": set(),
+        }
+
+        self._restore_visibility_preferences()
 
         self.setWindowTitle("Tarkov Wiki Lite - Companion")
         self.resize(420, 650)
@@ -139,7 +301,8 @@ class CompanionWindow(QWidget):
 
     def refresh(self) -> None:
         """Reload pinned quests and their saved objectives."""
-
+        self._preview_generation += 1
+        self._guide_previews.clear()
         self.mode_label.setText(
             "PvP" if self.mode == "regular" else "PvE"
         )
@@ -194,16 +357,18 @@ class CompanionWindow(QWidget):
         self.scroll.setWidget(container)
 
     def closeEvent(self, event) -> None:
-       """Save window geometry when the companion closes."""
+        """Save window geometry when the companion closes."""
+
+        self._save_visibility_preferences()
     
-       self.settings.setValue(
-           "companion/geometry",
-           self.saveGeometry()
-       )
+        self.settings.setValue(
+            "companion/geometry",
+            self.saveGeometry()
+        )
     
-       self.settings.sync()
+        self.settings.sync()
     
-       super().closeEvent(event)
+        super().closeEvent(event)
 
     def add_quest_card(
         self,
@@ -216,18 +381,84 @@ class CompanionWindow(QWidget):
         card = QFrame()
         card.setObjectName("QuestCard")
 
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(12, 12, 12, 12)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(12, 12, 12, 12)
+        card_layout.setSpacing(8)
+
+        header = QHBoxLayout()
+        card_layout.addLayout(header)
+
+        content = QWidget(card)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
-        name = QLabel(name_of(task.get("name")))
+        images = get_quest_guide(task) or []
+
+        if images:
+            name = ClickableGuideLabel(
+                name_of(task.get("name"))
+            )
+            name.setCursor(Qt.CursorShape.PointingHandCursor)
+            name.setToolTip("Click to open all quest images")
+
+            name.clicked.connect(
+                lambda t=task, imgs=images:
+                    self.open_quest_gallery(t, imgs)
+            )
+        else:
+            name = QLabel(name_of(task.get("name")))
+
         name.setWordWrap(True)
         name.setTextFormat(Qt.TextFormat.PlainText)
         name.setStyleSheet(
             "color: #bdd393; font-size: 14px;"
             "font-weight: bold;"
         )
-        layout.addWidget(name)
+
+
+        header.addWidget(name, 1)
+
+        collapse_button = QPushButton()
+        collapse_button.setFixedWidth(90)
+        header.addWidget(collapse_button)
+
+        card_layout.addWidget(content)
+
+        card_mode = self.mode
+
+        collapsed = (
+            quest_id in self._collapsed_quests[card_mode]
+        )
+
+        content.setVisible(not collapsed)
+
+        collapse_button.setText(
+            "▶ Show" if collapsed else "▼ Hide"
+        )
+
+        def toggle_details():
+            if content.isHidden():
+                content.show()
+                collapse_button.setText("▼ Hide")
+
+                self._collapsed_quests[card_mode].discard(
+                    quest_id
+                )
+            else:
+                content.hide()
+                collapse_button.setText("▶ Show")
+
+                self._collapsed_quests[card_mode].add(
+                    quest_id
+                )
+            self._save_visibility_preferences()
+
+        collapse_button.clicked.connect(toggle_details)
+
+        
+        if images:
+            self.add_guide_preview(layout, task, images)
 
         state = self.progress.get_state(
             self.mode, quest_id
@@ -323,3 +554,292 @@ class CompanionWindow(QWidget):
                 layout.addWidget(checkbox)
 
         parent_layout.addWidget(card)
+
+
+    def open_quest_gallery(self, task: dict, images: list) -> None:
+        """Open all quest images without leaving Companion."""
+
+        if not images:
+            return
+
+        dialog = GuideDialog(
+            name_of(task.get("name")),
+            images,
+            self.guide_images,
+            self,
+        )
+
+        dialog.exec()
+
+    def add_guide_preview(
+        self,
+        layout: QVBoxLayout,
+        task: dict,
+        images: list,
+    ) -> None:
+        """Show a clickable preview of the quest's main image."""
+
+        candidates = [
+            image for image in images
+            if isinstance(image, dict)
+            and isinstance(image.get("url"), str)
+            and image["url"]
+        ]
+
+        if not candidates:
+            return
+
+        def is_map(image):
+            title = str(image.get("title") or "").lower()
+            return "map" in title
+
+        main_image = next(
+            (image for image in candidates if is_map(image)),
+            candidates[0],
+        )
+
+        caption = QLabel(
+            "MAP PREVIEW — CLICK TO EXPAND"
+            if is_map(main_image)
+            else "REFERENCE IMAGE — CLICK TO EXPAND"
+        )
+
+        caption.setStyleSheet(
+            "color: #9babad; font-size: 10px;"
+        )
+        layout.addWidget(caption)
+
+        preview = ResponsiveGuidePreview("Loading preview...")
+
+        preview.setFixedHeight(
+            self._map_preview_height()
+        )
+
+        self._guide_previews.append(preview)
+
+        preview.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        preview.setStyleSheet("""
+            QGraphicsView {
+                background-color: #10171b;
+                border: 1px solid #405348;
+                border-radius: 5px;
+                color: #9babad;
+                padding: 4px;
+            }
+        """)
+
+        preview.clicked.connect(
+            lambda t=task, imgs=images:
+                self.open_quest_gallery(t, imgs)
+        )
+
+        layout.addWidget(preview)
+
+        
+        controls = QHBoxLayout()
+
+        quest_id = str(task.get("id") or "")
+        mode = self.mode
+
+        hidden_set = self._hidden_previews[mode]
+        is_hidden = quest_id in hidden_set
+
+        # Hide the map without hiding quest objectives
+        preview.setHidden(is_hidden)
+        caption.setHidden(is_hidden)
+
+        toggle_button = QPushButton(
+            "Show Map" if is_hidden else "Hide Map"
+        )
+        controls.addWidget(toggle_button)
+
+        fit_button = QPushButton("Fit Map")
+        fit_button.clicked.connect(preview.fit_image)
+        fit_button.setHidden(is_hidden)
+        controls.addWidget(fit_button)
+
+        gallery_button = QPushButton("View All Images")
+        gallery_button.clicked.connect(
+            lambda checked=False, t=task, imgs=images:
+                self.open_quest_gallery(t, imgs)
+        )
+        controls.addWidget(gallery_button)
+
+
+        def toggle_preview():
+            hidden = quest_id in hidden_set
+
+            if hidden:
+                hidden_set.remove(quest_id)
+            else:
+                hidden_set.add(quest_id)
+
+            now_hidden = not hidden
+
+            preview.setHidden(now_hidden)
+            caption.setHidden(now_hidden)
+            fit_button.setHidden(now_hidden)
+
+            toggle_button.setText(
+                "Show Map" if now_hidden else "Hide Map"
+            )
+
+            if not now_hidden:
+                preview.fit_image()
+
+            self._save_visibility_preferences()
+
+
+        toggle_button.clicked.connect(toggle_preview)
+
+        layout.addLayout(controls)
+
+        generation = self._preview_generation
+
+        self.guide_images.load(
+            main_image["url"],
+            lambda path, error, label=preview, gen=generation:
+                self.on_guide_preview_loaded(
+                    label, path, error, gen
+                ),
+        )
+
+
+    def on_guide_preview_loaded(
+        self,
+        label: QLabel,
+        path,
+        error,
+        generation: int,
+    ) -> None:
+        """Load a responsive, high-resolution preview."""
+
+        if generation != self._preview_generation:
+            return
+
+        try:
+            if error or path is None:
+                label.setText(
+                    "Preview unavailable — click to open gallery"
+                )
+                return
+
+            reader = QImageReader(str(path))
+            reader.setAutoTransform(True)
+
+            original_size = reader.size()
+
+            if original_size.isValid():
+                bounded_size = original_size.scaled(
+                    QSize(1800, 1200),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                )
+
+                if bounded_size != original_size:
+                    reader.setScaledSize(bounded_size)
+
+            decoded = reader.read()
+
+            if decoded.isNull():
+                label.setText(
+                    "Preview unavailable — click to open gallery"
+                )
+                return
+
+            pixmap = QPixmap.fromImage(decoded)
+            label.set_image(pixmap)
+
+        except RuntimeError:
+            return
+
+
+    def _map_preview_height(self) -> int:
+        """Calculate map height based on Companion viewport."""
+
+        if not hasattr(self, "scroll"):
+            return 520
+
+        available_height = self.scroll.viewport().height()
+
+        return max(
+            520,
+            min(900, int(available_height * 0.92)),
+        )
+
+    def resizeEvent(self, event):
+        """Resize map previews with the Companion window."""
+
+        super().resizeEvent(event)
+
+        if not hasattr(self, "_guide_previews"):
+            return
+
+        if not hasattr(self, "scroll"):
+            return
+
+        height = self._map_preview_height()
+
+        for preview in self._guide_previews:
+            try:
+                preview.setFixedHeight(height)
+            except RuntimeError:
+                pass
+
+
+    def _restore_visibility_preferences(self) -> None:
+        """Restore collapsed quests and hidden maps from disk."""
+
+        preferences = (
+            ("_collapsed_quests", "collapsed"),
+            ("_hidden_previews", "hidden_maps"),
+        )
+
+        for mode in ("regular", "pve"):
+            for attribute, key in preferences:
+                setting_key = f"companion/{key}/{mode}"
+
+                raw = self.settings.value(
+                    setting_key, "[]"
+                )
+
+                try:
+                    values = (
+                        json.loads(raw)
+                        if isinstance(raw, str)
+                        else raw
+                    )
+                except (ValueError, TypeError):
+                    values = []
+
+                if not isinstance(values, list):
+                    continue
+
+                valid_ids = {
+                    quest_id
+                    for quest_id in values
+                    if isinstance(quest_id, str)
+                    and quest_id.strip()
+                }
+
+                getattr(self, attribute)[mode] = valid_ids
+
+    def _save_visibility_preferences(self) -> None:
+        """Persist Companion visibility preferences."""
+
+        for mode in ("regular", "pve"):
+            self.settings.setValue(
+                f"companion/collapsed/{mode}",
+                json.dumps(
+                    sorted(self._collapsed_quests[mode])
+                ),
+            )
+
+            self.settings.setValue(
+                f"companion/hidden_maps/{mode}",
+                json.dumps(
+                    sorted(self._hidden_previews[mode])
+                ),
+            )
+
+        self.settings.sync()

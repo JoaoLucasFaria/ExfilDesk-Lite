@@ -26,6 +26,9 @@ from app.ui.items_page import ItemsPage
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QFrame,
+    QLayout,
+    QSizePolicy,
     QApplication,
     QStackedWidget,
     QComboBox,
@@ -404,88 +407,270 @@ class TarkovWikiLite(QMainWindow):
         return summary
 
 
+
     def refresh_home_pins(self) -> None:
-        """Display saved pinned quests on the home page."""
+        """Show all pinned quests with expandable details."""
 
         mode = self.mode.currentData()
         mode_label = "PvP" if mode == "regular" else "PvE"
-
         pinned_ids = self.progress.get_pinned_quests(mode)
 
         self.home_pins_info.setText(
             f"{len(pinned_ids)} pinned quests - {mode_label}"
         )
 
-        # Remove previously displayed quest buttons
         while self.home_pins_layout.count():
             item = self.home_pins_layout.takeAt(0)
             widget = item.widget()
-
             if widget is not None:
                 widget.deleteLater()
 
+        self.home_card_panels = {}
+        self.home_card_buttons = {}
+
         if not pinned_ids:
+            self.home_expanded_quest_id = None
             empty = QLabel(
                 "No pinned quests yet. Open Quests and pin one!"
             )
+            empty.setWordWrap(True)
             empty.setStyleSheet("color: #82989d;")
-
             self.home_pins_layout.addWidget(empty)
             return
 
-        # Use loaded data or read local cache
         tasks = self.tasks or self.cache.load_tasks(mode) or []
-
         tasks_by_id = {
             str(task["id"]): task
             for task in tasks
             if task.get("id")
         }
 
-        # Display up to 6 pinned quests
-        for quest_id in pinned_ids[:6]:
+        if self.home_expanded_quest_id not in pinned_ids:
+            self.home_expanded_quest_id = None
+
+        for quest_id in pinned_ids:
             task = tasks_by_id.get(quest_id)
-
-            if task:
-                quest_name = name_of(task.get("name"))
-            else:
-                quest_name = f"Quest {quest_id[:8]} - data unavailable"
-
-            state = self.progress.get_state(mode, quest_id)
-
-            prefix = "[DONE]" if state["completed"] else "[PIN]"
-
-            if task:
-                summary = self.get_quest_progress_summary(
-                    task, mode
-                )
-            else:
-                summary = "Quest data unavailable"
-
-            button = QPushButton(
-                f"{prefix}  {quest_name}\n{summary}"
+            quest_name = (
+                name_of(task.get("name"))
+                if task else f"Quest {quest_id[:8]}"
             )
 
-            button.setMinimumHeight(58)
+            state = self.progress.get_state(mode, quest_id)
+            prefix = "[DONE]" if state["completed"] else "[PIN]"
+            summary = (
+                self.get_quest_progress_summary(task, mode)
+                if task else "Quest data unavailable"
+            )
+
+            card = QFrame()
+            card.setObjectName("HomeQuestCard")
+            card.setStyleSheet("""
+                QFrame#HomeQuestCard {
+                    background-color: #1b252b;
+                    border: 1px solid #405348;
+                    border-radius: 8px;
+                }
+            """)
+
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(8, 8, 8, 8)
+            card_layout.setSpacing(4)
+
+            button = QPushButton()
             button.setObjectName("PinnedQuest")
-            button.setMinimumHeight(43)
+            button.setMinimumHeight(68)
+            button.setSizePolicy(
+                QSizePolicy.Policy.Expanding,
+                QSizePolicy.Policy.Fixed
+            )
+
+            self.home_card_buttons[quest_id] = (
+                button, prefix, quest_name, summary
+            )
 
             button.clicked.connect(
                 lambda checked=False, qid=quest_id:
-                    self.open_pinned_quest(qid)
+                    self.toggle_home_pinned_details(qid)
             )
 
-            self.home_pins_layout.addWidget(button)
+            card_layout.addWidget(button)
 
-        if len(pinned_ids) > 6:
-            remaining = len(pinned_ids) - 6
-
-            info = QLabel(
-                f"+ {remaining} more pinned quests"
+            details = self.build_home_quest_details(
+                task, quest_id, mode
             )
-            info.setStyleSheet("color: #9babad;")
 
-            self.home_pins_layout.addWidget(info)
+            card_layout.addWidget(details)
+            self.home_card_panels[quest_id] = details
+            self.home_pins_layout.addWidget(card)
+
+        self.update_home_expanded_state()
+
+    def toggle_home_pinned_details(self, quest_id: str) -> None:
+        """Expand one quest without leaving Home."""
+
+        if self.home_expanded_quest_id == quest_id:
+            self.home_expanded_quest_id = None
+        else:
+            self.home_expanded_quest_id = quest_id
+
+        self.update_home_expanded_state()
+
+    def update_home_expanded_state(self) -> None:
+        """Keep at most one pinned quest expanded."""
+
+        for quest_id, panel in self.home_card_panels.items():
+            expanded = quest_id == self.home_expanded_quest_id
+            panel.setVisible(expanded)
+
+            button, prefix, name, summary = (
+                self.home_card_buttons[quest_id]
+            )
+
+            arrow = "▼" if expanded else "▶"
+            button.setText(
+                f"{arrow}  {prefix}  {name}\n{summary}"
+            )
+
+    def build_home_quest_details(
+        self, task: dict | None, quest_id: str, mode: str
+    ) -> QWidget:
+        """Create readable quest details inside Home."""
+
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(12, 8, 12, 12)
+        layout.setSpacing(10)
+
+        if task is None:
+            label = QLabel("Quest data unavailable in local cache.")
+            label.setWordWrap(True)
+            layout.addWidget(label)
+            return panel
+
+        trader = QLabel(
+            f"TRADER: {get_trader_name(task.get('trader'))}"
+        )
+        trader.setStyleSheet(
+            "color: #bdd393; font-weight: bold;"
+        )
+        layout.addWidget(trader)
+
+        description = (
+            task.get("description")
+            or task.get("startText")
+            or ""
+        )
+
+        if isinstance(description, dict):
+            description = (
+                description.get("text")
+                or description.get("description")
+                or ""
+            )
+
+        if isinstance(description, str) and description.strip():
+            description_label = QLabel(description.strip())
+            description_label.setWordWrap(True)
+            description_label.setTextFormat(
+                Qt.TextFormat.PlainText
+            )
+            description_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+            layout.addWidget(description_label)
+
+        objective_title = QLabel("OBJECTIVES")
+        objective_title.setStyleSheet(
+            "color: #bdd393; font-weight: bold;"
+        )
+        layout.addWidget(objective_title)
+
+        objectives = task.get("objectives") or []
+        if isinstance(objectives, dict):
+            objectives = list(objectives.values())
+
+        visible = 0
+        if isinstance(objectives, list):
+            for objective in objectives:
+                if not isinstance(objective, dict):
+                    continue
+
+                text = objective.get("description")
+                if not text:
+                    continue
+
+                visible += 1
+                objective_id = str(objective.get("id") or "")
+                count = objective.get("count")
+
+                required = (
+                    int(count)
+                    if isinstance(count, (int, float))
+                    and not isinstance(count, bool)
+                    and count > 1
+                    else 1
+                )
+
+                saved = (
+                    self.progress.get_objective_progress(
+                        mode, quest_id, objective_id
+                    )
+                    if objective_id else 0
+                )
+
+                marker = "✓" if saved >= required else "○"
+                quantity = (
+                    f" ({saved}/{required})"
+                    if required > 1 else ""
+                )
+
+                label = QLabel(
+                    f"{marker}  {text}{quantity}"
+                )
+                label.setTextFormat(Qt.TextFormat.PlainText)
+                label.setWordWrap(True)
+                layout.addWidget(label)
+
+        if visible == 0:
+            layout.addWidget(
+                QLabel("No trackable objectives available.")
+            )
+
+        images = get_quest_guide(task)
+        if images:
+            guide_button = QPushButton(
+                f"VIEW LOCATION GUIDE ({len(images)} images)"
+            )
+            guide_button.clicked.connect(
+                lambda checked=False, current=task:
+                    self.open_home_quest_guide(current)
+            )
+            layout.addWidget(guide_button)
+
+        full_button = QPushButton("OPEN IN QUESTS")
+        full_button.clicked.connect(
+            lambda checked=False, qid=quest_id:
+                self.open_pinned_quest(qid)
+        )
+        layout.addWidget(full_button)
+
+        return panel
+
+    def open_home_quest_guide(self, task: dict) -> None:
+        """Open a quest's image gallery directly from Home."""
+
+        images = get_quest_guide(task)
+        if not images:
+            return
+
+        dialog = GuideDialog(
+            name_of(task.get("name")),
+            images,
+            self.guide_images,
+            self,
+        )
+        dialog.exec()
+
 
 
     def open_pinned_quest(self, quest_id: str) -> None:
@@ -521,18 +706,32 @@ class TarkovWikiLite(QMainWindow):
         self.pending_quest_id = None
 
 
+
     def _create_home_page(self) -> QWidget:
-        """Create the application home page."""
+        """Create a scrollable Home with pinned quests first."""
 
-        page = QWidget()
-        layout = QVBoxLayout(page)
+        self.home_expanded_quest_id = None
+        self.home_card_panels = {}
+        self.home_card_buttons = {}
 
-        layout.setContentsMargins(40, 40, 40, 40)
-        layout.setSpacing(20)
+        page = QScrollArea()
+        page.setWidgetResizable(True)
+        page.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        page.setStyleSheet("QScrollArea { border: none; }")
+
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(32, 28, 32, 28)
+        layout.setSpacing(14)
+        layout.setSizeConstraint(
+            QLayout.SizeConstraint.SetMinimumSize
+        )
 
         title = QLabel("WELCOME BACK, PMC.")
         title.setStyleSheet("""
-            font-size: 30px;
+            font-size: 28px;
             font-weight: bold;
             color: #e1e9d5;
         """)
@@ -542,21 +741,61 @@ class TarkovWikiLite(QMainWindow):
             "Your lightweight companion for Escape from Tarkov."
         )
         subtitle.setStyleSheet(
-            "font-size: 14px; color: #9babad;"
+            "font-size: 13px; color: #9babad;"
         )
         layout.addWidget(subtitle)
 
-        section = QLabel("QUICK ACCESS")
-        section.setStyleSheet("""
+        companion_button = QPushButton(
+            "OPEN COMPANION MODE"
+        )
+        companion_button.setMinimumHeight(46)
+        companion_button.clicked.connect(
+            self.open_companion_mode
+        )
+        layout.addWidget(companion_button)
+
+        pinned_title = QLabel("PINNED QUESTS")
+        pinned_title.setStyleSheet("""
+            color: #bdd393;
+            font-size: 15px;
+            font-weight: bold;
+            margin-top: 10px;
+        """)
+        layout.addWidget(pinned_title)
+
+        self.home_pins_info = QLabel(
+            "Loading pinned quests..."
+        )
+        self.home_pins_info.setStyleSheet(
+            "color: #9babad; font-size: 12px;"
+        )
+        layout.addWidget(self.home_pins_info)
+
+        self.home_pins_container = QWidget()
+        self.home_pins_layout = QVBoxLayout(
+            self.home_pins_container
+        )
+        self.home_pins_layout.setContentsMargins(
+            0, 0, 0, 0
+        )
+        self.home_pins_layout.setSpacing(10)
+        self.home_pins_layout.setSizeConstraint(
+            QLayout.SizeConstraint.SetMinimumSize
+        )
+
+        layout.addWidget(self.home_pins_container)
+
+        quick_title = QLabel("QUICK ACCESS")
+        quick_title.setStyleSheet("""
             color: #bdd393;
             font-size: 13px;
             font-weight: bold;
-            margin-top: 25px;
+            margin-top: 18px;
         """)
-        layout.addWidget(section)
+        layout.addWidget(quick_title)
 
         cards = QHBoxLayout()
-        cards.setSpacing(14)
+        cards.setSpacing(12)
 
         for text, page_id in [
             ("QUESTS\nObjectives & Rewards", "quests"),
@@ -565,60 +804,14 @@ class TarkovWikiLite(QMainWindow):
         ]:
             button = QPushButton(text)
             button.setObjectName("HomeCard")
-            button.setMinimumHeight(145)
-
+            button.setMinimumHeight(100)
             button.clicked.connect(
                 lambda checked=False, target=page_id:
                     self.open_page(target)
             )
-
             cards.addWidget(button)
 
         layout.addLayout(cards)
-
-        # Companion Mode shortcut
-        companion_button = QPushButton(
-            "OPEN COMPANION MODE"
-        )
-
-        companion_button.setMinimumHeight(48)
-
-        companion_button.clicked.connect(
-            self.open_companion_mode
-        )
-
-        layout.addWidget(companion_button)
-
-        # Pinned quests section
-        pinned_title = QLabel("PINNED QUESTS")
-        pinned_title.setStyleSheet("""
-            color: #bdd393;
-            font-size: 14px;
-            font-weight: bold;
-            margin-top: 20px;
-        """)
-
-        layout.addWidget(pinned_title)
-
-        self.home_pins_info = QLabel("Loading pinned quests...")
-        self.home_pins_info.setStyleSheet(
-            "color: #9babad; font-size: 12px;"
-        )
-
-        layout.addWidget(self.home_pins_info)
-
-        # Container for dynamically created quest buttons
-        self.home_pins_container = QWidget()
-
-        self.home_pins_layout = QVBoxLayout(
-            self.home_pins_container
-        )
-
-        self.home_pins_layout.setContentsMargins(0, 0, 0, 0)
-        self.home_pins_layout.setSpacing(8)
-
-        layout.addWidget(self.home_pins_container)
-
 
         description = QLabel(
             "All quest tracking is manual. "
@@ -630,8 +823,10 @@ class TarkovWikiLite(QMainWindow):
         layout.addWidget(description)
 
         layout.addStretch()
+        page.setWidget(content)
 
         return page
+
 
 
     def _create_quests_page(self) -> QWidget:
