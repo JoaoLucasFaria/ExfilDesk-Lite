@@ -130,6 +130,26 @@ class ProgressManager:
 
         self._set_flag(mode, quest_id, "pinned", pinned)
 
+    
+    def get_completed_quest_ids(self, mode: str) -> set[str]:
+        """Return all completed quest IDs with one database query."""
+
+        if mode not in self.VALID_MODES:
+            raise ValueError("Invalid game mode.")
+
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                """
+                SELECT quest_id
+                FROM quest_progress
+                WHERE mode = ? AND completed = 1
+                """,
+                (mode,),
+            ).fetchall()
+
+        return {row[0] for row in rows}
+
+
     def get_pinned_quests(self, mode: str) -> list[str]:
         """Return IDs of pinned quests."""
 
