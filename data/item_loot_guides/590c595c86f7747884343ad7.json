@@ -1,0 +1,16 @@
+{
+  "item_id": "590c595c86f7747884343ad7",
+  "item_name": "Gas mask air filter",
+  "review_status": "curated",
+  "source": "https://escapefromtarkov.fandom.com/wiki/Gas_mask_air_filter",
+  "containers": [
+    {"name": "Sport bag", "also_known_as": "Duffle bag"},
+    {"name": "Wooden crate"},
+    {"name": "Dead Scav"},
+    {"name": "Weapon box (6x3)"},
+    {"name": "Ground cache"},
+    {"name": "Buried barrel cache"},
+    {"name": "Technical supply crate"}
+  ],
+  "map_notes": []
+}

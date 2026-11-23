@@ -22,9 +22,10 @@ from app.models.guide_catalog import get_quest_guide
 from app.services.guide_images import GuideImageCache
 from app.ui.guide_viewer import GuideDialog
 from app.ui.items_page import ItemsPage
+from app.ui.my_pmc_page import MyPMCPage
 
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import (
     QFrame,
     QLayout,
@@ -85,10 +86,13 @@ class TarkovWikiLite(QMainWindow):
 
     """Main window for Tarkov Wiki Lite."""
     
-    def __init__(self) -> None:
+    def __init__(self, *, sandbox_root: Path | None = None) -> None:
         super().__init__()
 
-        self.setWindowTitle("Tarkov Wiki Lite - v0.2")
+        self.is_sandbox = sandbox_root is not None
+        profile_root = APP_DIR if sandbox_root is None else sandbox_root
+        title = "Tarkov Wiki Lite - v0.2"
+        self.setWindowTitle(f"{title} [SANDBOX]" if self.is_sandbox else title)
         self.resize(1120, 720)
         self.setMinimumSize(850, 550)
 
@@ -103,7 +107,13 @@ class TarkovWikiLite(QMainWindow):
             self.api,
             CACHE_DIR / "item_names_en.json",
         )
-        self.progress = ProgressManager(APP_DIR / "data" / "progress.db")
+        self.progress = ProgressManager(profile_root / "data" / "progress.db")
+        settings_dir = profile_root / "config"
+        settings_dir.mkdir(parents=True, exist_ok=True)
+        self.settings = QSettings(
+            str(settings_dir / "preferences.ini"), QSettings.Format.IniFormat, self,
+        )
+        self.settings.setFallbacksEnabled(False)
         # Application state
         self.tasks = []
         self.filtered_tasks = []
@@ -137,9 +147,14 @@ class TarkovWikiLite(QMainWindow):
             padding-bottom: 25px;
         """)
         sidebar_layout.addWidget(logo)
+        if self.is_sandbox:
+            indicator = QLabel("PMC SANDBOX\nTemporary profile")
+            indicator.setStyleSheet("color: #ffd37a; font-weight: bold; padding-bottom: 8px;")
+            sidebar_layout.addWidget(indicator)
 
         navigation = [
             ("home", "⌂  Home"),
+            ("my_pmc", "*  My PMC"),
             ("quests", "☷  Quests"),
             ("items", "▣  Items"),
             ("flea", "$  Flea Market"),
@@ -178,6 +193,7 @@ class TarkovWikiLite(QMainWindow):
             "quests": 1,
             "items": 2,
             "flea": 3,
+            "my_pmc": 4,
         }
 
         self.stack.addWidget(self._create_home_page())
@@ -197,6 +213,15 @@ class TarkovWikiLite(QMainWindow):
                 "Market prices and item value comparisons."
             )
         )
+
+        self.pmc_page = MyPMCPage(
+              progress=self.progress,
+              cache=self.cache,
+              global_mode_combo=self.mode,
+              settings=self.settings,
+              on_progress_changed=self._refresh_progress_views,
+          )
+        self.stack.addWidget(self.pmc_page)
 
         # Global dark theme
         self.setStyleSheet("""
@@ -286,8 +311,7 @@ class TarkovWikiLite(QMainWindow):
             }
         """)
 
-        # Start on Home without loading quests yet
-        self.open_page("home")
+        self.open_page("my_pmc" if self.is_sandbox else "home")
 
 
 
@@ -301,7 +325,10 @@ class TarkovWikiLite(QMainWindow):
                 self.progress,
                 self.cache,
                 mode,
+                settings=self.settings,
             )
+            if self.is_sandbox:
+                self.companion_window.setWindowTitle("Tarkov Wiki Lite - Companion [SANDBOX]")
 
             self.companion_window.show()
 
@@ -1030,6 +1057,9 @@ class TarkovWikiLite(QMainWindow):
         if page_id == "items":
             self.items_page.ensure_loaded()
 
+        if page_id == "my_pmc":
+            self.pmc_page.refresh()
+
     def open_quest_from_items(self, quest_id: str, mode: str) -> None:
         """Navigate from an item requirement to its quest."""
 
@@ -1284,6 +1314,13 @@ class TarkovWikiLite(QMainWindow):
         self.refresh_home_pins()
     
     
+    def _refresh_progress_views(self) -> None:
+        self.refresh_home_pins()
+        self.update_quest_actions()
+        companion = getattr(self, "companion_window", None)
+        if companion is not None and companion.isVisible():
+            companion.refresh()
+
     def on_completed_toggled(self, checked: bool) -> None:
         """Save the completion state of a quest."""
     
@@ -1307,7 +1344,8 @@ class TarkovWikiLite(QMainWindow):
             "Quest completed" if checked else "Quest marked incomplete"
         )
 
-        self.refresh_home_pins()
+        self._refresh_progress_views()
+        self.pmc_page.refresh()
     
 
     def render_dependencies_html(self, task: dict) -> str:

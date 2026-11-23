@@ -12,25 +12,48 @@ __pycache__/
 # Application cache
 cache/
 
-# User progress database
+# Local data, with two curated guides distributed by the app
 data/
+!/data/
+/data/*
+!/data/item_loot_guides/
+/data/item_loot_guides/*
+!/data/item_loot_guides/590a3efd86f77437d351a25b.json
+!/data/item_loot_guides/590c595c86f7747884343ad7.json
+
+# User progress and temporary databases
 *.db
 *.db-shm
 *.db-wal
 *.db-journal
 *.sqlite
 *.sqlite3
+*.sqlite-*
+*.sqlite3-*
 
 # Local preferences
 config/preferences.ini
+config/preferences.ini.lock
 
 # Local backups
+/backups/
+/backup_pmc_tests/
 *backup*.py
 
 # Logs and temporary files
 *.log
 *.tmp
 *.part
+
+# Local test and audit outputs
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+/test-output/
+/test-results/
+/audit/.pmc_full_baseline/
+/audit/pmc_full_progression_audit.json
 
 # Credentials and environment variables
 .env

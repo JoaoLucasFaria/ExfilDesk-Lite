@@ -1,76 +1,68 @@
-"""Estimated quest unlock paths using known prerequisite relationships.
+"""Estimated unlock sequence for AND, OR and non-completion requirements.
 
-This module does not infer missing requirements or write player progress.
-Incomplete, alternate, active, failed and unknown status dependencies are
-not treated as confirmed completed-gated prerequisites.
+This is an ordering heuristic, not a guarantee of in-game availability.
 """
 
 from __future__ import annotations
 
-from app.models.quest_dependencies import get_task_requirements
-
-COMPLETION_STATUSES = frozenset({"complete", "completed", "success"})
+from app.models.pmc_special_rules import COMPLETE, read_prerequisite_groups, read_requirements
 
 
-def confirmed_completion_requirements(task: dict) -> tuple[str, ...]:
-    """Return prerequisite IDs which explicitly require completion.
-
-    For mixed/unknown statuses, availability cannot be inferred safely and
-    those edges are intentionally excluded from estimated chain depth.
-    """
-    items = []
-    seen = set()
-    for prerequisite_id, statuses in get_task_requirements(task):
-        accepted = {status.strip().lower() for status in statuses if isinstance(status, str)}
-        if not accepted or not accepted.issubset(COMPLETION_STATUSES):
-            continue
-        if prerequisite_id not in seen:
-            items.append(prerequisite_id)
-            seen.add(prerequisite_id)
-    return tuple(items)
+def confirmed_completion_requirements(task: dict, enriched: dict | None = None) -> tuple[str, ...]:
+    and_reqs, _, _ = read_requirements(task, enriched or {})
+    return tuple(dict.fromkeys(
+        req.quest_id for req in and_reqs if req.statuses and req.statuses <= COMPLETE
+    ))
 
 
 def estimated_unlock_depth(
     quest_id: str,
     tasks_by_id: dict[str, dict],
     completed_ids: set[str],
+    enriched_by_id: dict[str, dict] | None = None,
 ) -> int:
-    """Longest chain of known, unfinished completion prerequisites.
+    """Long path across AND gates, shortest known path across OR gates.
 
-    Zero means no *known* unfinished completion prerequisite. It does NOT
-    mean that a quest is available, because data may be incomplete and other
-    unlock gates (level, loyalty, active/failed statuses) may exist.
+    Unknown status gates are not modeled. Cycles/unknown IDs are bounded.
     """
     memo = {}
     visiting = set()
+    enriched_by_id = enriched_by_id or {}
 
-    def visit(current_id: str) -> int:
-        if current_id in completed_ids:
+    def visit(qid):
+        if qid in completed_ids:
             return 0
-        if current_id in memo:
-            return memo[current_id]
-        if current_id in visiting:
-            # Avoid infinite recursion in cyclic or malformed source data.
-            # This is only an estimate; cycles remain for review elsewhere.
+        if qid in memo:
+            return memo[qid]
+        if qid in visiting:
             return 0
-        task = tasks_by_id.get(current_id)
+        task = tasks_by_id.get(qid)
         if not isinstance(task, dict):
             return 0
-        visiting.add(current_id)
+        visiting.add(qid)
+        and_reqs, alternatives, _ = read_prerequisite_groups(task, enriched_by_id.get(qid, {}))
         depth = 0
-        for required_id in confirmed_completion_requirements(task):
-            if required_id not in completed_ids:
-                depth = max(depth, 1 + visit(required_id))
-        visiting.discard(current_id)
-        memo[current_id] = depth
+        for req in and_reqs:
+            if req.statuses and req.statuses <= COMPLETE and req.quest_id not in completed_ids:
+                depth = max(depth, 1 + visit(req.quest_id))
+        if alternatives and all(edge.statuses and edge.statuses <= COMPLETE for edge in alternatives):
+            paths = [edge.quest_id for edge in alternatives if edge.quest_id in tasks_by_id]
+            if paths and not any(rid in completed_ids for rid in paths):
+                depth = max(depth, min(1 + visit(rid) for rid in paths))
+        visiting.remove(qid)
+        memo[qid] = depth
         return depth
 
     return visit(quest_id)
 
 
-def immediate_prerequisites(task: dict) -> tuple[tuple[str, tuple[str, ...]], ...]:
-    """Return all direct requirements and their accepted status labels."""
-    return tuple(
-        (quest_id, tuple(statuses))
-        for quest_id, statuses in get_task_requirements(task)
-    )
+def immediate_prerequisites(
+    task: dict, enriched: dict | None = None
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    and_reqs, _, _ = read_requirements(task, enriched or {})
+    return tuple((item.quest_id, tuple(sorted(item.statuses))) for item in and_reqs)
+
+
+def alternative_prerequisites(task: dict, enriched: dict | None = None) -> tuple[str, ...]:
+    _, alternatives, _ = read_requirements(task, enriched or {})
+    return alternatives

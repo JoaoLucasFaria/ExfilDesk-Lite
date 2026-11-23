@@ -1,0 +1,227 @@
+{
+  "trader": "Prapor",
+  "traderId": "54cb50c76803fa8b248b4571",
+  "totalTasks": 503,
+  "praporTasks": 66,
+  "groupedCounters": [
+    {
+      "variableId": "6a20540cf1b67a977cc5a088",
+      "operator": ">=",
+      "value": "1",
+      "quests": [
+        "Bad Rep Evidence",
+        "Shootout Picnic"
+      ]
+    },
+    {
+      "variableId": "6a20540cf1b67a977cc5a088",
+      "operator": ">=",
+      "value": "3",
+      "quests": [
+        "Background Check",
+        "Belka and Strelka",
+        "Luxurious Life"
+      ]
+    },
+    {
+      "variableId": "6a20540cf1b67a977cc5a088",
+      "operator": ">=",
+      "value": "5",
+      "quests": [
+        "Oil Run",
+        "Power of Persuasion",
+        "Shaking Up the Teller"
+      ]
+    },
+    {
+      "variableId": "6a2688488bba18e0b0187a04",
+      "operator": ">=",
+      "value": "3",
+      "quests": [
+        "Anesthesia",
+        "Postman Pat - Part 1",
+        "Properties All Around"
+      ]
+    },
+    {
+      "variableId": "6a2688488bba18e0b0187a04",
+      "operator": ">=",
+      "value": "5",
+      "quests": [
+        "Delivery From the Past",
+        "Job for a Patriot",
+        "Kings of the Rooftops"
+      ]
+    },
+    {
+      "variableId": "6a32651a811905ed0cac0973",
+      "operator": ">=",
+      "value": "1",
+      "quests": [
+        "Documents",
+        "Easy-Breezy",
+        "Special Comms"
+      ]
+    },
+    {
+      "variableId": "6a32651a811905ed0cac0973",
+      "operator": ">=",
+      "value": "3",
+      "quests": [
+        "Ironclad Proof",
+        "Our Own Land",
+        "Reconnaissance",
+        "The Tarkov Import"
+      ]
+    },
+    {
+      "variableId": "6a326525789ae12ecb0b2807",
+      "operator": ">=",
+      "value": "1",
+      "quests": [
+        "Best Job in the World",
+        "Intimidator",
+        "Unique Experience"
+      ]
+    },
+    {
+      "variableId": "6a326525789ae12ecb0b2807",
+      "operator": ">=",
+      "value": "2",
+      "quests": [
+        "Escort",
+        "Special Order"
+      ]
+    }
+  ],
+  "expectedGroups": {
+    "1": [
+      "Bad Rep Evidence",
+      "Shootout Picnic"
+    ],
+    "3": [
+      "Background Check",
+      "Belka and Strelka",
+      "Luxurious Life"
+    ],
+    "5": [
+      "Oil Run",
+      "Power of Persuasion",
+      "Shaking Up the Teller"
+    ]
+  },
+  "expectedQuestFindings": {
+    "Bad Rep Evidence": [
+      {
+        "id": "5967530a86f77462ba22226b",
+        "name": "Bad Rep Evidence",
+        "level": 0,
+        "gates": [
+          {
+            "variableId": "6a20540cf1b67a977cc5a088",
+            "operator": ">=",
+            "value": 1
+          }
+        ]
+      }
+    ],
+    "Shootout Picnic": [
+      {
+        "id": "59674cd986f7744ab26e32f2",
+        "name": "Shootout Picnic",
+        "level": 0,
+        "gates": [
+          {
+            "variableId": "6a20540cf1b67a977cc5a088",
+            "operator": ">=",
+            "value": 1
+          }
+        ]
+      }
+    ],
+    "Background Check": [
+      {
+        "id": "5936da9e86f7742d65037edf",
+        "name": "Background Check",
+        "level": 0,
+        "gates": [
+          {
+            "variableId": "6a20540cf1b67a977cc5a088",
+            "operator": ">=",
+            "value": 3
+          }
+        ]
+      }
+    ],
+    "Belka and Strelka": [
+      {
+        "id": "675c3507a06634b5110e3c18",
+        "name": "Belka and Strelka",
+        "level": 0,
+        "gates": [
+          {
+            "variableId": "6a20540cf1b67a977cc5a088",
+            "operator": ">=",
+            "value": 3
+          }
+        ]
+      }
+    ],
+    "Luxurious Life": [
+      {
+        "id": "657315e1dccd301f1301416a",
+        "name": "Luxurious Life",
+        "level": 0,
+        "gates": [
+          {
+            "variableId": "6a20540cf1b67a977cc5a088",
+            "operator": ">=",
+            "value": 3
+          }
+        ]
+      }
+    ],
+    "Oil Run": [
+      {
+        "id": "59c124d686f774189b3c843f",
+        "name": "Oil Run",
+        "level": 0,
+        "gates": [
+          {
+            "variableId": "6a20540cf1b67a977cc5a088",
+            "operator": ">=",
+            "value": 5
+          }
+        ]
+      }
+    ],
+    "Power of Persuasion": [
+      {
+        "id": "63a5cf262964a7488f5243ce",
+        "name": "Power of Persuasion",
+        "level": 0,
+        "gates": [
+          {
+            "variableId": "6a20540cf1b67a977cc5a088",
+            "operator": ">=",
+            "value": 5
+          }
+        ]
+      }
+    ],
+    "Shaking Up the Teller": [
+      {
+        "id": "5967725e86f774601a446662",
+        "name": "Shaking Up the Teller",
+        "level": 0,
+        "gates": [
+          {
+            "variableId": "6a20540cf1b67a977cc5a088",
+            "operator": ">=",
+            "value": 5
+          }
+        ]
+      }
+    ]
+  }
+}

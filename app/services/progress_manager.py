@@ -4,12 +4,13 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from app.models.quest_status import COMPLETED, NOT_STARTED, STATUS_LABELS
+
 
 class ProgressManager:
     """Manage manually recorded quest progress."""
 
     VALID_MODES = ("regular", "pve")
-    VALID_FLAGS = ("completed", "pinned")
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = Path(database_path)
@@ -31,19 +32,30 @@ class ProgressManager:
     
         with closing(self._connect()) as connection:
             with connection:
-                # Quest completion and pinned states
-                connection.execute("""
+                connection.execute("BEGIN IMMEDIATE")
+                allowed_statuses = ", ".join(f"'{status}'" for status in STATUS_LABELS)
+                status_column = (
+                    f"status TEXT NOT NULL DEFAULT '{NOT_STARTED}' "
+                    f"CHECK (status IN ({allowed_statuses}))"
+                )
+                connection.execute(f"""
                     CREATE TABLE IF NOT EXISTS quest_progress (
                         mode TEXT NOT NULL,
                         quest_id TEXT NOT NULL,
-                        completed INTEGER NOT NULL DEFAULT 0,
+                        {status_column},
                         pinned INTEGER NOT NULL DEFAULT 0,
                         updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    
                         PRIMARY KEY (mode, quest_id)
                     )
                 """)
-    
+                columns = {row[1] for row in connection.execute("PRAGMA table_info(quest_progress)")}
+                if "completed" in columns:
+                    connection.execute(f"ALTER TABLE quest_progress ADD COLUMN {status_column}")
+                    connection.execute(
+                        "UPDATE quest_progress SET status = ? WHERE completed <> 0", (COMPLETED,),
+                    )
+                    connection.execute("ALTER TABLE quest_progress DROP COLUMN completed")
+
                 # Individual objective progress
                 connection.execute("""
                     CREATE TABLE IF NOT EXISTS objective_progress (
@@ -71,84 +83,74 @@ class ProgressManager:
             raise ValueError("Invalid quest ID.")
 
     def get_state(self, mode: str, quest_id: str) -> dict:
-        """Return saved completion and pin states."""
-
+        """Return the recorded status and the existing completion/pin view."""
         self._validate(mode, quest_id)
-
         with closing(self._connect()) as connection:
             row = connection.execute("""
-                SELECT completed, pinned
-                FROM quest_progress
+                SELECT status, pinned FROM quest_progress
                 WHERE mode = ? AND quest_id = ?
             """, (mode, quest_id)).fetchone()
+        status, pinned = row or (NOT_STARTED, 0)
+        return {"status": status, "completed": status == COMPLETED, "pinned": bool(pinned)}
 
-        if row is None:
-            return {"completed": False, "pinned": False}
-
-        return {
-            "completed": bool(row[0]),
-            "pinned": bool(row[1])
-        }
-
-    def _set_flag(
-        self,
-        mode: str,
-        quest_id: str,
-        flag: str,
-        value: bool
-    ) -> None:
-        """Update a validated quest progress flag."""
-
+    def set_quest_status(self, mode: str, quest_id: str, status: str) -> None:
+        """Replace the quest's recorded status, preserving pins and objectives."""
         self._validate(mode, quest_id)
-
-        if flag not in self.VALID_FLAGS:
-            raise ValueError("Invalid progress flag.")
-
+        if not isinstance(status, str) or status not in STATUS_LABELS:
+            raise ValueError("Invalid quest status.")
         with closing(self._connect()) as connection:
             with connection:
-                connection.execute(f"""
-                    INSERT INTO quest_progress
-                        (mode, quest_id, {flag})
+                connection.execute("""
+                    INSERT INTO quest_progress (mode, quest_id, status)
                     VALUES (?, ?, ?)
                     ON CONFLICT(mode, quest_id)
-                    DO UPDATE SET
-                        {flag} = excluded.{flag},
-                        updated_at = CURRENT_TIMESTAMP
-                """, (mode, quest_id, int(value)))
+                    DO UPDATE SET status = excluded.status, updated_at = CURRENT_TIMESTAMP
+                """, (mode, quest_id, status))
 
-    def set_completed(
-        self, mode: str, quest_id: str, completed: bool
-    ) -> None:
-        """Save whether a quest has been completed."""
+    def set_completed(self, mode: str, quest_id: str, completed: bool) -> None:
+        """Compatibility API used by Quests. Undo applies to completed rows."""
+        if completed:
+            self.set_quest_status(mode, quest_id, COMPLETED)
+            return
+        self._validate(mode, quest_id)
+        with closing(self._connect()) as connection:
+            with connection:
+                connection.execute("""
+                    UPDATE quest_progress SET status = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE mode = ? AND quest_id = ? AND status = ?
+                """, (NOT_STARTED, mode, quest_id, COMPLETED))
 
-        self._set_flag(mode, quest_id, "completed", completed)
+    def set_pinned(self, mode: str, quest_id: str, pinned: bool) -> None:
+        """Update the pin independently of the quest status."""
+        self._validate(mode, quest_id)
+        with closing(self._connect()) as connection:
+            with connection:
+                connection.execute("""
+                    INSERT INTO quest_progress (mode, quest_id, pinned)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(mode, quest_id)
+                    DO UPDATE SET pinned = excluded.pinned, updated_at = CURRENT_TIMESTAMP
+                """, (mode, quest_id, int(pinned)))
 
-    def set_pinned(
-        self, mode: str, quest_id: str, pinned: bool
-    ) -> None:
-        """Save whether a quest is pinned."""
-
-        self._set_flag(mode, quest_id, "pinned", pinned)
-
-    
     def get_completed_quest_ids(self, mode: str) -> set[str]:
-        """Return all completed quest IDs with one database query."""
-
+        """Return completed IDs for legacy views and callers."""
         if mode not in self.VALID_MODES:
             raise ValueError("Invalid game mode.")
-
         with closing(self._connect()) as connection:
-            rows = connection.execute(
-                """
-                SELECT quest_id
-                FROM quest_progress
-                WHERE mode = ? AND completed = 1
-                """,
-                (mode,),
-            ).fetchall()
-
+            rows = connection.execute("""
+                SELECT quest_id FROM quest_progress WHERE mode = ? AND status = ?
+            """, (mode, COMPLETED)).fetchall()
         return {row[0] for row in rows}
 
+    def get_quest_statuses(self, mode: str) -> dict[str, str]:
+        """Read one mode's status snapshot. Missing IDs are Not Started."""
+        if mode not in self.VALID_MODES:
+            raise ValueError("Invalid game mode.")
+        with closing(self._connect()) as connection:
+            rows = connection.execute("""
+                SELECT quest_id, status FROM quest_progress WHERE mode = ? AND status <> ?
+            """, (mode, NOT_STARTED)).fetchall()
+        return dict(rows)
 
     def get_pinned_quests(self, mode: str) -> list[str]:
         """Return IDs of pinned quests."""

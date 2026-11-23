@@ -170,18 +170,13 @@ class CompanionWindow(QWidget):
         progress: ProgressManager,
         cache: CacheManager,
         mode: str = "regular",
+        *,
+        settings: QSettings,
     ) -> None:
         super().__init__()
 
-        # Save window preferences on the local HD
         project_dir = Path(__file__).resolve().parents[2]
-        settings_dir = project_dir / "config"
-        settings_dir.mkdir(parents=True, exist_ok=True)
-
-        self.settings = QSettings(
-            str(settings_dir / "preferences.ini"),
-            QSettings.Format.IniFormat
-        )
+        self.settings = settings
 
         self.geometry_restored = False
 

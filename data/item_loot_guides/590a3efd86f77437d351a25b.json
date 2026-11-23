@@ -1,0 +1,23 @@
+{
+  "item_id": "590a3efd86f77437d351a25b",
+  "item_name": "Gas analyzer",
+  "review_status": "curated",
+  "source": "https://escapefromtarkov.fandom.com/wiki/Gas_analyzer",
+  "containers": [
+    {"name": "Drawer", "also_known_as": "Filing cabinet drawer"},
+    {"name": "Sport bag", "also_known_as": "Duffle bag"},
+    {"name": "Toolbox"},
+    {"name": "Dead Scav"},
+    {"name": "Ground cache"},
+    {"name": "Buried barrel cache"},
+    {"name": "Technical supply crate"},
+    {"name": "Medical supply crate"},
+    {"name": "Jacket"}
+  ],
+  "map_notes": [
+    "Interchange: OLI, Techlight, Techno, IDEA warehouse offices and power plant are listed as possible search areas.",
+    "Customs: shelves near the Tarcone director's office and the trailer near Administration Gate are documented spots.",
+    "Factory: a table in the pumping station is listed as a potential loose-loot location.",
+    "Reserve: RB-BK, RB-PKPM, RB-VO and RB-AK appear in the wiki location notes."
+  ]
+}

@@ -1,206 +1,526 @@
-"""My PMC beta: manual profile and conservative quest progression browser.
+"""My PMC v0.4.4: verified story gates + initial task dialogue fixes.
 
-Reads the existing quest cache and progress database. Does not alter the
-schema, the underlying quest list, or the quest requirements snapshot.
+Side tasks are predicted automatically from known requirements. Player overrides
+are display-only and stored per mode. Story's Tour milestone tracker is kept
+separate from side tasks; existing completion data is never rewritten.
 """
-
 from __future__ import annotations
 
 import html
+import json
 import re
-from pathlib import Path
 
 from PySide6.QtCore import Qt, QSettings
 from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QComboBox,
-    QFrame,
-    QHBoxLayout,
-    QHeaderView,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QSizePolicy,
-    QSpinBox,
-    QSplitter,
-    QTableWidget,
-    QTableWidgetItem,
-    QTabWidget,
-    QTextBrowser,
-    QVBoxLayout,
-    QWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QFrame, QGridLayout,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton,
+    QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTableWidget,
+    QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
-from app.models.pmc_availability import evaluate_quests
-from app.models.pmc_progression import estimated_unlock_depth, immediate_prerequisites
+from app.models.pmc_availability import evaluate_quests, QuestEvaluation
+from app.models.pmc_progression import (
+    estimated_unlock_depth, immediate_prerequisites,
+)
+from app.models.pmc_trader_levels import LOYALTY_TRADERS
+from app.models.pmc_impacts import build_quest_impacts
+from app.models.pmc_map_progress import map_travel_hint
+from app.models.pmc_story_gates import BOREAS_C1_HANDOFF, STORY_FLAG_LABELS
+from app.models.pmc_special_rules import read_prerequisite_groups, resolve_variant_requirements
+from app.models.quest_status import ACTIVE, COMPLETED, FAILED, NOT_STARTED, STATUS_LABELS, status_matches
+from app.models.pmc_visibility import (
+    TOUR_STAGES, STORY_CHAPTERS, lane_for, availability_label,
+)
 from app.models.quest import name_of
 from app.services.pmc_enriched import load_requirements
 from app.services.traders import get_trader_name
 
-
-ROOT = Path(__file__).resolve().parents[2]
-
 STATE_ORDER = (
-    ("potentially_available", "Potentially Available"),
-    ("upcoming", "Upcoming Tasks"),
-    ("needs_review", "Needs Review"),
-    ("completed", "Completed Tasks"),
-    ("faction_locked", "Faction Locked"),
+    ("potentially_available", "Available"),
+    ("upcoming", "Upcoming"),
+    ("needs_review", "Verify"),
+    ("completed", "Completed"),
+    ("faction_locked", "Other faction"),
 )
+TAB_NAMES = ("Available", "Upcoming", "Active", "Completed", "Failed")
 
 
 class MyPMCPage(QWidget):
-    """Read-only requirements evaluation with manual completion tracking."""
+    """Five-section PMC progress workspace sharing the global game mode."""
 
-    def __init__(self, progress, cache, global_mode_combo, on_progress_changed=None):
+    def __init__(self, progress, cache, global_mode_combo, on_progress_changed=None, *,
+                 settings: QSettings):
         super().__init__()
         self.progress = progress
         self.cache = cache
         self.global_mode_combo = global_mode_combo
         self.on_progress_changed = on_progress_changed
-        self.settings = QSettings(
-            str(ROOT / "config" / "preferences.ini"),
-            QSettings.Format.IniFormat,
-        )
+        self.settings = settings
         self.tasks_by_id = {}
+        self._quest_statuses = {}
         self._completed_ids = set()
+        self._visible_ids = set()  # explicit manual Available overrides (legacy-compatible)
+        self._hidden_ids = set()   # explicit manual Unavailable overrides
+        self.impacts = {}
+        self.enriched_by_id = {}
         self.evaluations = {}
         self._selected_quest_id = None
         self._rows_by_state = {state: [] for state, _ in STATE_ORDER}
         self._tables = {}
+        self.trader_combos = {}
+        self.count_labels = {}
         self._build_ui()
         self.global_mode_combo.currentIndexChanged.connect(self._global_mode_changed)
         self._global_mode_changed()
 
+    @staticmethod
+    def _muted(text):
+        label = QLabel(text)
+        label.setWordWrap(True)
+        label.setStyleSheet("color: #a3b2b3;")
+        return label
+
+    @staticmethod
+    def _panel(title):
+        panel = QFrame()
+        panel.setStyleSheet(
+            "QFrame {background:#202c2d; border:1px solid #405348; border-radius:8px;}"
+            "QFrame QLabel {border: none;}"
+        )
+        column = QVBoxLayout(panel)
+        column.setContentsMargins(14, 12, 14, 12)
+        column.setSpacing(9)
+        label = QLabel(title)
+        label.setStyleSheet("font-size:15px; font-weight:bold; color:#bdd393; border:none;")
+        column.addWidget(label)
+        return panel, column
+
+    @staticmethod
+    def _scroll_widget(widget):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(widget)
+        return scroll
+
     def _build_ui(self):
         self.setObjectName("MyPMCPage")
         root = QVBoxLayout(self)
-        root.setContentsMargins(24, 22, 24, 20)
-        root.setSpacing(11)
+        root.setContentsMargins(22, 18, 22, 18)
+        root.setSpacing(9)
+        header = QLabel("MY PMC")
+        header.setStyleSheet("font-size:26px; font-weight:bold; color:#bdd393;")
+        root.addWidget(header)
+        root.addWidget(self._muted(
+            "Your progression workspace. Profile and quest tracking are saved per game mode."
+        ))
 
-        heading = QLabel("MY PMC")
-        heading.setStyleSheet("font-size: 26px; font-weight: bold; color: #bdd393;")
-        root.addWidget(heading)
+        self.sections = QTabWidget()
+        self.sections.addTab(self._build_overview(), "Overview")
+        self.sections.addTab(self._build_tasks(), "Tasks")
+        self.sections.addTab(self._build_story(), "Story Quests")
+        self.sections.addTab(self._build_hideout(), "Hideout")
+        self.sections.addTab(self._build_goals(), "Goals")
+        root.addWidget(self.sections, 1)
 
-        intro = QLabel("Your quest progression. All tracking is manual; availability is an estimate.")
-        intro.setWordWrap(True)
-        intro.setStyleSheet("color: #9babad;")
-        root.addWidget(intro)
+        self.mode_combo.currentIndexChanged.connect(self._user_mode_changed)
+        self.faction_combo.currentIndexChanged.connect(self._profile_changed)
+        self.level_spin.valueChanged.connect(self._profile_changed)
+        self.name_edit.textChanged.connect(self._name_changed)
+        self.tour_combo.currentIndexChanged.connect(self._tour_changed)
+        self.story_chapter_combo.currentIndexChanged.connect(self._story_chapter_changed)
+        self.boreas_c1_checkbox.toggled.connect(self._boreas_checkpoint_changed)
+        for combo in self.trader_combos.values():
+            combo.currentIndexChanged.connect(self._profile_changed)
 
-        profile = QFrame()
-        profile.setObjectName("PMCProfile")
-        profile.setStyleSheet("""
-            QFrame#PMCProfile {background: #202c2d; border: 1px solid #405348; border-radius: 8px;}
-        """)
-        profile_row = QHBoxLayout(profile)
-        profile_row.setContentsMargins(14, 10, 14, 10)
-        profile_row.setSpacing(9)
+    def _build_overview(self):
+        container = QWidget()
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(7, 12, 7, 16)
+        layout.setSpacing(14)
 
-        profile_row.addWidget(QLabel("MODE"))
+        profile, body = self._panel("PMC PROFILE")
+        grid = QGridLayout()
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
         self.mode_combo = QComboBox()
         self.mode_combo.addItem("PvP", "regular")
         self.mode_combo.addItem("PvE", "pve")
-        profile_row.addWidget(self.mode_combo)
-
-        profile_row.addWidget(QLabel("FACTION"))
+        self.name_edit = QLineEdit()
+        self.name_edit.setMaxLength(48)
+        self.name_edit.setPlaceholderText("Optional PMC name")
         self.faction_combo = QComboBox()
         self.faction_combo.addItems(["USEC", "BEAR"])
-        profile_row.addWidget(self.faction_combo)
-
-        profile_row.addWidget(QLabel("PMC LEVEL"))
         self.level_spin = QSpinBox()
         self.level_spin.setRange(1, 79)
-        self.level_spin.setFixedWidth(80)
-        profile_row.addWidget(self.level_spin)
+        for row, label1, control1, label2, control2 in (
+            (0, "GAME MODE", self.mode_combo, "PMC NAME", self.name_edit),
+            (1, "FACTION", self.faction_combo, "PMC LEVEL", self.level_spin),
+        ):
+            grid.addWidget(QLabel(label1), row, 0)
+            grid.addWidget(control1, row, 1)
+            grid.addWidget(QLabel(label2), row, 2)
+            grid.addWidget(control2, row, 3)
+        body.addLayout(grid)
+        body.addWidget(self._muted("All values are configured manually. PvP and PvE profiles are independent."))
+        layout.addWidget(profile)
 
-        refresh_button = QPushButton("Recalculate")
-        refresh_button.clicked.connect(self.refresh)
-        profile_row.addWidget(refresh_button)
-        root.addWidget(profile)
+        traders, trader_body = self._panel("TRADER LOYALTY LEVELS")
+        trader_body.addWidget(self._muted(
+            "Unknown trader = access not configured. LL0 = trader locked. "
+            "LL1-LL4 = unlocked at the selected loyalty level. "
+            "Only traders you have actually unlocked should be LL1+."
+        ))
+        trader_grid = QGridLayout()
+        trader_grid.setHorizontalSpacing(10)
+        trader_grid.setVerticalSpacing(9)
+        for index, trader in enumerate(LOYALTY_TRADERS):
+            wrapper = QWidget()
+            box = QHBoxLayout(wrapper)
+            box.setContentsMargins(0, 0, 0, 0)
+            box.setSpacing(5)
+            label = QLabel(trader)
+            label.setMinimumWidth(88)
+            control = QComboBox()
+            control.addItem("Unknown trader", -1)
+            control.addItem("LL0 - Locked", 0)
+            for level in range(1, 5):
+                control.addItem(f"LL{level}", level)
+            control.setMinimumWidth(142)
+            self.trader_combos[trader] = control
+            box.addWidget(label)
+            box.addWidget(control, 1)
+            trader_grid.addWidget(wrapper, index // 3, index % 3)
+        trader_body.addLayout(trader_grid)
+        trader_body.addWidget(self._muted(
+            "Only standard LL traders appear here. Untracked trader conditions remain flagged in Tasks."
+        ))
+        layout.addWidget(traders)
 
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        self.status.setStyleSheet("color: #c3a979;")
-        root.addWidget(self.status)
-
-        summaries = QHBoxLayout()
-        self.count_labels = {}
-        for state, label in STATE_ORDER:
+        progress_panel, progress_body = self._panel("PROGRESSION OVERVIEW")
+        counts = QHBoxLayout()
+        for state, caption in STATE_ORDER:
             frame = QFrame()
-            frame.setStyleSheet("""
-                QFrame {background: #1e292d; border: 1px solid #405348; border-radius: 7px;}
-            """)
-            group = QVBoxLayout(frame)
-            group.setContentsMargins(8, 8, 8, 8)
-            count = QLabel("—")
-            count.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            count.setStyleSheet("font-size: 22px; font-weight: bold; color: #bdd393; border: none;")
-            caption = QLabel(label)
-            caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            caption.setWordWrap(True)
-            caption.setStyleSheet("font-size: 11px; color: #b8c6c6; border: none;")
-            group.addWidget(count)
-            group.addWidget(caption)
-            self.count_labels[state] = count
-            summaries.addWidget(frame, 1)
-        root.addLayout(summaries)
+            frame.setStyleSheet(
+                "QFrame {background:#152025; border:1px solid #34494b; border-radius:6px;}"
+            )
+            cell = QVBoxLayout(frame)
+            cell.setContentsMargins(5, 8, 5, 8)
+            number = QLabel("0")
+            number.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            number.setStyleSheet("color:#bdd393; font-size:21px; font-weight:bold; border:none;")
+            heading = QLabel(caption)
+            heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            heading.setWordWrap(True)
+            heading.setStyleSheet("color:#b9c5c6; font-size:11px; border:none;")
+            cell.addWidget(number)
+            cell.addWidget(heading)
+            counts.addWidget(frame, 1)
+            self.count_labels[state] = number
+        progress_body.addLayout(counts)
+        self.status = self._muted("Checking locally cached quest requirements...")
+        progress_body.addWidget(self.status)
+        layout.addWidget(progress_panel)
 
+        next_panel, next_body = self._panel("WHAT TO DO NEXT")
+        self.next_steps_label = self._muted("Quest candidates will appear after the profile loads.")
+        next_body.addWidget(self.next_steps_label)
+        next_body.addWidget(self._muted(
+            "Known eligibility is calculated automatically. Manual availability corrections "
+            "are optional; uncertain requirements stay in Upcoming."
+        ))
+        go_tasks = QPushButton("Open Tasks")
+        go_tasks.clicked.connect(lambda: self.sections.setCurrentIndex(1))
+        next_body.addWidget(go_tasks)
+        layout.addWidget(next_panel)
+
+        priority_panel, priority_body = self._panel("ITEM PRIORITIES — PLANNED")
+        line = QHBoxLayout()
+        for priority, label in (
+            ("P1", "Need Now"), ("P2", "Coming Soon"),
+            ("P3", "Plan Ahead"), ("P4", "Low Priority"),
+        ):
+            box = QFrame()
+            box.setStyleSheet(
+                "QFrame {background:#152025; border:1px solid #34494b; border-radius:6px;}"
+            )
+            inner = QVBoxLayout(box)
+            inner.setContentsMargins(7, 8, 7, 8)
+            first = QLabel(priority)
+            first.setStyleSheet("font-weight:bold;color:#bdd393;border:none;")
+            second = QLabel(label)
+            second.setStyleSheet("font-size:11px;color:#a4b0b2;border:none;")
+            inner.addWidget(first)
+            inner.addWidget(second)
+            line.addWidget(box, 1)
+        priority_body.addLayout(line)
+        priority_body.addWidget(self._muted(
+            "Item needs from Tasks, Hideout and Goals will be consolidated here in v0.8. "
+            "No placeholder item quantities are treated as real requirements."
+        ))
+        layout.addWidget(priority_panel)
+        layout.addStretch()
+        return self._scroll_widget(container)
+
+    def _build_tasks(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(6, 12, 6, 8)
+        layout.setSpacing(9)
+        layout.addWidget(self._muted(
+            "Available predicts tasks whose known gates are satisfied. "
+            "Upcoming contains blocked or uncertain tasks; Completed contains your hand-ins. "
+            "Story is tracked separately. Use manual corrections only when the game disagrees."
+        ))
+        self.task_status = self._muted("")
+        layout.addWidget(self.task_status)
+        search_row = QHBoxLayout()
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Find a quest in the selected category...")
+        self.search.setPlaceholderText("Find a quest...")
         self.search.textChanged.connect(self._render_rows)
-        root.addWidget(self.search)
+        search_row.addWidget(self.search, 1)
+        self.sort_combo = QComboBox()
+        self.sort_combo.addItem("Name A–Z", "alphabetical")
+        self.sort_combo.addItem("Closest unlock", "unlock")
+        self.sort_combo.addItem("Minimum level", "level")
+        self.sort_combo.addItem("Trader", "trader")
+        self.sort_combo.currentIndexChanged.connect(self._render_rows)
+        search_row.addWidget(self.sort_combo)
+        self.trader_filter = QComboBox()
+        self.trader_filter.addItem("All traders", "")
+        for trader in LOYALTY_TRADERS:
+            self.trader_filter.addItem(trader, trader)
+        self.trader_filter.addItem("Special / other", "__other__")
+        self.trader_filter.currentIndexChanged.connect(self._render_rows)
+        search_row.addWidget(self.trader_filter)
+        self.show_other_faction = QCheckBox("Show other faction")
+        self.show_other_faction.toggled.connect(self._render_rows)
+        search_row.addWidget(self.show_other_faction)
+        layout.addLayout(search_row)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.tabs = QTabWidget()
-        for state, title in STATE_ORDER:
-            table = QTableWidget(0, 2)
-            table.setHorizontalHeaderLabels(["Quest", "Known requirements / notes"])
+        for title in TAB_NAMES:
+            table = QTableWidget(0, 3)
+            table.setHorizontalHeaderLabels(["Quest", "Status", "Known requirements / notes"])
             table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
             table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
             table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
             table.verticalHeader().hide()
             table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
             table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-            table.setColumnWidth(1, 245)
+            table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+            table.setColumnWidth(1, 78)
             table.setAlternatingRowColors(True)
             table.itemSelectionChanged.connect(
-                lambda table=table, state=state: self._selection_changed(table, state)
+                lambda table=table: self._selection_changed(table)
             )
-            self._tables[state] = table
+            self._tables[title] = table
             self.tabs.addTab(table, title)
         self.tabs.currentChanged.connect(self._category_changed)
         splitter.addWidget(self.tabs)
 
-        right_panel = QWidget()
-        right_layout = QVBoxLayout(right_panel)
-        right_layout.setContentsMargins(5, 0, 0, 0)
-        right_layout.setSpacing(7)
+        panel = QWidget()
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(7, 0, 0, 0)
+        panel_layout.setSpacing(8)
         self.details = QTextBrowser()
         self.details.setOpenLinks(False)
-        self.details.setHtml("<p>Select a quest to see what is known about its unlock conditions.</p>")
-        right_layout.addWidget(self.details, 1)
-        self.completion_button = QPushButton("Mark Completed")
-        self.completion_button.setEnabled(False)
-        self.completion_button.clicked.connect(self._toggle_completed)
-        right_layout.addWidget(self.completion_button)
-        splitter.addWidget(right_panel)
+        self.details.setHtml("<p>Select a quest to see its requirements.</p>")
+        panel_layout.addWidget(self.details, 1)
+        corrections = QHBoxLayout()
+        self.force_available_button = QPushButton("Mark Available")
+        self.force_available_button.setEnabled(False)
+        self.force_available_button.clicked.connect(
+            lambda: self._set_visibility_override("available")
+        )
+        self.force_unavailable_button = QPushButton("Mark Unavailable")
+        self.force_unavailable_button.setEnabled(False)
+        self.force_unavailable_button.clicked.connect(
+            lambda: self._set_visibility_override("unavailable")
+        )
+        corrections.addWidget(self.force_available_button)
+        corrections.addWidget(self.force_unavailable_button)
+        panel_layout.addLayout(corrections)
+        self.clear_override_button = QPushButton("Use Automatic Prediction")
+        self.clear_override_button.setEnabled(False)
+        self.clear_override_button.clicked.connect(self._clear_visibility_override)
+        panel_layout.addWidget(self.clear_override_button)
+        status_controls = QGridLayout()
+        self.status_buttons = {}
+        for index, (status, label) in enumerate((
+            (ACTIVE, "Mark Active"), (COMPLETED, "Mark Completed"),
+            (FAILED, "Mark Failed"), (NOT_STARTED, "Reset Status"),
+        )):
+            button = QPushButton(label)
+            button.setEnabled(False)
+            button.clicked.connect(lambda checked=False, target=status: self._set_quest_status(target))
+            self.status_buttons[status] = button
+            status_controls.addWidget(button, index // 2, index % 2)
+        panel_layout.addLayout(status_controls)
+        self.open_quests_button = QPushButton("Open in Quests")
+        self.open_quests_button.setEnabled(False)
+        self.open_quests_button.clicked.connect(self._open_in_quests)
+        panel_layout.addWidget(self.open_quests_button)
+        splitter.addWidget(panel)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
         splitter.setSizes([570, 360])
-        root.addWidget(splitter, 1)
+        layout.addWidget(splitter, 1)
+        layout.addWidget(self._muted(
+            "Available and Upcoming show quests with no recorded progress. "
+            "Availability overrides are saved separately from recorded status."
+        ))
+        return page
 
-        small_print = QLabel(
-            "Upcoming is ordered by estimated distance through known prerequisite chains "
-            "and level gates, not a guaranteed in-game unlock order. "
-            "Trader loyalty and alternate paths may need manual confirmation."
+    def _build_story(self):
+        """Story progress is separate from trader side quests."""
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 12, 8, 10)
+        layout.setSpacing(10)
+        layout.addWidget(self._muted(
+            "Story chapters are tracked separately from trader tasks. "
+            "Tour milestones below are a manual summary, not every in-game objective. "
+            "Detailed chapter objectives need a separately verified story dataset."
+        ))
+        chapter_row = QHBoxLayout()
+        chapter_row.addWidget(QLabel("CHAPTER"))
+        self.story_chapter_combo = QComboBox()
+        self.story_chapter_combo.addItems(STORY_CHAPTERS)
+        chapter_row.addWidget(self.story_chapter_combo, 1)
+        layout.addLayout(chapter_row)
+        self.story_message = self._muted("")
+        layout.addWidget(self.story_message)
+        self.story_tour_panel, body = self._panel("TOUR — MILESTONE TRACKER")
+        body.addWidget(self._muted(
+            "Choose the current milestone or mark the next one complete. "
+            "Existing Tour progress is preserved per PvP/PvE profile; "
+            "trader LL is configured separately in Overview."
+        ))
+        self.tour_combo = QComboBox()
+        for index, (label, _) in enumerate(TOUR_STAGES):
+            self.tour_combo.addItem(f"{index}. {label}", index)
+        body.addWidget(self.tour_combo)
+        self.tour_summary = self._muted(TOUR_STAGES[0][1])
+        body.addWidget(self.tour_summary)
+        self.story_steps_table = QTableWidget(0, 2)
+        self.story_steps_table.setHorizontalHeaderLabels(["Tour milestone", "Progress"])
+        self.story_steps_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.story_steps_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.story_steps_table.verticalHeader().hide()
+        self.story_steps_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.Stretch
         )
-        small_print.setWordWrap(True)
-        small_print.setStyleSheet("color: #8da1a3; font-size: 11px;")
-        root.addWidget(small_print)
+        self.story_steps_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.story_steps_table.setMinimumHeight(230)
+        body.addWidget(self.story_steps_table)
+        steps_row = QHBoxLayout()
+        self.story_undo_button = QPushButton("Undo Previous Milestone")
+        self.story_undo_button.clicked.connect(self._undo_tour_step)
+        steps_row.addWidget(self.story_undo_button)
+        self.story_next_button = QPushButton("Complete Current Milestone")
+        self.story_next_button.clicked.connect(self._advance_tour_step)
+        steps_row.addWidget(self.story_next_button)
+        body.addLayout(steps_row)
+        layout.addWidget(self.story_tour_panel, 1)
+        self.story_boreas_panel, boreas_body = self._panel(
+            "BOREAS — VERIFIED STORY UNLOCK"
+        )
+        boreas_body.addWidget(self._muted(
+            "This is one verified Boreas milestone, not a complete chapter "
+            "walkthrough. Checking it will recalculate four side quests. "
+            "The full chapter tracker will be added after validating its steps."
+        ))
+        self.boreas_c1_checkbox = QCheckBox(
+            "I handed the three C-1 hard drives to Mechanic"
+        )
+        boreas_body.addWidget(self.boreas_c1_checkbox)
+        boreas_body.addWidget(self._muted(
+            "Unlocks after this story hand-in: A Wedge Between Us, "
+            "Fresh Stock, Oil Change and War Never Changes. "
+            "Their trader LL and other requirements still apply."
+        ))
+        layout.addWidget(self.story_boreas_panel)
+        layout.addStretch()
+        return self._scroll_widget(page)
 
-        self.mode_combo.currentIndexChanged.connect(self._user_mode_changed)
-        self.level_spin.valueChanged.connect(self._profile_changed)
-        self.faction_combo.currentIndexChanged.connect(self._profile_changed)
+    def _story_chapter_changed(self, *_):
+        chapter = self.story_chapter_combo.currentText()
+        is_tour = chapter == "Tour"
+        is_boreas = chapter == "Boreas"
+        self.story_tour_panel.setVisible(is_tour)
+        self.story_boreas_panel.setVisible(is_boreas)
+        if is_tour:
+            self.story_message.setText(
+                "Complete the relevant milestone to confirm the first trader conversation. "
+                "Trader loyalty is configured separately in Overview."
+            )
+        elif is_boreas:
+            self.story_message.setText(
+                "Verified Boreas side-task unlock: hand the three C-1 hard drives "
+                "to Mechanic. This is distinct from completing the entire chapter."
+            )
+        else:
+            self.story_message.setText(
+                "This chapter is listed for navigation, but its step-by-step data "
+                "has not been verified or implemented yet. No progress is changed."
+            )
+
+    def _boreas_checkpoint_changed(self, checked):
+        self.settings.setValue(
+            f"pmc/{self._mode()}/story/{BOREAS_C1_HANDOFF}", bool(checked)
+        )
+        self.settings.sync()
+        self.refresh()
+
+    def _story_flags(self) -> set[str]:
+        return {BOREAS_C1_HANDOFF} if self.boreas_c1_checkbox.isChecked() else set()
+
+    def _advance_tour_step(self):
+        stage = self._tour_stage()
+        if stage < len(TOUR_STAGES) - 1:
+            self.tour_combo.setCurrentIndex(stage + 1)
+
+    def _undo_tour_step(self):
+        stage = self._tour_stage()
+        if stage > 0:
+            self.tour_combo.setCurrentIndex(stage - 1)
+
+    def _build_hideout(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(12, 16, 12, 12)
+        panel, body = self._panel("HIDEOUT TRACKER — COMING IN v0.6")
+        body.addWidget(self._muted(
+            "This space will let you select the current and target level of each Hideout station, "
+            "then calculate upgrade requirements and materials for your item priorities."
+        ))
+        body.addWidget(self._muted(
+            "Not implemented yet: no station levels or items are saved on this page."
+        ))
+        layout.addWidget(panel)
+        layout.addStretch()
+        return page
+
+    def _build_goals(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(12, 16, 12, 12)
+        panel, body = self._panel("GOALS — COMING IN v0.7")
+        body.addWidget(self._muted(
+            "Planned: Kappa Container, Bigger Pockets, main story / Escape from Tarkov, "
+            "and trader progression. Choose goals and get a clear ordered plan in Overview."
+        ))
+        body.addWidget(self._muted(
+            "Goal selection and progress calculations are not available yet. "
+            "Quest completion tracking is already functional in Tasks."
+        ))
+        layout.addWidget(panel)
+        layout.addStretch()
+        return page
 
     def _mode(self):
         return self.global_mode_combo.currentData() or "regular"
@@ -208,11 +528,12 @@ class MyPMCPage(QWidget):
     def _global_mode_changed(self, *_):
         mode = self._mode()
         index = self.mode_combo.findData(mode)
-        before = self.mode_combo.blockSignals(True)
+        old = self.mode_combo.blockSignals(True)
         if index >= 0:
             self.mode_combo.setCurrentIndex(index)
-        self.mode_combo.blockSignals(before)
+        self.mode_combo.blockSignals(old)
         self._load_profile(mode)
+        self._story_chapter_changed()
         self.refresh()
 
     def _user_mode_changed(self, *_):
@@ -221,57 +542,186 @@ class MyPMCPage(QWidget):
         if index < 0:
             return
         if index != self.global_mode_combo.currentIndex():
-            # Existing Quests/Home/Items mode remains the single source of truth.
+            # Keep global PvP/PvE mode authoritative for Home and Quests.
             self.global_mode_combo.setCurrentIndex(index)
         else:
             self._global_mode_changed()
 
     def _load_profile(self, mode):
         faction = str(self.settings.value(f"pmc/{mode}/faction", "USEC"))
-        level_raw = self.settings.value(f"pmc/{mode}/level", 1)
+        raw_level = self.settings.value(f"pmc/{mode}/level", 1)
         try:
-            level = max(1, min(79, int(level_raw)))
-        except (ValueError, TypeError):
+            level = min(79, max(1, int(raw_level)))
+        except (TypeError, ValueError):
             level = 1
-        for widget in (self.faction_combo, self.level_spin):
+        nickname = str(self.settings.value(f"pmc/{mode}/name", ""))[:48]
+        controls = [self.faction_combo, self.level_spin, self.name_edit]
+        controls.extend(self.trader_combos.values())
+        for widget in controls:
             widget.blockSignals(True)
         self.faction_combo.setCurrentText(faction if faction in ("USEC", "BEAR") else "USEC")
         self.level_spin.setValue(level)
-        for widget in (self.faction_combo, self.level_spin):
+        self.name_edit.setText(nickname)
+        trader_levels = self._load_trader_levels(mode)
+        writable = self.settings.status() == QSettings.Status.NoError
+        for name, combo in self.trader_combos.items():
+            index = combo.findData(trader_levels[name])
+            combo.setCurrentIndex(index if index >= 0 else 0)
+            combo.setEnabled(writable)
+            combo.setToolTip("" if writable else "Trader preferences could not be saved. Reopen the app to retry.")
+        stage = self.settings.value(f"pmc/{mode}/tour_stage", 0)
+        try:
+            stage = int(stage)
+        except (ValueError, TypeError):
+            stage = 0
+        self.tour_combo.blockSignals(True)
+        self.tour_combo.setCurrentIndex(stage if 0 <= stage < len(TOUR_STAGES) else 0)
+        self.tour_combo.blockSignals(False)
+        raw_boreas = self.settings.value(
+            f"pmc/{mode}/story/{BOREAS_C1_HANDOFF}", False
+        )
+        boreas_done = str(raw_boreas).strip().lower() in ('true', '1', 'yes')
+        previous_blocked = self.boreas_c1_checkbox.blockSignals(True)
+        self.boreas_c1_checkbox.setChecked(boreas_done)
+        self.boreas_c1_checkbox.blockSignals(previous_blocked)
+        self._visible_ids = self._load_visible(mode)
+        self._hidden_ids = self._load_hidden(mode) - self._visible_ids
+        for widget in controls:
             widget.blockSignals(False)
+        self._update_tour_display()
+
+    def _load_trader_levels(self, mode):
+        version_key = f"pmc/{mode}/ll_semantics_version"
+        legacy = str(self.settings.value(version_key, "")) in ("", "1")
+        levels = {}
+        for trader in self.trader_combos:
+            key = f"pmc/{mode}/traders/{trader}"
+            try:
+                level = int(self.settings.value(key, -1))
+            except (TypeError, ValueError):
+                level = -1
+            if legacy and level == 0:
+                level = -1
+                self.settings.setValue(key, level)
+            levels[trader] = level
+
+        if legacy:
+            # Persist legacy zeros as Unknown before the version can make zero mean Locked.
+            self.settings.sync()
+            if self.settings.status() == QSettings.Status.NoError:
+                self.settings.setValue(version_key, 2)
+                self.settings.sync()
+        return levels
+
+    def _tour_changed(self, *_):
+        stage = self.tour_combo.currentData()
+        if type(stage) is not int or not 0 <= stage < len(TOUR_STAGES):
+            return
+        self.settings.setValue(f"pmc/{self._mode()}/tour_stage", stage)
+        self.settings.sync()
+        self._update_tour_display()
+        self.refresh()
+
+    def _update_tour_display(self):
+        index = self.tour_combo.currentData()
+        if type(index) is not int or not 0 <= index < len(TOUR_STAGES):
+            index = 0
+        title, guidance = TOUR_STAGES[index]
+        self.tour_summary.setText(guidance)
+        self.story_next_button.setEnabled(index < len(TOUR_STAGES) - 1)
+        self.story_undo_button.setEnabled(index > 0)
+        self.story_steps_table.setRowCount(len(TOUR_STAGES) - 1)
+        for row, (step_title, description) in enumerate(TOUR_STAGES[:-1]):
+            cell = QTableWidgetItem(step_title)
+            cell.setToolTip(description)
+            self.story_steps_table.setItem(row, 0, cell)
+            progress = "Completed" if row < index else "Current" if row == index else "Upcoming"
+            self.story_steps_table.setItem(row, 1, QTableWidgetItem(progress))
+
+    def _tour_stage(self) -> int:
+        stage = self.tour_combo.currentData()
+        return stage if type(stage) is int and 0 <= stage < len(TOUR_STAGES) else 0
+
+    def _load_visible(self, mode):
+        value = self.settings.value(f"pmc/{mode}/visible_quests", "[]")
+        try:
+            data = json.loads(str(value))
+        except (ValueError, TypeError):
+            data = []
+        return {qid for qid in data if isinstance(qid, str)} if isinstance(data, list) else set()
+
+    def _load_hidden(self, mode):
+        value = self.settings.value(f"pmc/{mode}/hidden_quests", "[]")
+        try:
+            data = json.loads(str(value))
+        except (ValueError, TypeError):
+            data = []
+        return {qid for qid in data if isinstance(qid, str)} if isinstance(data, list) else set()
+
+    def _save_visible(self):
+        self.settings.setValue(
+            f"pmc/{self._mode()}/visible_quests",
+            json.dumps(sorted(self._visible_ids)),
+        )
+        self.settings.setValue(
+            f"pmc/{self._mode()}/hidden_quests",
+            json.dumps(sorted(self._hidden_ids)),
+        )
+        self.settings.sync()
+
+    def _name_changed(self, value):
+        self.settings.setValue(f"pmc/{self._mode()}/name", value)
+        self.settings.sync()
 
     def _profile_changed(self, *_):
         mode = self._mode()
         self.settings.setValue(f"pmc/{mode}/faction", self.faction_combo.currentText())
         self.settings.setValue(f"pmc/{mode}/level", self.level_spin.value())
+        if self.settings.status() == QSettings.Status.NoError:
+            for name, combo in self.trader_combos.items():
+                self.settings.setValue(f"pmc/{mode}/traders/{name}", int(combo.currentData()))
         self.settings.sync()
         self.refresh()
 
-    @staticmethod
-    def _minimum_level(task):
+    def _configured_traders(self):
+        return {name: int(combo.currentData())
+                for name, combo in self.trader_combos.items()
+                if type(combo.currentData()) is int and combo.currentData() >= 0}
+
+    def _minimum_level(self, task):
+        """Use the strongest known level gate when sorting and displaying."""
         value = task.get("minPlayerLevel")
-        return value if isinstance(value, (int, float)) and value > 0 else 1
+        enhanced = self.enriched_by_id.get(str(task.get("id")), {}).get("minPlayerLevel")
+        candidates = [v for v in (value, enhanced) if type(v) in (int, float) and v > 0]
+        return max(candidates, default=1)
+
+    def _lane(self, entry):
+        return lane_for(entry, self._visible_ids,
+                        forced_unavailable=self._hidden_ids)
 
     def refresh(self):
-        """Read-only evaluation; the completion button is the only writer."""
+        """Recalculate the complete progress snapshot without modifying SQLite."""
         mode = self._mode()
         tasks = self.cache.load_tasks(mode) or []
         if not tasks:
-            self._show_empty("Quest cache unavailable for this mode. Open Quests to download it.")
+            self._show_empty("Quest cache unavailable. Open Quests to download it.")
             return
         try:
             enriched = load_requirements()
         except (OSError, ValueError, TypeError) as exc:
-            self._show_empty(f"Supplemental quest cache could not be loaded: {exc}")
+            self._show_empty(f"Supplemental cache could not be loaded: {exc}")
             return
         if not enriched:
             self._show_empty("Supplemental cache missing. Run: python -m app.services.pmc_enriched")
             return
         try:
-            completed = self.progress.get_completed_quest_ids(mode)
+            statuses = self.progress.get_quest_statuses(mode)
             evaluations = evaluate_quests(
-                tasks, completed, self.level_spin.value(),
+                tasks, None, self.level_spin.value(),
                 self.faction_combo.currentText(), enriched,
+                trader_levels=self._configured_traders(),
+                story_flags=self._story_flags(),
+                mode=mode, tour_stage=self._tour_stage(), quest_statuses=statuses,
             )
         except (ValueError, OSError) as exc:
             self._show_empty(f"Could not evaluate PMC progress: {exc}")
@@ -280,46 +730,101 @@ class MyPMCPage(QWidget):
             str(task["id"]): task
             for task in tasks if isinstance(task, dict) and task.get("id")
         }
-        self._completed_ids = set(completed)
+        self._quest_statuses = statuses
+        completed = {qid for qid, status in statuses.items() if status == COMPLETED}
+        self._completed_ids = completed
+        self.enriched_by_id = resolve_variant_requirements(tasks, enriched)
         self.evaluations = evaluations
+        self.impacts = build_quest_impacts(tasks, enriched)
         self._rows_by_state = {state: [] for state, _ in STATE_ORDER}
         for quest_id, entry in evaluations.items():
             if entry.state in self._rows_by_state:
                 self._rows_by_state[entry.state].append(entry)
         for state, _ in STATE_ORDER:
             self._rows_by_state[state].sort(key=self._sort_key)
-            self.count_labels[state].setText(str(len(self._rows_by_state[state])))
-        self.status.setText(
-            f"{len(evaluations)} quests evaluated • {len(enriched)} supplemental records loaded • "
-            "Potentially Available does not mean confirmed unlocked."
+        automatic = sum(1 for e in evaluations.values()
+                        if self._lane(e) == "Available")
+        self.count_labels["potentially_available"].setText(str(automatic))
+        self.count_labels["upcoming"].setText(str(sum(
+            1 for e in evaluations.values()
+            if e.state == "upcoming" and self._lane(e) == "Upcoming"
+        )))
+        self.count_labels["needs_review"].setText(str(sum(
+            1 for e in evaluations.values()
+            if e.state == "needs_review" and self._lane(e) == "Upcoming"
+        )))
+        self.count_labels["completed"].setText(str(len(completed)))
+        self.count_labels["faction_locked"].setText(
+            str(len(self._rows_by_state["faction_locked"]))
         )
+        message = (f"{len(evaluations)} side quests • {len(enriched)} supplemental records "
+                   f"• {len(completed)} completed • {automatic} in Available "
+                   f"• Tour tracked in Story Quests")
+        self.status.setText(message)
+        self.task_status.setText(message)
+        self._update_next_steps()
         self._render_rows()
 
     def _show_empty(self, message):
         self.tasks_by_id = {}
+        self._quest_statuses = {}
         self._completed_ids = set()
+        self.impacts = {}
+        self.enriched_by_id = {}
         self.evaluations = {}
         self._rows_by_state = {state: [] for state, _ in STATE_ORDER}
         self.status.setText(message)
-        for state, table in self._tables.items():
-            self.count_labels[state].setText("0")
+        self.task_status.setText(message)
+        self.next_steps_label.setText("Quest data unavailable.")
+        for state, label in self.count_labels.items():
+            label.setText("0")
+        for table in self._tables.values():
             table.setRowCount(0)
         self.details.setHtml("<p>Quest data not ready.</p>")
-        self.completion_button.setEnabled(False)
+        for button in self.status_buttons.values():
+            button.setEnabled(False)
+        self.force_available_button.setEnabled(False)
+        self.force_unavailable_button.setEnabled(False)
+        self.clear_override_button.setEnabled(False)
+        self.open_quests_button.setEnabled(False)
         self._selected_quest_id = None
+
+    def _update_next_steps(self):
+        available = sorted(
+            (e for e in self.evaluations.values() if self._lane(e) == 'Available'),
+            key=lambda e: e.name.casefold(),
+        )
+        story_stage = self._tour_stage()
+        parts = []
+        if story_stage < len(TOUR_STAGES) - 1:
+            title, guidance = TOUR_STAGES[story_stage]
+            parts.append(f"Story / Tour — {title}: {guidance}")
+        if available:
+            parts.append("Available side quests (predicted or corrected): "
+                         + ", ".join(e.name for e in available[:3]))
+        else:
+            parts.append("No eligible side quests identified. "
+                         "Review trader LL, level and prerequisites in Tasks.")
+        self.next_steps_label.setText("\n".join(parts))
 
     def _sort_key(self, entry):
         task = self.tasks_by_id.get(entry.quest_id, {})
-        if entry.state == "upcoming":
+        mode = self.sort_combo.currentData() if hasattr(self, 'sort_combo') else 'alphabetical'
+        alphabetical = entry.name.casefold()
+        if mode == 'trader':
+            trader = get_trader_name(task.get('trader')) or 'Other'
+            return (trader.casefold(), alphabetical)
+        if mode == 'level':
+            return (self._minimum_level(task), alphabetical)
+        if mode == 'unlock':
             depth = estimated_unlock_depth(
-                entry.quest_id, self.tasks_by_id, self._completed_ids
+                entry.quest_id, self.tasks_by_id, self._completed_ids,
+                self.enriched_by_id
             )
             level_gap = max(0, self._minimum_level(task) - self.level_spin.value())
-            # A known missing dependency or a level gate adds at least one
-            # step. This estimates proximity, not a canonical quest order.
-            steps = max(depth, 1 if level_gap else 0)
-            return (steps, level_gap, len(entry.missing_quests), entry.name.casefold())
-        return (self._minimum_level(task), entry.name.casefold())
+            return (max(depth, 1 if level_gap else 0), level_gap,
+                    len(entry.missing_quests), alphabetical)
+        return (alphabetical,)  # Default matches the reference site's A–Z view.
 
     def _display_name(self, quest_id):
         task = self.tasks_by_id.get(str(quest_id))
@@ -337,15 +842,28 @@ class MyPMCPage(QWidget):
 
     def _requirements_summary(self, entry):
         notes = [self._readable_reason(reason) for reason in entry.reasons]
+        if entry.alternative_quests:
+            labels = [self._display_name(qid) for qid in entry.alternative_quests]
+            satisfied = [self._display_name(qid) for qid in entry.satisfied_alternatives]
+            if satisfied:
+                notes.insert(0, "Alternative requirement met: " + ", ".join(satisfied))
+            else:
+                notes.insert(0, "Alternative requirements: " + " / ".join(labels))
         if entry.missing_quests:
             labels = [self._display_name(qid) for qid in entry.missing_quests]
             notes.insert(0, "Needs: " + ", ".join(labels))
         if entry.state == "upcoming":
             depth = estimated_unlock_depth(
-                entry.quest_id, self.tasks_by_id, self._completed_ids
+                entry.quest_id, self.tasks_by_id, self._completed_ids, self.enriched_by_id
             )
             if depth:
                 notes.insert(0, f"Known dependency depth: {depth}")
+        if entry.state == "potentially_available":
+            notes.append("Known requirements satisfied (prediction)")
+        if entry.quest_id in self._visible_ids and entry.recorded_status == NOT_STARTED:
+            notes.append("Manual correction: available")
+        if entry.quest_id in self._hidden_ids and entry.recorded_status == NOT_STARTED:
+            notes.append("Manual correction: unavailable")
         return "; ".join(dict.fromkeys(notes)) or "No tracked blockers"
 
     def _prerequisite_tree(self, quest_id):
@@ -356,15 +874,31 @@ class MyPMCPage(QWidget):
             task = self.tasks_by_id.get(current_id)
             if not task:
                 return ""
-            rows = immediate_prerequisites(task)
-            if not rows:
+            extra = self.enriched_by_id.get(current_id, {})
+            rows = immediate_prerequisites(task, extra)
+            _, alternatives, _ = read_prerequisite_groups(task, extra)
+            if not rows and not alternatives:
                 return ""
             if depth >= 5:
                 return "<p><i>Additional prerequisite layers omitted.</i></p>"
             parts = ["<ul>"]
+            if alternatives:
+                labels = []
+                for edge in alternatives:
+                    status = ", ".join(sorted(edge.statuses)) or "unverified"
+                    recorded = self._quest_statuses.get(edge.quest_id, NOT_STARTED)
+                    met = edge.quest_id in self.tasks_by_id and status_matches(recorded, edge.statuses)
+                    suffix = " [MET]" if met else ""
+                    labels.append(escape(
+                        f"{self._display_name(edge.quest_id)} ({status}, recorded {STATUS_LABELS[recorded]}){suffix}"
+                    ))
+                parts.append("<li><b>ONE OF (OR):</b> " + " <b>OR</b> ".join(labels) + "</li>")
             for required_id, statuses in rows:
                 name = escape(self._display_name(required_id))
-                state = "Completed" if required_id in self._completed_ids else "Not completed"
+                recorded = self._quest_statuses.get(required_id, NOT_STARTED)
+                state = STATUS_LABELS[recorded] if required_id in self.tasks_by_id else "Unknown"
+                if required_id in self.tasks_by_id and status_matches(recorded, frozenset(statuses)):
+                    state += " [MET]"
                 accepted = ", ".join(statuses) if statuses else "unknown"
                 parts.append(
                     f"<li><b>{name}</b> — {escape(state)}; "
@@ -380,48 +914,87 @@ class MyPMCPage(QWidget):
 
         return render(quest_id, {quest_id}, 0)
 
+    def _rows_for_tab(self, title):
+        selected = [
+            entry for entry in self.evaluations.values()
+            if self._lane(entry) == title
+            and (entry.state != "faction_locked" or self.show_other_faction.isChecked())
+        ]
+        return sorted(selected, key=self._sort_key)
+
     def _render_rows(self, *_):
         query = self.search.text().strip().casefold()
-        current_id = self._selected_quest_id
-        for state, table in self._tables.items():
+        selected_id = self._selected_quest_id
+        for title, table in self._tables.items():
+            trader_filter = self.trader_filter.currentData()
             entries = [
-                entry for entry in self._rows_by_state[state]
+                entry for entry in self._rows_for_tab(title)
                 if query in entry.name.casefold()
+                and (
+                    not trader_filter
+                    or (trader_filter == '__other__' and get_trader_name(
+                        self.tasks_by_id.get(entry.quest_id, {}).get('trader'))
+                        not in LOYALTY_TRADERS)
+                    or get_trader_name(self.tasks_by_id.get(entry.quest_id, {}).get(
+                        'trader')) == trader_filter
+                )
             ]
             table.blockSignals(True)
             table.setRowCount(len(entries))
             for row, entry in enumerate(entries):
-                item = QTableWidgetItem(entry.name)
-                item.setData(Qt.ItemDataRole.UserRole, entry.quest_id)
-                table.setItem(row, 0, item)
-                note_text = self._requirements_summary(entry)
-                note_item = QTableWidgetItem(note_text)
-                note_item.setToolTip(note_text)
-                table.setItem(row, 1, note_item)
+                quest = QTableWidgetItem(entry.name)
+                quest.setData(Qt.ItemDataRole.UserRole, entry.quest_id)
+                table.setItem(row, 0, quest)
+                labels = {
+                    "potentially_available": "Likely", "needs_review": "Verify",
+                    "upcoming": "Blocked", "faction_locked": "Faction",
+                }
+                if entry.recorded_status != NOT_STARTED:
+                    label = STATUS_LABELS[entry.recorded_status]
+                elif title == "Available":
+                    label = "Manual" if entry.quest_id in self._visible_ids else "Likely"
+                elif entry.quest_id in self._hidden_ids:
+                    label = "Manual"
+                else:
+                    label = labels.get(entry.state, entry.state)
+                table.setItem(row, 1, QTableWidgetItem(label))
+                summary = self._requirements_summary(entry)
+                note = QTableWidgetItem(summary)
+                note.setToolTip(summary)
+                table.setItem(row, 2, note)
             table.blockSignals(False)
-            if current_id:
+            if selected_id:
                 for row in range(table.rowCount()):
-                    if table.item(row, 0).data(Qt.ItemDataRole.UserRole) == current_id:
+                    item = table.item(row, 0)
+                    if item and item.data(Qt.ItemDataRole.UserRole) == selected_id:
                         table.selectRow(row)
                         break
         self._category_changed()
 
     def _category_changed(self, *_):
-        table = self.tabs.currentWidget()
-        self._selection_changed(table, STATE_ORDER[self.tabs.currentIndex()][0])
+        self._selection_changed(self.tabs.currentWidget())
 
-    def _selection_changed(self, table, state):
+    def _selection_changed(self, table):
         if table is not self.tabs.currentWidget():
             return
         row = table.currentRow()
         item = table.item(row, 0) if row >= 0 else None
         self._selected_quest_id = item.data(Qt.ItemDataRole.UserRole) if item else None
-        self.completion_button.setEnabled(bool(self._selected_quest_id))
-        if not self._selected_quest_id:
-            self.details.setHtml("<p>Select a quest to view known requirements.</p>")
+        qid = self._selected_quest_id
+        entry = self.evaluations.get(qid)
+        selectable = bool(entry and entry.recorded_status == NOT_STARTED)
+        self.open_quests_button.setEnabled(bool(entry))
+        self.force_available_button.setEnabled(selectable and qid not in self._visible_ids)
+        self.force_unavailable_button.setEnabled(selectable and qid not in self._hidden_ids)
+        self.clear_override_button.setEnabled(
+            bool(entry) and (qid in self._visible_ids or qid in self._hidden_ids)
+        )
+        for status, button in self.status_buttons.items():
+            button.setEnabled(bool(entry and entry.recorded_status != status))
+        if not qid:
+            self.details.setHtml('<p>Select a quest to view known requirements.</p>')
             return
-        self.completion_button.setText("Mark Incomplete" if state == "completed" else "Mark Completed")
-        self._show_quest_details(self._selected_quest_id)
+        self._show_quest_details(qid)
 
     def _show_quest_details(self, quest_id):
         entry = self.evaluations.get(quest_id)
@@ -432,18 +1005,37 @@ class MyPMCPage(QWidget):
         lines = [
             f"<h2>{esc(entry.name)}</h2>",
             f"<p><b>Trader:</b> {esc(get_trader_name(task.get('trader')))}</p>",
-            f"<p><b>State:</b> {esc(entry.state.replace('_', ' ').title())}</p>",
-            f"<p><b>Minimum level (base):</b> {esc(self._minimum_level(task))}</p>",
+            f"<p><b>Display:</b> {esc(availability_label(entry, self._visible_ids, self._hidden_ids))}</p>",
+            f"<p><b>Recorded status:</b> {esc(STATUS_LABELS[entry.recorded_status])}</p>",
+            f"<p><b>Minimum level (known):</b> {esc(self._minimum_level(task))}</p>",
         ]
+        travel_hint = map_travel_hint(task, self._tour_stage())
+        if travel_hint:
+            lines.append(f"<p><b>Map travel (not an availability gate):</b> {esc(travel_hint)}</p>")
         if entry.reasons:
-            lines.append("<h3>Known blockers / warnings</h3><ul>")
+            lines.append("<h3>Start requirements / warnings</h3><ul>")
             lines.extend(
                 f"<li>{esc(self._readable_reason(reason))}</li>"
                 for reason in entry.reasons
             )
             lines.append("</ul>")
+        if entry.alternative_quests:
+            _, options, _ = read_prerequisite_groups(task, self.enriched_by_id.get(quest_id, {}))
+            lines.append("<h3>Alternative unlock paths (OR)</h3>")
+            lines.append("<p>One alternative must meet its required status.</p><ul>")
+            for edge in options:
+                accepted = ", ".join(sorted(edge.statuses)) or "unverified"
+                met = " (met)" if edge.quest_id in entry.satisfied_alternatives else ""
+                lines.append(f"<li>{esc(self._display_name(edge.quest_id))} ({esc(accepted)}){met}</li>")
+            lines.append("</ul>")
+        if entry.conflicting_quests:
+            lines.append("<h3>Mutually exclusive / failure risks</h3><ul>")
+            for rid in entry.conflicting_quests:
+                state_label = "ALREADY COMPLETED — verify in game" if rid in self._completed_ids else "Avoid completing before this quest"
+                lines.append(f"<li>{esc(self._display_name(rid))}: {esc(state_label)}</li>")
+            lines.append("</ul>")
         if entry.missing_quests:
-            lines.append("<h3>Uncompleted prerequisites</h3><ul>")
+            lines.append("<h3>Uncompleted prerequisites (AND)</h3><ul>")
             for required in entry.missing_quests:
                 lines.append(f"<li>{esc(self._display_name(required))}</li>")
             lines.append("</ul>")
@@ -453,30 +1045,98 @@ class MyPMCPage(QWidget):
             lines.append(tree)
         if entry.state == "upcoming":
             depth = estimated_unlock_depth(
-                quest_id, self.tasks_by_id, self._completed_ids
+                quest_id, self.tasks_by_id, self._completed_ids, self.enriched_by_id
             )
             lines.append(
                 f"<p><b>Estimated unfinished prerequisite layers:</b> {depth}</p>"
             )
+        impacts = self.impacts.get(quest_id)
+        if impacts:
+            for title, ids, qualifier in (
+                ("May unlock after completion", impacts.possible_unlocks,
+                 "Other requirements (LL, Tour, quest batches) may still apply."),
+                ("May fail / block if completed", impacts.possible_failures,
+                 "Only known exclusive-branch effects are shown."),
+                ("Other dependent quests", impacts.other_effects,
+                 "Some dependencies require active or failed states."),
+            ):
+                if ids:
+                    names = sorted((self._display_name(rid) for rid in ids), key=str.casefold)
+                    lines.append(f"<h3>{esc(title)}</h3><ul>")
+                    lines.extend(f"<li>{esc(name)}</li>" for name in names[:18])
+                    if len(names) > 18:
+                        lines.append(f"<li>...and {len(names)-18} more</li>")
+                    lines.append(f"</ul><p><i>{esc(qualifier)}</i></p>")
         lines.append(
             "<p><i>Only known conditions are evaluated. Prerequisite chains "
             "can branch or require active/failed states; levels, trader loyalty "
-            "and patch changes may require checking in-game.</i></p>"
+            "and patch changes may require checking in-game. "
+            "Manual overrides change only the displayed category.</i></p>"
         )
         self.details.setHtml("".join(lines))
 
-    def _toggle_completed(self):
+    def _set_visibility_override(self, destination):
+        qid = self._selected_quest_id
+        entry = self.evaluations.get(qid)
+        if not entry or entry.recorded_status != NOT_STARTED:
+            return
+        self._visible_ids.discard(qid)
+        self._hidden_ids.discard(qid)
+        if destination == 'available':
+            self._visible_ids.add(qid)
+        elif destination == 'unavailable':
+            self._hidden_ids.add(qid)
+        else:
+            return
+        self._save_visible()
+        self.refresh()
+        self._focus_quest(qid)
+
+    def _clear_visibility_override(self):
+        qid = self._selected_quest_id
+        if not qid:
+            return
+        self._visible_ids.discard(qid)
+        self._hidden_ids.discard(qid)
+        self._save_visible()
+        self.refresh()
+        self._focus_quest(qid)
+
+    def _open_in_quests(self):
         quest_id = self._selected_quest_id
         if not quest_id:
             return
-        mode = self._mode()
-        was_completed = self.progress.get_state(mode, quest_id)["completed"]
-        self.progress.set_completed(mode, quest_id, not was_completed)
-        self._selected_quest_id = None
+        # Reuse the application's existing item->quest navigation, which
+        # already synchronizes PvP/PvE, clears search and selects by quest ID.
+        opener = getattr(self.window(), "open_quest_from_items", None)
+        if callable(opener):
+            opener(quest_id, self._mode())
+        else:
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.information(
+                self, "Quests navigation unavailable",
+                "This app version does not expose open_quest_from_items().",
+            )
+
+    def _set_quest_status(self, status):
+        quest_id = self._selected_quest_id
+        if quest_id is None:
+            return
+        self.progress.set_quest_status(self._mode(), quest_id, status)
         if callable(self.on_progress_changed):
             self.on_progress_changed()
         self.refresh()
-        if not was_completed:
-            self.tabs.setCurrentIndex(3)  # Completed Tasks
-        else:
-            self.tabs.setCurrentIndex(0)
+        self._focus_quest(quest_id)
+
+    def _focus_quest(self, quest_id):
+        entry = self.evaluations.get(quest_id)
+        if not entry:
+            return
+        table = self._tables[self._lane(entry)]
+        self.tabs.setCurrentWidget(table)
+        for row in range(table.rowCount()):
+            item = table.item(row, 0)
+            if item is not None and item.data(Qt.ItemDataRole.UserRole) == quest_id:
+                table.selectRow(row)
+                table.scrollToItem(item)
+                break
