@@ -21,6 +21,7 @@ from app.services.item_catalog import ItemCatalog
 from app.models.guide_catalog import get_quest_guide
 from app.services.guide_images import GuideImageCache
 from app.ui.guide_viewer import GuideDialog
+from app.services.item_hideout_requirements import ItemHideoutRequirements
 from app.ui.items_page import ItemsPage
 from app.ui.my_pmc_page import MyPMCPage
 
@@ -204,6 +205,7 @@ class TarkovWikiLite(QMainWindow):
             cache=self.cache,
             initial_mode=self.mode.currentData(),
             open_quest=self.open_quest_from_items,
+            hideout_catalog=ItemHideoutRequirements(self.api, CACHE_DIR),
         )
         self.stack.addWidget(self.items_page)
 
@@ -220,6 +222,8 @@ class TarkovWikiLite(QMainWindow):
               global_mode_combo=self.mode,
               settings=self.settings,
               on_progress_changed=self._refresh_progress_views,
+              hideout_catalog=self.items_page.hideout_requirements,
+              hideout_item_names=self._hideout_item_names,
           )
         self.stack.addWidget(self.pmc_page)
 
@@ -1314,6 +1318,16 @@ class TarkovWikiLite(QMainWindow):
         self.refresh_home_pins()
     
     
+    def _hideout_item_names(self, item_ids: set[str]) -> dict[str, str]:
+        """Reuse item identities already loaded by Quests and Items."""
+        names = {item_id: self.item_catalog.names[item_id] for item_id in item_ids
+                 if item_id in self.item_catalog.names}
+        missing = item_ids - names.keys()
+        index = self.items_page.browser.index
+        if missing and index is not None:
+            names.update({row["id"]: row["name"] for row in index.items if row["id"] in missing})
+        return names
+
     def _refresh_progress_views(self) -> None:
         self.refresh_home_pins()
         self.update_quest_actions()

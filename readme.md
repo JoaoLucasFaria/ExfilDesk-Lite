@@ -50,6 +50,44 @@ completed quests, pins and objective progress are preserved. The migration
 requires SQLite 3.35 or later. Older app releases that query the previous
 database schema directly require a pre-upgrade backup.
 
+## My PMC Hideout Planner
+
+Open **My PMC > Hideout** and select a station by its icon or name. Drag the
+divider to resize the station grid and details. The card's minus and plus
+buttons correct the recorded level. The first plus records level 0 wherever
+the catalog permits it. Use **Set Current Level** to jump to a published level
+or choose **Not recorded** to clear the record.
+
+For a blank profile, **Initialize Unbuilt Stations** records level 0 after
+confirmation. Leave Stash and Defective Wall for manual review. Use
+**Mark Upgrade Completed** in the details pane after finishing construction
+in game. Known blockers disable this action, and unverifiable requirements
+require confirmation.
+
+The planner uses your recorded station levels and My PMC trader loyalty levels.
+It lists materials by item ID, quantities and published Found in Raid flags.
+Item names come from the existing English item caches when available. Positions
+in the stash and item ownership are untracked. Skills without a recorded value,
+unrecognized requirements, and missing fields appear under **Needs verification**.
+
+The first visit to Hideout downloads a public catalog for the selected mode.
+**Refresh Hideout Data** can update it manually. An existing snapshot remains
+available offline. The header shows the download date and whether the cache
+may be outdated. Its tooltip includes the source URL and snapshot digest.
+Download each mode once to use both offline. PvP and PvE keep distinct snapshots
+and station levels. The Sandbox shares the public snapshot cache and stores
+station levels in its temporary database.
+
+Construction data comes from [Tarkov.dev](https://tarkov.dev/api) and the
+[documented per-mode JSON endpoints](https://json.tarkov.dev/endpoints).
+Tarkov Stammtisch supplies a same-mode fallback. The provider publishes API
+source code separately and lists multiple upstream data sources. The repository
+ships code and synthetic test examples. It downloads the live datasets to the
+local cache on demand. Station images are fetched from the catalog's published
+asset links as needed and stored only as 64 px thumbnails under
+`cache/hideout_icons/`. The app uses a Qt placeholder for unavailable images.
+The thumbnail files are local and stay out of the distribution.
+
 ## My PMC progression audit
 
 The [audit summary](audit/pmc_full_progression_audit.md) preserves the findings

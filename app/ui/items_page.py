@@ -66,6 +66,7 @@ class ItemsPage(QWidget):
         initial_mode: str = "regular",
         open_quest: Callable[[str, str], None] | None = None,
         parent: QWidget | None = None,
+        *, hideout_catalog: ItemHideoutRequirements | None = None,
     ) -> None:
         super().__init__(parent)
 
@@ -87,7 +88,7 @@ class ItemsPage(QWidget):
         self.recipes = ItemRecipeCatalog(
             api, Path(__file__).resolve().parents[2] / "cache"
         )
-        self.hideout_requirements = ItemHideoutRequirements(
+        self.hideout_requirements = hideout_catalog or ItemHideoutRequirements(
             api, Path(__file__).resolve().parents[2] / "cache"
         )
         self.spawn_locations = ItemSpawnLocations(
@@ -809,10 +810,9 @@ class ItemsPage(QWidget):
                 "on your completed station levels.</small></p>"
             )
         if state == "stale":
-            parts.append(
-                f"<p><small>Showing cached data; refresh failed: "
-                f"{esc(source.error(mode))}</small></p>"
-            )
+            error = source.error(mode)
+            note = f"Showing cached data; refresh failed: {esc(error)}" if error else "Showing an older Hideout snapshot."
+            parts.append(f"<p><small>{note}</small></p>")
         elif state == "refreshing":
             parts.append("<p><small>Updating Hideout requirements...</small></p>")
         parts.append('<p><small><a href="hideout://refresh">Refresh Hideout requirements</a></small></p>')

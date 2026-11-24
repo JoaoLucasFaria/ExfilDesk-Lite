@@ -82,9 +82,9 @@ def check():
         updates = []
         svc.ensure("regular", lambda: updates.append("regular"))
         assert svc.status("regular") == "loading"
-        api.respond("/v2/regular/hideout", sample())
+        api.respond("/regular/hideout", sample())
         assert svc.status("regular") == "loading", "Names must finish before showing requirements"
-        api.respond("/v2/regular/hideout_en", english)
+        api.respond("/regular/hideout_en", english)
         assert updates == ["regular"]
         assert svc.status("regular") == "ready"
         assert sum(x["count"] for x in svc.for_item("regular", ITEM_A)) == 9
@@ -94,8 +94,8 @@ def check():
 
         # PvE uses a distinct endpoint, index, labels and on-disk cache.
         svc.ensure("pve", lambda: updates.append("pve"))
-        api.respond("/v2/pve/hideout", sample(7))
-        api.respond("/v2/pve/hideout_en", english)
+        api.respond("/pve/hideout", sample(7))
+        api.respond("/pve/hideout_en", english)
         assert sum(x["count"] for x in svc.for_item("pve", ITEM_A)) == 13
         assert sum(x["count"] for x in svc.for_item("regular", ITEM_A)) == 9
 
@@ -107,6 +107,7 @@ def check():
 
         # A refresh failure keeps the last known good cache and labels.
         offline.ensure("regular", lambda: None, force=True)
+        offline.api.respond("/regular/hideout", None, "offline")
         offline.api.respond("/v2/regular/hideout", None, "offline")
         assert offline.status("regular") == "stale"
         assert sum(x["count"] for x in offline.for_item("regular", ITEM_A)) == 9
@@ -118,8 +119,8 @@ def check():
         api = FakeApi()
         svc = ItemHideoutRequirements(api, Path(tmp))
         svc.ensure("regular", lambda: None)
-        api.respond("/v2/regular/hideout", sample())
-        api.respond("/v2/regular/hideout_en", None, "temporarily offline")
+        api.respond("/regular/hideout", sample())
+        api.respond("/regular/hideout_en", None, "temporarily offline")
         assert svc.status("regular") == "loading"
         rest = {"data": [{"id": STATION_A, "name": "Workbench"},
                          {"id": STATION_B, "name": "Bitcoin Farm"}]}
@@ -134,8 +135,8 @@ def check():
         api = FakeApi()
         svc = ItemHideoutRequirements(api, Path(tmp))
         svc.ensure("regular", lambda: None)
-        api.respond("/v2/regular/hideout", sample())
-        api.respond("/v2/regular/hideout_en", None, "offline")
+        api.respond("/regular/hideout", sample())
+        api.respond("/regular/hideout_en", None, "offline")
         api.respond("/hideout?lang=en", None, "offline")
         assert svc.status("regular") == "ready"
         assert sum(x["count"] for x in svc.for_item("regular", ITEM_A)) == 9

@@ -34,6 +34,8 @@ class TarkovApi(QObject):
         """Fetch JSON without blocking the interface."""
 
         request = QNetworkRequest(QUrl(url))
+        request.setRawHeader(b"Accept", b"application/json")
+        request.setRawHeader(b"User-Agent", b"TarkovWikiLite/0.3")
         request.setTransferTimeout(20000)
 
         reply = self.network.get(request)

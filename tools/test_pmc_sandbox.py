@@ -29,6 +29,8 @@ def exercise_sandbox():
     from app.models.quest_status import ACTIVE, COMPLETED, FAILED, NOT_STARTED
     from app.services.progress_manager import ProgressManager, sqlite3
     from app.ui import companion_window, main_window, my_pmc_page
+    from app.services.item_hideout_requirements import ItemHideoutRequirements
+    from tools.test_pmc_hideout import ITEM, SECURITY, WORKBENCH, catalog as hideout_fixture
 
     opener = "5d24b81486f77439c92d6ba8"
     gated = "5d25e46e86f77409453bce7c"
@@ -59,7 +61,22 @@ def exercise_sandbox():
         cache.mkdir()
         for mode in ("regular", "pve"):
             (cache / f"tasks_{mode}.json").write_text(json.dumps(rows), encoding="utf-8")
+        class FixtureApi:
+            def get_json(self, url, callback):
+                if url.endswith("_en"):
+                    callback({"data": {}}, None)
+                else:
+                    payload = hideout_fixture(7 if "/pve/" in url else 3)
+                    payload["data"][SECURITY].pop("imageLink", None)
+                    payload["data"][WORKBENCH]["levels"][1]["taskRequirements"][0]["task"] = opener
+                    callback(payload, None)
+
+        hideout_cache = ItemHideoutRequirements(FixtureApi(), cache)
+        (cache / "item_names_en.json").write_text(json.dumps({ITEM: "Gas analyzer"}), encoding="utf-8")
+        for mode in ("regular", "pve"):
+            hideout_cache.ensure(mode, lambda: None)
         progress = ProgressManager(database)
+        progress.set_hideout_level("regular", WORKBENCH, 2)
         progress.set_completed("regular", opener, True)
         preferences.parent.mkdir()
         preferences.write_text("[pmc]\nregular\\level=42\n", encoding="utf-8")
@@ -167,6 +184,69 @@ def exercise_sandbox():
                     assert pmc._lane(pmc.evaluations[gated]) == "Available"
 
                     assert pmc._tour_stage() == 2
+                    hideout = pmc.hideout
+                    assert hideout.catalog is window.items_page.hideout_requirements
+                    pmc.sections.setCurrentWidget(hideout)
+                    assert len(hideout.grid.cards) == 5
+                    assert window.progress.get_hideout_levels("regular") == {}
+
+                    def station(station_id):
+                        hideout.grid.cards[station_id].icon_button.click()
+
+                    def set_level(level):
+                        hideout.level_choice.setCurrentIndex(hideout.level_choice.findData(level))
+                        hideout.set_level_button.click()
+
+                    station(WORKBENCH)
+                    assert not hideout.complete_button.isEnabled()
+                    assert hideout.level_choice.findData(3) == -1
+                    workbench_card = hideout.grid.cards[WORKBENCH]
+                    assert workbench_card.level_note.text() == "Not recorded"
+                    workbench_card.plus_button.click()
+                    assert workbench_card.level_label.text() == "0 / 2"
+                    assert hideout.grid.cards[WORKBENCH] is workbench_card
+                    text = hideout.details.toPlainText()
+                    assert "Verify Security" in text and "Gas analyzer" in text
+                    assert "Found in Raid" in text and "Required" in text
+                    assert window._hideout_item_names({ITEM}) == {ITEM: "Gas analyzer"}
+                    station(SECURITY)
+                    set_level(0)
+                    station(WORKBENCH)
+                    assert "Blocked" in hideout.details.toPlainText()
+                    assert not hideout.complete_button.isEnabled()
+                    station(SECURITY)
+                    hideout.complete_button.click()
+                    station(WORKBENCH)
+                    assert "Known requirements met" in hideout.details.toPlainText()
+                    hideout.complete_button.click()
+                    assert window.progress.get_hideout_levels("regular")[WORKBENCH] == 1
+
+                    mechanic = pmc.trader_combos["Mechanic"]
+                    mechanic.setCurrentIndex(mechanic.findData(1))
+                    assert not hideout.complete_button.isEnabled()
+                    assert "Mechanic LL2" in hideout.completion_note.text()
+                    mechanic.setCurrentIndex(mechanic.findData(2))
+                    assert hideout.complete_button.isEnabled()
+                    assert "Confirmation required" in hideout.completion_note.text()
+                    mark(opener, ACTIVE)
+                    assert not hideout.complete_button.isEnabled()
+                    mark(opener, COMPLETED)
+                    assert hideout.complete_button.isEnabled()
+                    pmc.level_spin.setValue(9)
+                    assert not hideout.complete_button.isEnabled()
+                    pmc.level_spin.setValue(50)
+                    assert hideout.complete_button.isEnabled()
+
+                    set_level(0)
+                    window.mode.setCurrentIndex(window.mode.findData("pve"))
+                    assert window.progress.get_hideout_levels("pve") == {}
+                    station(WORKBENCH)
+                    set_level(1)
+                    window.mode.setCurrentIndex(window.mode.findData("regular"))
+                    assert window.progress.get_hideout_levels("regular")[WORKBENCH] == 0
+                    assert window.progress.get_hideout_levels("pve")[WORKBENCH] == 1
+                    assert all(path.read_bytes() == content for path, content in original.items())
+
                     window.progress.set_pinned("regular", opener, True)
                     window.progress.set_objective_progress("regular", opener, "test-objective", 1)
                     window.open_page("home")

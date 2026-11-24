@@ -32,6 +32,7 @@ from app.models.pmc_visibility import (
     TOUR_STAGES, STORY_CHAPTERS, lane_for, availability_label,
 )
 from app.models.quest import name_of
+from app.ui.my_pmc_hideout_page import MyPMCHideoutPage
 from app.services.pmc_enriched import load_requirements
 from app.services.traders import get_trader_name
 
@@ -49,13 +50,16 @@ class MyPMCPage(QWidget):
     """Five-section PMC progress workspace sharing the global game mode."""
 
     def __init__(self, progress, cache, global_mode_combo, on_progress_changed=None, *,
-                 settings: QSettings):
+                 settings: QSettings, hideout_catalog=None, hideout_item_names=None):
         super().__init__()
         self.progress = progress
         self.cache = cache
         self.global_mode_combo = global_mode_combo
         self.on_progress_changed = on_progress_changed
         self.settings = settings
+        self.hideout = MyPMCHideoutPage(
+            progress, hideout_catalog, hideout_item_names or (lambda ids: {}), quest_name=self._display_name,
+        )
         self.tasks_by_id = {}
         self._quest_statuses = {}
         self._completed_ids = set()
@@ -119,9 +123,10 @@ class MyPMCPage(QWidget):
         self.sections.addTab(self._build_overview(), "Overview")
         self.sections.addTab(self._build_tasks(), "Tasks")
         self.sections.addTab(self._build_story(), "Story Quests")
-        self.sections.addTab(self._build_hideout(), "Hideout")
+        self.sections.addTab(self.hideout, "Hideout")
         self.sections.addTab(self._build_goals(), "Goals")
         root.addWidget(self.sections, 1)
+        self.sections.currentChanged.connect(self._refresh_hideout)
 
         self.mode_combo.currentIndexChanged.connect(self._user_mode_changed)
         self.faction_combo.currentIndexChanged.connect(self._profile_changed)
@@ -489,21 +494,9 @@ class MyPMCPage(QWidget):
         if stage > 0:
             self.tour_combo.setCurrentIndex(stage - 1)
 
-    def _build_hideout(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(12, 16, 12, 12)
-        panel, body = self._panel("HIDEOUT TRACKER — COMING IN v0.6")
-        body.addWidget(self._muted(
-            "This space will let you select the current and target level of each Hideout station, "
-            "then calculate upgrade requirements and materials for your item priorities."
-        ))
-        body.addWidget(self._muted(
-            "Not implemented yet: no station levels or items are saved on this page."
-        ))
-        layout.addWidget(panel)
-        layout.addStretch()
-        return page
+    def _refresh_hideout(self, *_):
+        if self.sections.currentWidget() is self.hideout:
+            self.hideout.show_profile(self._mode(), self._configured_traders(), self.level_spin.value())
 
     def _build_goals(self):
         page = QWidget()
@@ -701,6 +694,7 @@ class MyPMCPage(QWidget):
 
     def refresh(self):
         """Recalculate the complete progress snapshot without modifying SQLite."""
+        self._refresh_hideout()
         mode = self._mode()
         tasks = self.cache.load_tasks(mode) or []
         if not tasks:

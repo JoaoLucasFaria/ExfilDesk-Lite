@@ -73,7 +73,14 @@ class ProgressManager:
                         )
                     )
                 """)
-    
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS hideout_station_progress (
+                        mode TEXT NOT NULL,
+                        station_id TEXT NOT NULL,
+                        level INTEGER NOT NULL CHECK(level >= 0),
+                        PRIMARY KEY (mode, station_id)
+                    )
+                """)
 
     def _validate(self, mode: str, quest_id: str) -> None:
         if mode not in self.VALID_MODES:
@@ -245,3 +252,46 @@ class ProgressManager:
             for objective_id, progress in rows
         }
 
+    def get_hideout_levels(self, mode: str) -> dict[str, int]:
+        """Read only the reported station levels for this game mode."""
+        if mode not in self.VALID_MODES:
+            raise ValueError("Invalid game mode.")
+        with closing(self._connect()) as connection:
+            return dict(connection.execute(
+                "SELECT station_id, level FROM hideout_station_progress WHERE mode = ?",
+                (mode,),
+            ))
+
+    def set_hideout_level(self, mode: str, station_id: str, level: int | None) -> None:
+        """Save a reported level. The caller validates it against the current catalog."""
+        if mode not in self.VALID_MODES:
+            raise ValueError("Invalid game mode.")
+        if not isinstance(station_id, str) or not station_id.strip():
+            raise ValueError("Invalid station ID.")
+        if level is not None and (type(level) is not int or level < 0):
+            raise ValueError("Station level must be a non-negative integer.")
+        with closing(self._connect()) as connection, connection:
+            if level is None:
+                connection.execute(
+                    "DELETE FROM hideout_station_progress WHERE mode = ? AND station_id = ?",
+                    (mode, station_id),
+                )
+            else:
+                connection.execute("""
+                    INSERT INTO hideout_station_progress (mode, station_id, level)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(mode, station_id) DO UPDATE SET level = excluded.level
+                """, (mode, station_id, level))
+
+    def initialize_hideout_levels(self, mode: str, station_ids: tuple[str, ...]) -> None:
+        """Record zero for eligible missing stations without overwriting progress."""
+        if mode not in self.VALID_MODES:
+            raise ValueError("Invalid game mode.")
+        if any(not isinstance(station_id, str) or not station_id.strip() for station_id in station_ids):
+            raise ValueError("Invalid station ID.")
+        with closing(self._connect()) as connection, connection:
+            connection.executemany("""
+                INSERT INTO hideout_station_progress (mode, station_id, level)
+                VALUES (?, ?, 0)
+                ON CONFLICT(mode, station_id) DO NOTHING
+            """, ((mode, station_id) for station_id in station_ids))
