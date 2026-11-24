@@ -2,6 +2,7 @@
 """Cached supplemental requirements for My PMC."""
 
 import json
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -15,6 +16,7 @@ SOURCE_URL = (
     "api/quests/requirements.json"
 )
 
+SOURCE_MIRROR_URL = "https://raw.githubusercontent.com/szepiz/tarkov-quest-data/main/api/quests/requirements.json"
 MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -22,6 +24,10 @@ def parse_requirements(data: object) -> dict[str, dict]:
     """Validate records and index them by quest ID."""
 
     if isinstance(data, dict):
+        if "schemaVersion" in data and (
+            type(data["schemaVersion"]) is not int or data["schemaVersion"] != 2
+        ):
+            raise ValueError("Unsupported supplemental catalog schema.")
         data = data.get("quests", data.get("data", data))
 
     if isinstance(data, dict):
@@ -49,20 +55,23 @@ def parse_requirements(data: object) -> dict[str, dict]:
     return result
 
 
-def load_requirements() -> dict[str, dict]:
+def load_requirements(cache_file=None) -> dict[str, dict]:
     """Load the most recently saved snapshot."""
 
-    if not CACHE_FILE.exists():
+    path = CACHE_FILE if cache_file is None else cache_file
+    if not path.exists():
         return {}
 
-    data = json.loads(
-        CACHE_FILE.read_text(encoding="utf-8")
-    )
+    with path.open("rb") as source:
+        raw = source.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise ValueError("Supplemental catalog exceeds the size limit.")
+    data = json.loads(raw.decode("utf-8"))
 
     return parse_requirements(data)
 
 
-def update_requirements() -> int:
+def update_requirements(cache_file=CACHE_FILE) -> int:
     """Download and atomically save a validated snapshot."""
 
     request = Request(
@@ -78,26 +87,32 @@ def update_requirements() -> int:
 
     data = json.loads(raw.decode("utf-8"))
 
+    return save_requirements(data, cache_file)
+
+
+def save_requirements(data, cache_file):
     indexed = parse_requirements(data)
-
-    CACHE_FILE.parent.mkdir(
-        parents=True, exist_ok=True
-    )
-
-    temporary = CACHE_FILE.with_suffix(".tmp")
-
-    temporary.write_text(
-        json.dumps(data, ensure_ascii=False),
-        encoding="utf-8",
-    )
-
-    temporary.replace(CACHE_FILE)
-
+    raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    if len(raw) > MAX_BYTES:
+        raise ValueError("Requirements download is too large.")
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=cache_file.parent, suffix=".tmp", delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            output.write(raw)
+            output.close()
+            temporary.replace(cache_file)
+        finally:
+            output.close()
+            temporary.unlink(missing_ok=True)
     return len(indexed)
 
 
 if __name__ == "__main__":
-    count = update_requirements()
+    from app.services.profile_storage import user_data_root
+
+    cache_file = user_data_root() / "cache" / "pmc_requirements.json"
+    count = update_requirements(cache_file)
     print(f"Saved {count} supplemental quest records.")
-    print(f"Cache: {CACHE_FILE}")
+    print(f"Cache: {cache_file}")
 

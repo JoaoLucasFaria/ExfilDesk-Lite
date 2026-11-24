@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from app.models.pmc_availability import evaluate_quests, QuestEvaluation
 from app.models.pmc_hideout import HideoutPlanner
-from app.models.pmc_main_goals import MainGoalsEvaluator, main_goal_hand_in_quests
+from app.models.pmc_main_goals import MainGoalsEvaluator, main_goal_hand_in_quests, main_goals_catalog_available
 from app.models.pmc_needed_items import NeededItemsProfile, calculate_needed_items
 from app.models.pmc_progression import (
     estimated_unlock_depth, immediate_prerequisites,
@@ -35,12 +35,12 @@ from app.models.quest_status import ACTIVE, COMPLETED, FAILED, NOT_STARTED, STAT
 from app.models.pmc_visibility import TOUR_STAGES, STORY_CHAPTERS, lane_for
 from app.models.quest import name_of
 from app.ui.my_pmc_hideout_page import MyPMCHideoutPage
-from app.ui.my_pmc_main_goals_page import MainGoalsOverview, MyPMCMainGoalsPage
+from app.ui.my_pmc_main_goals_page import RULES_UNAVAILABLE, MainGoalsOverview, MyPMCMainGoalsPage
 from app.ui.my_pmc_needed_items_page import MyPMCNeededItemsPage
 from app.ui.pmc_needed_items_overview import NeededItemsOverview
 from app.ui.pmc_quest_preview import quest_preview_html
 from app.services.pmc_profile_settings import PMCProfileSettings
-from app.services.pmc_enriched import load_requirements
+from app.services.pmc_enriched import load_requirements, parse_requirements
 from app.services.traders import get_trader_name
 
 STATE_ORDER = (
@@ -62,12 +62,14 @@ class MyPMCPage(QWidget):
 
     def __init__(self, progress, cache, global_mode_combo, on_progress_changed=None, *,
                  settings: QSettings, hideout_catalog=None, hideout_item_names=None,
-                 needed_item_names=None, item_thumbnails=None, needed_short_names=None):
+                 needed_item_names=None, item_thumbnails=None, needed_short_names=None,
+                 initialize_profile=True, download_catalogs=None):
         super().__init__()
         self.progress = progress
         self.cache = cache
         self.global_mode_combo = global_mode_combo
         self.on_progress_changed = on_progress_changed
+        self.download_catalogs = download_catalogs
         self.settings = settings
         self._profile_settings = PMCProfileSettings(progress, settings)
         self.hideout = MyPMCHideoutPage(
@@ -87,10 +89,19 @@ class MyPMCPage(QWidget):
         self._main_goals_inputs = None
         self._main_goal_results = {}
         self._main_goal_items = frozenset()
-        self.main_goals = MyPMCMainGoalsPage(
-            self._track_main_goal, self._observe_main_goal, self._open_main_goal_quest,
-            thumbnails=item_thumbnails, item_names=self._preview_item_names,
-        )
+        self._has_goal_rules = main_goals_catalog_available()
+        if self._has_goal_rules:
+            self.main_goals = MyPMCMainGoalsPage(
+                self._track_main_goal, self._observe_main_goal, self._open_main_goal_quest,
+                thumbnails=item_thumbnails, item_names=self._preview_item_names,
+            )
+        else:
+            self.main_goals = QWidget()
+            column = QVBoxLayout(self.main_goals)
+            message = QLabel(RULES_UNAVAILABLE)
+            message.setWordWrap(True)
+            column.addWidget(message)
+            column.addStretch()
         self.tasks_by_id = {}
         self._quest_statuses = {}
         self._completed_ids = set()
@@ -106,7 +117,8 @@ class MyPMCPage(QWidget):
         self.count_labels = {}
         self._build_ui()
         self.global_mode_combo.currentIndexChanged.connect(self._global_mode_changed)
-        self._global_mode_changed()
+        if initialize_profile:
+            self._global_mode_changed()
 
     @staticmethod
     def _muted(text):
@@ -149,6 +161,16 @@ class MyPMCPage(QWidget):
         root.addWidget(self._muted(
             "Your progression workspace. Profile and quest tracking are saved per game mode."
         ))
+
+        if self.download_catalogs is not None:
+            controls = QHBoxLayout()
+            self.catalog_download = QPushButton("Download PMC Catalogs")
+            self.catalog_download.clicked.connect(self.download_catalogs)
+            controls.addWidget(self.catalog_download)
+            self.catalog_message = self._muted("")
+            self.catalog_message.setTextFormat(Qt.TextFormat.PlainText)
+            controls.addWidget(self.catalog_message, 1)
+            root.addLayout(controls)
 
         self.sections = QTabWidget()
         self.overview = self._build_overview()
@@ -636,6 +658,8 @@ class MyPMCPage(QWidget):
             self._refresh_main_goals()
 
     def _refresh_main_goals(self, *_):
+        if not self._has_goal_rules:
+            return
         current = self.sections.currentWidget()
         if current not in (self.overview, self.main_goals):
             return
@@ -691,13 +715,16 @@ class MyPMCPage(QWidget):
     def _mode(self):
         return self.global_mode_combo.currentData() or "regular"
 
-    def _global_mode_changed(self, *_):
-        mode = self._mode()
+    def _sync_mode_control(self, mode):
         index = self.mode_combo.findData(mode)
         old = self.mode_combo.blockSignals(True)
         if index >= 0:
             self.mode_combo.setCurrentIndex(index)
         self.mode_combo.blockSignals(old)
+
+    def _global_mode_changed(self, *_):
+        mode = self._mode()
+        self._sync_mode_control(mode)
         self._load_profile(mode)
         self._story_chapter_changed()
         self.refresh()
@@ -715,7 +742,9 @@ class MyPMCPage(QWidget):
 
     def reload_progress_profile(self):
         self._profile_settings.reload()
-        self._load_profile(self._mode())
+        mode = self._mode()
+        self._sync_mode_control(mode)
+        self._load_profile(mode)
 
     def _load_profile(self, mode):
         faction = str(self._profile_settings.value(f"pmc/{mode}/faction", "USEC"))
@@ -883,17 +912,20 @@ class MyPMCPage(QWidget):
         self._needed_tasks = tasks
         self._needed_enriched = {}
         self.needed_items.invalidate(mode)
+        bundle = getattr(self.cache, "bundle", None)
+        bad_bundle = getattr(self.cache, "bundle_error", "")
         if not tasks:
-            self._show_empty("Quest cache unavailable. Open Quests to download it.")
+            message = "Quest catalog unavailable. Use Download PMC Catalogs to recover."
+            if bad_bundle:
+                message += f" Offline bundle could not be loaded ({bad_bundle})."
+            self._show_empty(message)
             return
         try:
-            enriched = load_requirements()
-        except (OSError, ValueError, TypeError) as exc:
-            self._show_empty(f"Supplemental cache could not be loaded: {exc}")
-            return
-        if not enriched:
-            self._show_empty("Supplemental cache missing. Run: python -m app.services.pmc_enriched")
-            return
+            enriched = load_requirements(self.cache.cache_dir / "pmc_requirements.json")
+        except (OSError, ValueError, TypeError, RecursionError):
+            enriched = {}
+        if not enriched and bundle:
+            enriched = parse_requirements(json.loads(bundle.files["pmc_requirements.json"].decode("utf-8")))
         if goal_catalog is not None and enriched == goal_catalog[2]:
             enriched = goal_catalog[2]
         self._needed_enriched = enriched
@@ -943,6 +975,17 @@ class MyPMCPage(QWidget):
         message = (f"{len(evaluations)} side quests • {len(enriched)} supplemental records "
                    f"• {len(completed)} completed • {automatic} in Available "
                    f"• Tour tracked in Story Quests")
+        coverage = len(self.tasks_by_id.keys() - self.enriched_by_id.keys())
+        notices = []
+        if coverage:
+            notices.append(f"{coverage} quests lack supplemental rules. Verify incomplete availability in game.")
+        if bad_bundle:
+            notices.append(f"Offline bundle unavailable ({bad_bundle}).")
+        if bundle:
+            notices.append(f"Offline baseline: {bundle.snapshot}.")
+        if self.hideout.catalog is not None and not self.hideout.catalog.stations(mode):
+            notices.append("Hideout catalog unavailable for this mode.")
+        message = " ".join([message, *notices])
         self.status.setText(message)
         self.task_status.setText(message)
         self._update_next_steps()
@@ -951,17 +994,19 @@ class MyPMCPage(QWidget):
 
     def _show_empty(self, message):
         self.tasks_by_id = {}
-        self._quest_statuses = {}
-        self._completed_ids = set()
+        self._quest_statuses = self.progress.get_quest_statuses(self._mode())
+        self._completed_ids = {quest_id for quest_id, status in self._quest_statuses.items() if status == COMPLETED}
         self.impacts = {}
         self.enriched_by_id = {}
         self.evaluations = {}
         self._rows_by_state = {state: [] for state, _ in STATE_ORDER}
+        if self._quest_statuses:
+            message += f" Recorded progress: {len(self._quest_statuses)} quests, {len(self._completed_ids)} completed."
         self.status.setText(message)
         self.task_status.setText(message)
         self.next_steps_label.setText("Quest data unavailable.")
         for state, label in self.count_labels.items():
-            label.setText("0")
+            label.setText(str(len(self._completed_ids)) if state == "completed" else "0")
         for table in self._tables.values():
             table.setRowCount(0)
         self.details.setHtml("<p>Quest data not ready.</p>")

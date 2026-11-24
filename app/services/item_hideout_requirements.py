@@ -208,11 +208,17 @@ def index_hideout_items(stations: list[dict]) -> dict[str, list[dict]]:
     return dict(index)
 
 
-def _read(path: Path, mode: str) -> tuple[list[dict] | None, dict]:
+def _read(path: Path | bytes, mode: str) -> tuple[list[dict] | None, dict]:
     try:
-        if path.stat().st_size > CACHE_MAX_BYTES:
+        if isinstance(path, bytes):
+            raw = path
+        else:
+            if path.stat().st_size > CACHE_MAX_BYTES:
+                return None, {}
+            raw = path.read_bytes()
+        if len(raw) > CACHE_MAX_BYTES:
             return None, {}
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(raw.decode("utf-8"))
         version = payload.get("version")
         stations = payload.get("stations")
         stamp = payload.get("fetched_at")
@@ -286,7 +292,7 @@ def _write(path: Path, stations: list[dict], metadata: dict) -> None:
 
 class ItemHideoutRequirements:
     """Keep game-specific Hideout requirements isolated and cached."""
-    def __init__(self, api, cache_dir: Path):
+    def __init__(self, api, cache_dir: Path, *, bundle=None):
         self.api = api
         self.cache_dir = Path(cache_dir)
         self._stations: dict[str, list[dict]] = {}
@@ -298,6 +304,10 @@ class ItemHideoutRequirements:
         self._failed_at: dict[str, float] = {}
         for mode in MODES:
             records, meta = _read(self._path(mode), mode)
+            if records is None and bundle is not None:
+                records, meta = _read(bundle.files[self._path(mode).name], mode)
+                if records is not None:
+                    meta["bundled"] = True
             if records is not None:
                 self._set_data(mode, records, meta["fetched_at"], meta)
 
@@ -315,7 +325,9 @@ class ItemHideoutRequirements:
         if mode in self._loading:
             self._listeners[mode].add(on_updated)
             return
-        if not force and mode in self._stations and not self.is_stale(mode):
+        if not force and mode in self._stations and (
+            self._metadata[mode].get("bundled") or not self.is_stale(mode)
+        ):
             return
         if not force and mode in self._failed_at and time.time() - self._failed_at[mode] < 60:
             return

@@ -23,9 +23,8 @@ from PySide6.QtWidgets import (
 from app.models.quest import name_of
 from app.services.cache_manager import CacheManager
 from app.services.progress_manager import ProgressManager
-from pathlib import Path
 from PySide6.QtCore import QSettings, QByteArray
-from app.models.guide_catalog import get_quest_guide
+from app.models.guide_catalog import lookup_quest_guide
 from app.services.guide_images import GuideImageCache
 from app.ui.guide_viewer import GuideDialog, ZoomView
 
@@ -192,10 +191,10 @@ class CompanionWindow(QWidget):
         mode: str = "regular",
         *,
         settings: QSettings,
+        image_cache: GuideImageCache | None = None,
     ) -> None:
         super().__init__()
 
-        project_dir = Path(__file__).resolve().parents[2]
         self.settings = settings
 
         self.geometry_restored = False
@@ -204,8 +203,8 @@ class CompanionWindow(QWidget):
         self.cache = cache
         self.mode = mode
 
-        self.guide_images = GuideImageCache(
-            project_dir / "cache" / "guide_images",
+        self.guide_images = image_cache if image_cache is not None else GuideImageCache(
+            cache.cache_dir / "guide_images",
             self,
         )
 
@@ -397,7 +396,8 @@ class CompanionWindow(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
-        images = get_quest_guide(task) or []
+        guide = lookup_quest_guide(task)
+        images = guide.images
 
         if images:
             name = ClickableGuideLabel(
@@ -463,6 +463,10 @@ class CompanionWindow(QWidget):
         
         if images:
             self.add_guide_preview(layout, task, images)
+        else:
+            message = QLabel(guide.message)
+            message.setWordWrap(True)
+            layout.addWidget(message)
 
         state = self.progress.get_state(
             self.mode, quest_id
@@ -718,7 +722,7 @@ class CompanionWindow(QWidget):
         try:
             if error or path is None:
                 label.setText(
-                    "Preview unavailable — click to open gallery"
+                    f"{error or 'Image could not be loaded.'} Open the gallery to retry."
                 )
                 return
 

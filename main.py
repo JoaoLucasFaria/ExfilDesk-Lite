@@ -1,26 +1,56 @@
 
 """Application entry point for Tarkov Wiki Lite."""
 
+import argparse
+import sqlite3
 import sys
 from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
+from app.services.profile_storage import ProfileConflict, ProfileError
 from app.ui.main_window import TarkovWikiLite
 
 
 def main(argv: list[str] | None = None) -> int:
     """Start the desktop app, optionally with an ephemeral profile."""
-    args = sys.argv[1:] if argv is None else argv
-    sandbox = "--pmc-sandbox" in args
-    qt_args = [sys.argv[0], *(arg for arg in args if arg != "--pmc-sandbox")]
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--pmc-sandbox", action="store_true")
+    parser.add_argument("--onboarding", action="store_true")
+    parser.add_argument("--legacy-profile", type=Path)
+    args, qt_args = parser.parse_known_args(sys.argv[1:] if argv is None else argv)
+    sandbox = args.pmc_sandbox
     profile = TemporaryDirectory(prefix="tarkov-wiki-lite-sandbox-") if sandbox else nullcontext()
     with profile as directory:
-        app = QApplication(qt_args)
-        window = TarkovWikiLite(sandbox_root=Path(directory) if directory is not None else None)
+        app = QApplication([sys.argv[0], *qt_args])
+        options = {"sandbox_root": Path(directory) if directory is not None else None}
+        if sandbox and args.onboarding:
+            options["onboarding_preview"] = True
+        try:
+            if args.legacy_profile is not None:
+                if not args.legacy_profile.is_dir() or not any(
+                    (args.legacy_profile / name).is_file()
+                    for name in ("data/progress.db", "config/preferences.ini")
+                ):
+                    raise ProfileError("Select the earlier installation or recovery folder containing progress or preferences.")
+                options["legacy_root"] = args.legacy_profile
+            try:
+                window = TarkovWikiLite(**options)
+            except ProfileConflict as error:
+                answer = QMessageBox.question(
+                    None, "Choose the active profile", str(error),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return 1
+                window = TarkovWikiLite(**options, accept_legacy_conflict=True)
+        except (OSError, sqlite3.Error, ProfileError) as error:
+            QMessageBox.critical(None, "Could not open the profile", str(error))
+            return 1
         window.show()
         try:
             return app.exec()
@@ -36,6 +66,10 @@ def main(argv: list[str] | None = None) -> int:
                 window.settings.sync()
                 window.deleteLater()
                 QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            else:
+                window.close()
+            if window.profile_session is not None:
+                window.profile_session.close()
 
 
 if __name__ == "__main__":

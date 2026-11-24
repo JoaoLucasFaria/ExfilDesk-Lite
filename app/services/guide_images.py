@@ -3,7 +3,7 @@
 
 import hashlib
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import QObject, QUrl
 from PySide6.QtGui import QImageReader
@@ -47,16 +47,20 @@ class GuideImageCache(QObject):
     def load(self, url: str, callback) -> None:
         """Return a cached image or download it asynchronously."""
 
-        parsed = urlparse(url)
-
-        if (
-            parsed.scheme != "https"
-            or parsed.hostname != "static.wikia.nocookie.net"
-        ):
+        try:
+            parsed = urlsplit(url)
+            permitted = (
+                parsed.scheme == "https"
+                and parsed.hostname == "static.wikia.nocookie.net"
+                and parsed.port in (None, 443)
+                and parsed.username is None
+                and parsed.password is None
+            )
+        except ValueError:
+            permitted = False
+        if not permitted:
             callback(None, "Image source is not permitted.")
             return
-
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
 
         image_hash = hashlib.sha256(
             url.encode("utf-8")
@@ -64,13 +68,17 @@ class GuideImageCache(QObject):
 
         path = self.cache_dir / f"{image_hash}.img"
 
-        if path.is_file():
-            if QImageReader(str(path)).canRead():
-                path.touch()
-                callback(path, None)
-                return
-
-            path.unlink(missing_ok=True)
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            if path.is_file():
+                if QImageReader(str(path)).canRead():
+                    path.touch()
+                    callback(path, None)
+                    return
+                path.unlink(missing_ok=True)
+        except OSError:
+            callback(None, "Image cache could not be accessed.")
+            return
 
         if url in self.pending:
             self.pending[url].append(callback)
@@ -82,13 +90,14 @@ class GuideImageCache(QObject):
 
         try:
             output = temp_path.open("wb")
-        except OSError as error:
+        except OSError:
             callbacks = self.pending.pop(url, [])
             for fn in callbacks:
-                fn(None, str(error))
+                fn(None, "Image cache could not be written.")
             return
 
         request = QNetworkRequest(QUrl(url))
+        request.setAttribute(QNetworkRequest.Attribute.RedirectPolicyAttribute, QNetworkRequest.RedirectPolicy.SameOriginRedirectPolicy)
         request.setTransferTimeout(20000)
         request.setRawHeader(
             b"User-Agent", b"Mozilla/5.0 TarkovWikiLite/0.4"
@@ -101,9 +110,10 @@ class GuideImageCache(QObject):
         reply = self.network.get(request)
         received = 0
         oversized = False
+        write_failed = False
 
         def read_chunks():
-            nonlocal received, oversized
+            nonlocal received, oversized, write_failed
 
             chunk = bytes(reply.readAll())
             received += len(chunk)
@@ -113,8 +123,12 @@ class GuideImageCache(QObject):
                 reply.abort()
                 return
 
-            if not oversized:
-                output.write(chunk)
+            if not oversized and not write_failed:
+                try:
+                    output.write(chunk)
+                except OSError:
+                    write_failed = True
+                    reply.abort()
 
         def finished():
             error_message = None
@@ -126,28 +140,33 @@ class GuideImageCache(QObject):
                 if oversized:
                     error_message = "Image exceeds the 12 MB limit."
 
+                elif write_failed:
+                    error_message = "Image cache could not be written."
                 elif (
                     reply.error()
                     != QNetworkReply.NetworkError.NoError
                 ):
-                    error_message = reply.errorString()
+                    error_message = f"Network error: {reply.errorString()}"
 
                 elif not QImageReader(str(temp_path)).canRead():
-                    error_message = "Invalid or unsupported image."
+                    error_message = "Image could not be loaded: invalid or unsupported format."
 
                 else:
                     size = temp_path.stat().st_size
                     self._trim_cache(size)
                     temp_path.replace(path)
 
-            except OSError as error:
-                error_message = str(error)
+            except OSError:
+                error_message = "Image cache could not be written."
 
             finally:
                 if not output.closed:
                     output.close()
 
-                temp_path.unlink(missing_ok=True)
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 reply.deleteLater()
 
             callbacks = self.pending.pop(url, [])

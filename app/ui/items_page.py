@@ -9,7 +9,6 @@ from __future__ import annotations
 import html
 from datetime import datetime
 from collections import OrderedDict
-from pathlib import Path
 from collections.abc import Callable
 from urllib.parse import urlparse
 
@@ -73,27 +72,27 @@ class ItemsPage(QWidget):
         self.api = api
         self.cache = cache
         self.thumbnails = item_thumbnails
+        cache_dir = cache.cache_dir
         self.browser = ItemBrowser(
             api,
-            cache_path=Path(__file__).resolve().parents[2]
-            / "cache" / "items_search_index_en.json",
+            cache_path=cache_dir / "items_search_index_en.json",
         )
         self.open_quest = open_quest
         self.trader_prices = TraderPriceCatalog(
-            Path(__file__).resolve().parents[2] / "cache", self
+            cache_dir, self
         )
         self.trader_prices.updated.connect(self._on_trader_prices_updated)
         self.purchase_offers = TraderPurchaseOffers(
-            api, Path(__file__).resolve().parents[2] / "cache"
+            api, cache_dir
         )
         self.recipes = ItemRecipeCatalog(
-            api, Path(__file__).resolve().parents[2] / "cache"
+            api, cache_dir
         )
         self.hideout_requirements = hideout_catalog or ItemHideoutRequirements(
-            api, Path(__file__).resolve().parents[2] / "cache"
+            api, cache_dir
         )
         self.spawn_locations = ItemSpawnLocations(
-            api, Path(__file__).resolve().parents[2] / "cache" / "item_spawn_locations"
+            api, cache_dir / "item_spawn_locations"
         )
         self._where_requested = False
         self._where_view = "all"  # all, containers, loose

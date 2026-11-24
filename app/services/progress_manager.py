@@ -15,7 +15,7 @@ class ProgressManager:
 
     VALID_MODES = ("regular", "pve")
 
-    def __init__(self, database_path: Path) -> None:
+    def __init__(self, database_path: Path, *, start_onboarding=False) -> None:
         self.database_path = Path(database_path)
 
         self.database_path.parent.mkdir(
@@ -23,19 +23,28 @@ class ProgressManager:
             exist_ok=True
         )
 
-        self._initialize_database()
+        fresh_file = False
+        if start_onboarding:
+            try:
+                fresh_file = self.database_path.stat().st_size == 0
+            except FileNotFoundError:
+                fresh_file = True
+        self._initialize_database(fresh_file)
 
     def _connect(self):
         """Create a connection to the local database."""
         return sqlite3.connect(self.database_path)
 
     
-    def _initialize_database(self) -> None:
+    def _initialize_database(self, start_onboarding=False) -> None:
         """Initialize all required progress database tables."""
     
         with closing(self._connect()) as connection:
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
+                fresh = start_onboarding and connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1"
+                ).fetchone() is None
                 allowed_statuses = ", ".join(f"'{status}'" for status in STATUS_LABELS)
                 status_column = (
                     f"status TEXT NOT NULL DEFAULT '{NOT_STARTED}' "
@@ -117,6 +126,15 @@ class ProgressManager:
                         preferences TEXT NOT NULL
                     )
                 """)
+
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS pmc_onboarding (
+                        id INTEGER PRIMARY KEY CHECK(id = 1),
+                        active_mode TEXT CHECK(active_mode IN ('regular', 'pve'))
+                    )
+                """)
+                if fresh:
+                    connection.execute("INSERT INTO pmc_onboarding (id) VALUES (1)")
 
     def _validate(self, mode: str, quest_id: str) -> None:
         if mode not in self.VALID_MODES:

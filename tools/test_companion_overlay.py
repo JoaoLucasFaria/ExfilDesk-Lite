@@ -13,6 +13,7 @@ from PySide6.QtGui import QMouseEvent, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QPushButton, QSpinBox
 
 from app.services.companion_hotkey import CompanionHotkey, HOTKEY_ID, WM_HOTKEY, hotkey_codes
+from app.models.guide_catalog import QuestGuide
 from app.ui.companion_overlay import overlay_geometry
 from app.ui.main_window import TarkovWikiLite
 from app.ui.guide_viewer import GuideDialog
@@ -122,7 +123,8 @@ class OverlayTests(TestCase):
         cached = window.guide_images.cache_dir / (sha256(images[0]["url"].encode()).hexdigest() + ".img")
         cached.write_bytes(path.read_bytes())
         with (
-            patch("app.ui.companion_overlay.get_quest_guide", side_effect=lambda task: images if task["id"] == "one" else []),
+            patch("app.ui.companion_overlay.lookup_quest_guide",
+                  side_effect=lambda task: QuestGuide(tuple(images) if task["id"] == "one" else ())),
             patch.object(window.guide_images.network, "get", side_effect=AssertionError("offline access")),
         ):
             overlay.refresh()

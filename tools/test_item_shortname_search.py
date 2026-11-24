@@ -146,7 +146,9 @@ def main():
         print("PASS: Multi-page index creation and short-name search")
 
         # Exercise the integrated Items GUI, including selected-item details.
-        page = ItemsPage(api, FakeCache())
+        cache = FakeCache()
+        cache.cache_dir = Path(temp)
+        page = ItemsPage(api, cache)
         page.browser = new_browser
         page.ensure_loaded()
         page.search_input.setText("secret-alias")

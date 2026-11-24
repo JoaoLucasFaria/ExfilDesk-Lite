@@ -104,6 +104,7 @@ class GuideGallery(QWidget):
         layout.addWidget(self.viewer, 1)
 
         self.status = QLabel()
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
 
         controls = QHBoxLayout()
@@ -224,16 +225,14 @@ class GuideGallery(QWidget):
             return
 
         if error or path is None:
-            self.status.setText(
-                f"Image unavailable: {error}"
-            )
+            self.status.setText(error or "Image could not be loaded.")
             return
 
         reader = QImageReader(str(path))
         size = reader.size()
 
         if not size.isValid():
-            self.status.setText("Invalid image dimensions.")
+            self.status.setText("Image could not be loaded: invalid dimensions.")
             return
 
         # Decode at a bounded resolution to save RAM
@@ -252,7 +251,7 @@ class GuideGallery(QWidget):
         decoded = reader.read()
 
         if decoded.isNull():
-            self.status.setText(reader.errorString())
+            self.status.setText(f"Image could not be loaded: {reader.errorString()}")
             return
 
         self.image_item.setPixmap(

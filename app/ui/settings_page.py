@@ -13,6 +13,34 @@ from PySide6.QtWidgets import (
 from app.services.companion_preferences import RANGES, WINDOW_FIELDS
 
 
+def request_progress_replacement(parent, transfer, label, report, directory="", *, setup_mode=None):
+    path, _ = QFileDialog.getOpenFileName(parent, label, directory, "Progress (*.json)")
+    if not path:
+        return
+    try:
+        payload = transfer.read(path)
+    except (OSError, ValueError) as error:
+        report(f"Could not open progress file. {error}")
+        return
+    answer = QMessageBox.question(
+        parent, label,
+        "Replace all current PvP and PvE progress with the selected file? "
+        "This includes quests and deliveries, My PMC profile and trader levels, Hideout, "
+        "inventory and Main Goals. A safety backup will be saved first. "
+        "App and Companion preferences will be preserved.",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+        QMessageBox.StandardButton.Cancel,
+    )
+    if answer != QMessageBox.StandardButton.Yes:
+        return
+    try:
+        backup = transfer.replace(payload, setup_mode=setup_mode)
+    except (OSError, ValueError, sqlite3.Error) as error:
+        report(f"Could not replace progress. {error}")
+        return
+    return backup
+
+
 class SettingsPage(QWidget):
     def __init__(self, preferences, mode, transfer, on_progress_replaced, clear_cache):
         super().__init__()
@@ -112,8 +140,8 @@ class SettingsPage(QWidget):
         group = QGroupBox("Maintenance")
         layout = QVBoxLayout(group)
         layout.addWidget(self._note(
-            "Clear cached item thumbnails and previews. They download again on demand. "
-            "Quest and item catalogs, guide images, backups and profiles are kept."
+            "Clear downloaded item and quest guide images. They load again on demand. "
+            "Catalogs, backups and profiles are kept."
         ))
         self.clear_cache_button = QPushButton("Clear Cache")
         self.clear_cache_button.clicked.connect(self._clear_cache)
@@ -129,15 +157,15 @@ class SettingsPage(QWidget):
     def _clear_cache(self):
         answer = QMessageBox.question(
             self, "Clear Cache",
-            "Remove downloaded item thumbnails and larger previews? Images may be unavailable "
-            "offline until downloaded again. Offline catalogs and guide images will stay available.",
+            "Remove downloaded item and quest guide images? Images may be unavailable "
+            "offline until downloaded again. Catalogs and progress are kept.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
         result = self.clear_cache()
-        message = f"Removed {result.removed} cached item image(s)."
+        message = f"Removed {result.removed} cached image(s)."
         if result.failed:
             message += f" Could not clear {len(result.failed)} entry(s). {result.failed[0]}"
         self.cache_message.setText(message)
@@ -192,7 +220,8 @@ class SettingsPage(QWidget):
             return
         self.on_progress_replaced()
         self.reset_mode.setCurrentIndex(0)
-        self.reset_message.setText(f"{label} PMC reset. Safety backup saved to {backup}")
+        self.reset_message.setText(f"{label} PMC reset. Safety backup saved to {backup}"
+                                   + self.transfer.normalization_notice())
 
     def _add_data_management(self, sections):
         group = QGroupBox("Data Management")
@@ -237,37 +266,17 @@ class SettingsPage(QWidget):
         except (OSError, ValueError, sqlite3.Error) as error:
             self.data_message.setText(f"Could not save progress. {error}")
             return
-        self.data_message.setText(f"{label} to {result or args[0]}")
+        self.data_message.setText(f"{label} to {result or args[0]}" + self.transfer.normalization_notice())
 
     def _replace_progress(self, restoring):
         label = "Restore Backup" if restoring else "Import Progress"
         directory = str(self.transfer.backup_directory) if restoring else ""
-        path, _ = QFileDialog.getOpenFileName(self, label, directory, "Progress (*.json)")
-        if not path:
-            return
-        try:
-            payload = self.transfer.read(path)
-        except (OSError, ValueError) as error:
-            self.data_message.setText(f"Could not open progress file. {error}")
-            return
-        answer = QMessageBox.question(
-            self, label,
-            "Replace all current PvP and PvE progress with the selected file? "
-            "This includes quests and deliveries, My PMC profile and trader levels, Hideout, "
-            "inventory and Main Goals. A safety backup will be saved first. "
-            "App and Companion preferences will be preserved.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        try:
-            backup = self.transfer.replace(payload)
-        except (OSError, ValueError, sqlite3.Error) as error:
-            self.data_message.setText(f"Could not replace progress. {error}")
+        backup = request_progress_replacement(self, self.transfer, label, self.data_message.setText, directory)
+        if backup is None:
             return
         self.on_progress_replaced()
-        self.data_message.setText(f"Progress replaced. Safety backup saved to {backup}")
+        self.data_message.setText(f"Progress replaced. Safety backup saved to {backup}"
+                                  + self.transfer.normalization_notice())
 
     def _show_profile(self, mode):
         self.active_profile.setText(f"Active profile | {mode.currentText()}")

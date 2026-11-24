@@ -10,7 +10,9 @@ from PySide6.QtWidgets import (
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from app.models.pmc_main_goals import GoalState, campaign_ending_names, main_goal_names
+from app.models.pmc_main_goals import (
+    GoalState, campaign_ending_names, main_goal_names, main_goals_catalog_available,
+)
 from app.models.quest_status import ACTIVE, STATUS_LABELS
 from app.ui.pmc_collector_gallery import CollectorGallery
 
@@ -38,6 +40,7 @@ GOAL_ICONS = {
     "escape_tarkov": QStyle.StandardPixmap.SP_ArrowForward,
 }
 MODE_NAMES = {"regular": "PvP", "pve": "PvE"}
+RULES_UNAVAILABLE = "Main Goals rules are unavailable in this installation."
 
 
 def _label(text=""):
@@ -535,6 +538,9 @@ class MainGoalsOverview(QWidget):
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(5)
+        if not main_goals_catalog_available():
+            column.addWidget(_label(RULES_UNAVAILABLE))
+            return
         self.invite = QPushButton("Choose goals to track")
         self.invite.clicked.connect(lambda: open_goal(None))
         column.addWidget(self.invite, 0, Qt.AlignmentFlag.AlignLeft)

@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QSlider, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from app.models.guide_catalog import get_quest_guide
+from app.models.guide_catalog import lookup_quest_guide
 from app.models.quest import name_of
 from app.services.companion_hotkey import CompanionHotkey
 from app.services.companion_preferences import OVERLAY_HEIGHT, RANGES
@@ -370,11 +370,14 @@ class CompanionOverlay(QWidget):
             ]
             for description in descriptions or ["Objective text unavailable."]:
                 details_layout.addWidget(self._label(description))
-            images = get_quest_guide(task)
+            guide = lookup_quest_guide(task)
+            images = guide.images
             if images:
                 image_button = QPushButton("Reference images")
                 image_button.clicked.connect(lambda checked=False, n=name, imgs=images: self.show_images(n, imgs))
                 details_layout.addWidget(image_button)
+            else:
+                details_layout.addWidget(self._label(guide.message))
             layout.addWidget(details)
             expanded = quest_id in self.expanded_quests
             title.setChecked(expanded)

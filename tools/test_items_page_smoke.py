@@ -1,6 +1,8 @@
 """Offline GUI smoke test for the Items page (no HTTP requests)."""
 
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -66,8 +68,11 @@ class FakeCache:
 def main():
     app = QApplication.instance() or QApplication(sys.argv)
     opened = []
+    cache = FakeCache()
+    directory = TemporaryDirectory()
+    cache.cache_dir = Path(directory.name)
     page = ItemsPage(
-        FakeApi(), FakeCache(), open_quest=lambda q, m: opened.append((q, m))
+        FakeApi(), cache, open_quest=lambda q, m: opened.append((q, m))
     )
     # Keep this GUI smoke test strictly offline: no full JSON price download.
     with patch.object(TraderPriceCatalog, "ensure", return_value=None):
@@ -85,6 +90,7 @@ def main():
         assert "No quest requirements" in page.details.toPlainText(), "PvE mode failed"
 
     page.deleteLater()
+    directory.cleanup()
     app.processEvents()
     print("PASS: Item search")
     print("PASS: Item details")

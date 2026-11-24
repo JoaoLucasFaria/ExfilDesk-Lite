@@ -2,14 +2,19 @@
 """Local JSON cache management for Tarkov Wiki Lite."""
 
 import json
+from tempfile import NamedTemporaryFile
 from pathlib import Path
+
+from app.services.pmc_catalog_bundle import MIN_QUESTS, quest_records, read_resource
 
 
 class CacheManager:
     """Read and write cached quest data."""
 
-    def __init__(self, cache_dir: Path) -> None:
+    def __init__(self, cache_dir: Path, *, bundle=None, bundle_error="") -> None:
         self.cache_dir = cache_dir
+        self.bundle = bundle
+        self.bundle_error = bundle_error
 
     def get_cache_path(self, mode: str) -> Path:
         """Return the cache file for a game mode."""
@@ -25,21 +30,11 @@ class CacheManager:
         path = self.get_cache_path(mode)
 
         try:
-            tasks = json.loads(
-                path.read_text(encoding="utf-8")
-            )
-
+            return quest_records(read_resource(path), minimum=MIN_QUESTS if self.bundle else 1)
         except (OSError, ValueError, UnicodeError):
+            if self.bundle:
+                return quest_records(self.bundle.files[path.name])
             return None
-
-        if (
-            not isinstance(tasks, list)
-            or not tasks
-            or not all(isinstance(task, dict) for task in tasks)
-        ):
-            return None
-
-        return tasks
 
     def save_tasks(
         self, mode: str, tasks: list[dict]
@@ -53,7 +48,12 @@ class CacheManager:
             exist_ok=True
         )
 
-        path.write_text(
-            json.dumps(tasks, ensure_ascii=False),
-            encoding="utf-8"
-        )
+        with NamedTemporaryFile(dir=self.cache_dir, suffix=".tmp", delete=False) as output:
+            temporary = Path(output.name)
+            try:
+                output.write(json.dumps(tasks, ensure_ascii=False).encode("utf-8"))
+                output.close()
+                temporary.replace(path)
+            finally:
+                output.close()
+                temporary.unlink(missing_ok=True)

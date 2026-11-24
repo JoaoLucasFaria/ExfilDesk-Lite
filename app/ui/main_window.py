@@ -9,21 +9,26 @@ from __future__ import annotations
 from asyncio import tasks
 import html
 import json
+import sqlite3
 import sys
 from pathlib import Path
 from app.services.traders import get_trader_name
 from urllib.parse import urlparse
 from app.services.tarkov_api import TarkovApi
 from app.services.cache_manager import CacheManager
-from app.services.cache_maintenance import clear_item_image_cache
+from app.services.pmc_catalog_bundle import BUNDLE_DIR, MIN_QUESTS, QUEST_BASE, load_bundle
+from app.services.pmc_enriched import SOURCE_MIRROR_URL, SOURCE_URL, save_requirements
+from app.services.cache_maintenance import clear_downloaded_image_cache
 from app.services.progress_manager import ProgressManager
+from app.services.profile_storage import ProfilePaths, ProfileSession, seed_catalogs, user_data_root
+from app.services.pmc_onboarding import onboarding_state, preferences_are_blank, save_active_mode
 from app.services.progress_transfer import ProgressTransfer
 from app.services.companion_preferences import CompanionPreferences
 from app.ui.companion_window import CompanionWindow
 from app.ui.companion_overlay import CompanionOverlay
 from app.services.item_catalog import ItemCatalog
 from app.models.quest_status import STATUS_LABELS
-from app.models.guide_catalog import get_quest_guide
+from app.models.guide_catalog import lookup_quest_guide
 from app.services.guide_images import GuideImageCache
 from app.ui.guide_viewer import GuideDialog
 from app.services.item_hideout_requirements import ItemHideoutRequirements
@@ -31,9 +36,10 @@ from app.services.item_thumbnails import ItemThumbnails
 from app.ui.items_page import ItemsPage
 from app.ui.my_pmc_page import MyPMCPage
 from app.ui.settings_page import SettingsPage
+from app.ui.onboarding_page import OnboardingPage
 
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtCore import QSettings, QStandardPaths, Qt
+from PySide6.QtCore import QSettings, QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QFrame,
     QLayout,
@@ -85,7 +91,7 @@ APP_DIR = Path(__file__).resolve().parents[2]
 CACHE_DIR = APP_DIR / "cache"
 
 # Base URL for the Tarkov API for quests and translations
-BASE_URL = "https://api.tarkov-stammtisch.de/api/v2"
+BASE_URL = QUEST_BASE
 
 def esc(value: object) -> str:
     return html.escape(str(value), quote=True)
@@ -94,11 +100,25 @@ class TarkovWikiLite(QMainWindow):
 
     """Main window for Tarkov Wiki Lite."""
     
-    def __init__(self, *, sandbox_root: Path | None = None) -> None:
+    def __init__(self, *, sandbox_root: Path | None = None, onboarding_preview=False,
+                 legacy_root=None, accept_legacy_conflict=False) -> None:
         super().__init__()
 
         self.is_sandbox = sandbox_root is not None
-        profile_root = APP_DIR if sandbox_root is None else sandbox_root
+        self.profile_session = None
+        if self.is_sandbox:
+            root = Path(sandbox_root)
+            if legacy_root is None:
+                paths = ProfilePaths(root, root / "cache", root / "backups")
+            else:
+                self.profile_session = ProfileSession(root, legacy_root)
+                paths = self.profile_session.paths
+        else:
+            self.profile_session = ProfileSession(
+                user_data_root(), legacy_root or APP_DIR, accept_conflict=accept_legacy_conflict,
+            )
+            paths = self.profile_session.paths
+        seed_catalogs(Path(legacy_root) / "cache" if legacy_root else CACHE_DIR, paths.cache)
         title = "Tarkov Wiki Lite - v0.2"
         self.setWindowTitle(f"{title} [SANDBOX]" if self.is_sandbox else title)
         self.resize(1120, 720)
@@ -106,22 +126,34 @@ class TarkovWikiLite(QMainWindow):
 
         # Services
         self.api = TarkovApi(self)
-        self.cache = CacheManager(CACHE_DIR)
+        bundle, bundle_error = None, ""
+        if BUNDLE_DIR.exists():
+            try:
+                bundle = load_bundle(BUNDLE_DIR)
+            except (OSError, ValueError, RecursionError) as error:
+                bundle_error = str(error)
+        self.cache = CacheManager(paths.cache, bundle=bundle, bundle_error=bundle_error)
+        self._catalog_download_pending = False
         self.guide_images = GuideImageCache(
-            CACHE_DIR / "guide_images",
+            paths.cache / "guide_images",
             self,
         )
         self.item_catalog = ItemCatalog(
             self.api,
-            CACHE_DIR / "item_names_en.json",
+            paths.cache / "item_names_en.json",
         )
-        self.progress = ProgressManager(profile_root / "data" / "progress.db")
-        settings_dir = profile_root / "config"
-        settings_dir.mkdir(parents=True, exist_ok=True)
+        paths.preferences.parent.mkdir(parents=True, exist_ok=True)
         self.settings = QSettings(
-            str(settings_dir / "preferences.ini"), QSettings.Format.IniFormat, self,
+            str(paths.preferences), QSettings.Format.IniFormat, self,
         )
         self.settings.setFallbacksEnabled(False)
+        setup_allowed = not self.is_sandbox or onboarding_preview
+        self.progress = ProgressManager(
+            paths.database,
+            start_onboarding=setup_allowed and preferences_are_blank(self.settings),
+        )
+        pending, self._initial_mode = onboarding_state(self.progress, self.settings)
+        self._onboarding_pending = setup_allowed and pending
         self.companion_preferences = CompanionPreferences(self.settings)
         # Application state
         self.tasks = []
@@ -130,6 +162,8 @@ class TarkovWikiLite(QMainWindow):
         self.nav_buttons = {}
         # Quest waiting to be selected after loading
         self.pending_quest_id: str | None = None
+        self._quest_request_generation = 0
+        self._quest_selection_by_mode: dict[str, str] = {}
 
         # Main layout
         central = QWidget()
@@ -209,13 +243,13 @@ class TarkovWikiLite(QMainWindow):
         self.stack.addWidget(self._create_home_page())
         self.stack.addWidget(self._create_quests_page())
 
-        item_thumbnails = ItemThumbnails(CACHE_DIR / "item_thumbnails", self.api.network, self)
+        item_thumbnails = ItemThumbnails(paths.cache / "item_thumbnails", self.api.network, self)
         self.items_page = ItemsPage(
             api=self.api,
             cache=self.cache,
             initial_mode=self.mode.currentData(),
             open_quest=self.open_quest_from_items,
-            hideout_catalog=ItemHideoutRequirements(self.api, CACHE_DIR),
+            hideout_catalog=ItemHideoutRequirements(self.api, paths.cache, bundle=bundle),
             item_thumbnails=item_thumbnails,
         )
         self.stack.addWidget(self.items_page)
@@ -238,16 +272,23 @@ class TarkovWikiLite(QMainWindow):
               needed_item_names=self._needed_item_names,
               needed_short_names=self._needed_item_short_names,
               item_thumbnails=item_thumbnails,
+              initialize_profile=not self._onboarding_pending,
+              download_catalogs=self._download_pmc_catalogs,
           )
         self.stack.addWidget(self.pmc_page)
-        user_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)
-        backup_root = Path(user_data) / "TarkovWikiLite" if sandbox_root is None else profile_root
-        transfer = ProgressTransfer(self.progress, self.settings, backup_root / "backups")
+        transfer = ProgressTransfer(self.progress, self.settings, paths.backups)
         self.settings_page = SettingsPage(
             self.companion_preferences, self.mode, transfer, self._reload_transferred_progress,
             lambda: self._clear_item_cache(item_thumbnails),
         )
         self.page_ids["settings"] = self.stack.addWidget(self.settings_page)
+        if self._onboarding_pending:
+            self.onboarding_page = OnboardingPage(
+                self.progress, self.settings, transfer, self._onboarding_finished,
+            )
+            self.page_ids["onboarding"] = self.stack.addWidget(self.onboarding_page)
+            for button in self.nav_buttons.values():
+                button.setEnabled(False)
 
         # Global dark theme
         self.setStyleSheet("""
@@ -337,9 +378,33 @@ class TarkovWikiLite(QMainWindow):
             }
         """)
 
-        self.open_page("my_pmc" if self.is_sandbox else "home")
+        if self._onboarding_pending:
+            self.open_page("onboarding")
+        else:
+            self.open_page("my_pmc" if self.is_sandbox else "home")
 
 
+
+    def _onboarding_finished(self, mode):
+        with QSignalBlocker(self.mode):
+            self.mode.setCurrentIndex(self.mode.findData(mode))
+        self.items_page.mode_combo.setCurrentIndex(self.items_page.mode_combo.findData(mode))
+        self.settings_page._show_profile(self.mode)
+        self._initial_mode = mode
+        self._onboarding_pending = False
+        self._reload_transferred_progress()
+        for button in self.nav_buttons.values():
+            button.setEnabled(True)
+        self.home_setup_hint.setText("Profile ready. Open My PMC to record your actual progress.")
+        self.home_setup_hint.show()
+        self.open_page("home")
+
+    def _persist_active_mode(self, *_):
+        if self._initial_mode is not None:
+            try:
+                save_active_mode(self.progress, self.mode.currentData())
+            except sqlite3.Error:
+                self.status.setText("Could not save the active game mode.")
 
     def open_companion_mode(self) -> None:
         """Open the independent companion window."""
@@ -369,7 +434,7 @@ class TarkovWikiLite(QMainWindow):
                 self.progress,
                 self.cache,
                 mode,
-                settings=self.settings,
+                settings=self.settings, image_cache=self.guide_images,
             )
             self.companion_window.objective_progress_changed.connect(self.pmc_page.invalidate_needed_items)
             if self.is_sandbox:
@@ -392,7 +457,12 @@ class TarkovWikiLite(QMainWindow):
         overlay = getattr(self, "overlay_window", None)
         if overlay is not None:
             overlay.close()
+        companion = getattr(self, "companion_window", None)
+        self.settings.sync()
         super().closeEvent(event)
+        if (event.isAccepted() and self.profile_session is not None
+                and (companion is None or not companion.isVisible())):
+            self.profile_session.close()
 
     def _place_companion(self, companion, options, first_open):
         screens = QApplication.screens()
@@ -722,16 +792,21 @@ class TarkovWikiLite(QMainWindow):
                 QLabel("No trackable objectives available.")
             )
 
-        images = get_quest_guide(task)
-        if images:
+        guide = lookup_quest_guide(task)
+        if guide.images:
             guide_button = QPushButton(
-                f"VIEW LOCATION GUIDE ({len(images)} images)"
+                f"VIEW LOCATION GUIDE ({len(guide.images)} images)"
             )
             guide_button.clicked.connect(
                 lambda checked=False, current=task:
                     self.open_home_quest_guide(current)
             )
             layout.addWidget(guide_button)
+
+        else:
+            message = QLabel(guide.message)
+            message.setWordWrap(True)
+            layout.addWidget(message)
 
         full_button = QPushButton("OPEN IN QUESTS")
         full_button.clicked.connect(
@@ -745,13 +820,14 @@ class TarkovWikiLite(QMainWindow):
     def open_home_quest_guide(self, task: dict) -> None:
         """Open a quest's image gallery directly from Home."""
 
-        images = get_quest_guide(task)
-        if not images:
+        guide = lookup_quest_guide(task)
+        if not guide.images:
+            self.refresh_home_pins()
             return
 
         dialog = GuideDialog(
             name_of(task.get("name")),
-            images,
+            guide.images,
             self.guide_images,
             self,
         )
@@ -830,6 +906,11 @@ class TarkovWikiLite(QMainWindow):
             "font-size: 13px; color: #9babad;"
         )
         layout.addWidget(subtitle)
+        self.home_setup_hint = QLabel()
+        self.home_setup_hint.setWordWrap(True)
+        self.home_setup_hint.setStyleSheet("color: #a3b2b3;")
+        self.home_setup_hint.hide()
+        layout.addWidget(self.home_setup_hint)
 
         companion_button = QPushButton(
             "OPEN COMPANION MODE"
@@ -945,6 +1026,9 @@ class TarkovWikiLite(QMainWindow):
         self.mode = QComboBox()
         self.mode.addItem("PvP", "regular")
         self.mode.addItem("PvE", "pve")
+        if self._initial_mode is not None:
+            self.mode.setCurrentIndex(self.mode.findData(self._initial_mode))
+        self.mode.currentIndexChanged.connect(self._persist_active_mode)
 
         self.mode.currentIndexChanged.connect(
             lambda _: self.load_tasks()
@@ -1001,6 +1085,10 @@ class TarkovWikiLite(QMainWindow):
         )
 
         details_layout.addWidget(self.guide_button)
+        self.guide_status = QLabel()
+        self.guide_status.setWordWrap(True)
+        self.guide_status.hide()
+        details_layout.addWidget(self.guide_status)
 
         # Objective tracker
         # Vertical splitter for objectives and quest details
@@ -1096,6 +1184,10 @@ class TarkovWikiLite(QMainWindow):
     def open_page(self, page_id: str) -> None:
         """Switch to the selected application page."""
 
+        if self._onboarding_pending and page_id != "onboarding":
+            return
+        if page_id == "onboarding" and not self._onboarding_pending:
+            return
         index = self.page_ids.get(page_id)
 
         if index is None:
@@ -1144,16 +1236,59 @@ class TarkovWikiLite(QMainWindow):
 
     # ---------- CACHE AND API ----------
 
-    def load_tasks(self, force: bool = False) -> None:
+    def _download_pmc_catalogs(self):
+        if self._catalog_download_pending:
+            return
+        mode = self.mode.currentData()
+        label = self.mode.currentText()
+        answer = QMessageBox.question(
+            self, "Download PMC Catalogs",
+            f"Download quest information, shared supplemental rules and Hideout requirements for {label}? "
+            "This uses the internet and does not change recorded progress.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._catalog_download_pending = True
+        self.pmc_page.catalog_download.setEnabled(False)
+        self.pmc_page.catalog_message.setText(f"Downloading catalogs for {label}...")
+        tasks = self.cache.load_tasks(mode) or []
+        self.load_tasks(force=len(tasks) < MIN_QUESTS, require_full_catalog=True)
+        self.items_page.hideout_requirements.ensure(mode, self.pmc_page.refresh, force=True)
+
+        def received(data, error, *, allow_mirror=False):
+            try:
+                if error:
+                    raise ValueError(str(error))
+                save_requirements(data, self.cache.cache_dir / "pmc_requirements.json")
+                message = "Supplemental rules saved. See current quest and Hideout coverage below."
+            except (ValueError, TypeError) as failure:
+                if allow_mirror:
+                    self.api.get_json(SOURCE_MIRROR_URL, received)
+                    return
+                message = f"Could not update supplemental rules. Existing data was kept. {failure}"
+            except OSError as failure:
+                message = f"Could not save supplemental rules. Existing data was kept. {failure}"
+            self._catalog_download_pending = False
+            self.pmc_page.catalog_download.setEnabled(True)
+            self.pmc_page.catalog_message.setText(message)
+            self.pmc_page.refresh()
+
+        self.api.get_json(SOURCE_URL, lambda data, error: received(data, error, allow_mirror=True))
+
+    def load_tasks(self, force: bool = False, *, require_full_catalog=False) -> None:
         """Load quests from cache or download fresh data."""
 
         mode = self.mode.currentData()
+        self._quest_request_generation += 1
+        generation = self._quest_request_generation
 
         self.tasks = []
         self.filtered_tasks = []
 
         self.quest_list.clear()
-        self.guide_button.setEnabled(False)
+        self._show_guide_state(None)
         self.objectives_scroll.setVisible(False)
         self.update_quest_actions()
         self.details.setHtml("<h2>Loading quests...</h2>")
@@ -1177,13 +1312,15 @@ class TarkovWikiLite(QMainWindow):
         self.api.get_json(
             f"{BASE_URL}/{mode}/tasks",
             lambda data, error: self.on_tasks_loaded(
-                mode, data, error
+                mode, generation, data, error, require_full_catalog=require_full_catalog,
             ),
         )
 
 
-    def on_tasks_loaded(self, mode: str, data, error) -> None:
-        if mode != self.mode.currentData():
+    def on_tasks_loaded(
+        self, mode: str, generation: int, data, error, *, require_full_catalog=False,
+    ) -> None:
+        if generation != self._quest_request_generation or mode != self.mode.currentData():
             return
 
         if error:
@@ -1203,14 +1340,14 @@ class TarkovWikiLite(QMainWindow):
         self.api.get_json(
             f"{BASE_URL}/{mode}/tasks_en",
             lambda translation, failure: self.on_english_loaded(
-                mode, base_tasks, translation, failure
+                mode, generation, base_tasks, translation, failure, require_full_catalog=require_full_catalog,
             ),
         )
 
     def on_english_loaded(
-        self, mode: str, base_tasks: list, data, error
+        self, mode: str, generation: int, base_tasks: list, data, error, *, require_full_catalog=False,
     ) -> None:
-        if mode != self.mode.currentData():
+        if generation != self._quest_request_generation or mode != self.mode.currentData():
             return
 
         if error:
@@ -1226,6 +1363,11 @@ class TarkovWikiLite(QMainWindow):
             return
 
         tasks = localize(base_tasks, translations)
+        if require_full_catalog:
+            ids = [get_quest_id(task.get("id")) for task in tasks]
+            if len(set(ids) - {""}) < MIN_QUESTS or len(set(ids) - {""}) != len(tasks):
+                self.show_error("The downloaded quest catalog is incomplete or contains duplicate IDs.")
+                return
         tasks.sort(
             key=lambda task: name_of(task.get("name")).casefold()
         )
@@ -1249,6 +1391,11 @@ class TarkovWikiLite(QMainWindow):
 
 
     def show_error(self, message: str) -> None:
+        cached = self.cache.load_tasks(self.mode.currentData())
+        if cached:
+            self.set_tasks(cached)
+            self.status.setText(f"Quest update failed. Showing the existing catalog. {message}")
+            return
         self.status.setText("Could not download quests")
         self.details.setHtml(
             f"<h2>Connection error</h2><p>{esc(message)}</p>"
@@ -1293,8 +1440,12 @@ class TarkovWikiLite(QMainWindow):
         self.quest_list.blockSignals(False)
 
         if self.filtered_tasks:
-            self.quest_list.setCurrentRow(0)
-        elif self.tasks:
+            selected = self._quest_selection_by_mode.get(self.mode.currentData())
+            row = next((index for index, task in enumerate(self.filtered_tasks)
+                        if str(task.get("id")) == selected), 0)
+            self.quest_list.setCurrentRow(row)
+        else:
+            self._show_guide_state(None)
             self.details.setHtml("<p>No quests found.</p>")
             self.update_quest_actions()
             self.objectives_scroll.setVisible(False)
@@ -1406,7 +1557,7 @@ class TarkovWikiLite(QMainWindow):
         self.pmc_page.invalidate_needed_items(mode)
 
     def _clear_item_cache(self, thumbnails):
-        result = clear_item_image_cache(self.cache.cache_dir)
+        result = clear_downloaded_image_cache(self.cache.cache_dir)
         thumbnails.invalidate()
         return result
 
@@ -1712,12 +1863,12 @@ class TarkovWikiLite(QMainWindow):
         """Display a quest and its interactive objectives."""
 
         if not 0 <= row < len(self.filtered_tasks):
+            self._show_guide_state(None)
             return
 
         task = self.filtered_tasks[row]
-        self.guide_button.setEnabled(
-            bool(get_quest_guide(task))
-        )
+        self._quest_selection_by_mode[self.mode.currentData()] = str(task.get("id"))
+        self._show_guide_state(lookup_quest_guide(task))
 
         # Update text, objectives and saved quest state
         self.refresh_selected_reward_details()
@@ -1772,6 +1923,12 @@ class TarkovWikiLite(QMainWindow):
 
         self.details.setHtml("".join(parts))
 
+    def _show_guide_state(self, guide):
+        self.guide_button.setEnabled(bool(guide and guide.images))
+        message = guide.message if guide else ""
+        self.guide_status.setText(message)
+        self.guide_status.setVisible(bool(message))
+
     def open_location_guide(self) -> None:
         """Open the visual guide for the selected quest."""
 
@@ -1780,14 +1937,14 @@ class TarkovWikiLite(QMainWindow):
         if task is None:
             return
 
-        images = get_quest_guide(task)
-
-        if not images:
+        guide = lookup_quest_guide(task)
+        self._show_guide_state(guide)
+        if not guide.images:
             return
 
         dialog = GuideDialog(
             name_of(task.get("name")),
-            images,
+            guide.images,
             self.guide_images,
             self,
         )

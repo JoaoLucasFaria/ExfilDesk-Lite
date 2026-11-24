@@ -23,6 +23,16 @@ def _linked(info):
 
 
 def clear_item_image_cache(cache_root):
+    return _clear_image_cache(cache_root, {name: _IMAGE_NAME for name in IMAGE_CACHE_DIRS})
+
+
+def clear_downloaded_image_cache(cache_root):
+    patterns = {name: _IMAGE_NAME for name in IMAGE_CACHE_DIRS}
+    patterns["guide_images"] = re.compile(r"[a-f0-9]{64}\.img")
+    return _clear_image_cache(cache_root, patterns)
+
+
+def _clear_image_cache(cache_root, patterns):
     root = Path(cache_root).absolute()
     failed = []
     removed = 0
@@ -35,7 +45,7 @@ def clear_item_image_cache(cache_root):
     except (OSError, RuntimeError) as error:
         return CacheClearResult(0, (str(error),))
 
-    for name in IMAGE_CACHE_DIRS:
+    for name, pattern in patterns.items():
         folder = root / name
         try:
             info = folder.lstat()
@@ -49,7 +59,7 @@ def clear_item_image_cache(cache_root):
             failed.append(f"{name}: {error}")
             continue
         for path in entries:
-            if not _IMAGE_NAME.fullmatch(path.name):
+            if not pattern.fullmatch(path.name):
                 continue
             try:
                 info = path.lstat()

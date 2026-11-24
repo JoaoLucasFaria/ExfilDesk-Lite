@@ -8,7 +8,11 @@ from pathlib import Path
 from app.models.pmc_trader_levels import evaluate_trader_gates
 
 
-COUNTERS = json.loads(Path(__file__).with_name("pmc_group_counters.json").read_text(encoding="utf-8"))
+try:
+    COUNTERS = json.loads(Path(__file__).with_name("pmc_group_counters.json").read_text(encoding="utf-8"))
+except FileNotFoundError:
+    # A build without curated rules cannot infer completion of these counters.
+    COUNTERS = {}
 COUNTER_TRADERS = {variable: data["trader"] for variable, data in COUNTERS.items()}
 # A list requires every member. An "anyOf" object represents alternatives
 # that together can contribute at most one point.

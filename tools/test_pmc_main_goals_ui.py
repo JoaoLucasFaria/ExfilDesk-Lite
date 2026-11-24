@@ -100,7 +100,11 @@ class MainGoalsUiTests(TestCase):
         self.cache = CacheManager(self.root / "cache")
         self.rows = pockets_tasks() + collector_tasks()
         self.requirements = {row["id"]: {} for row in self.rows}
-        self.patch = patch("app.ui.my_pmc_page.load_requirements", side_effect=lambda: self.requirements)
+        def requirements(cache_file):
+            self.assertEqual(cache_file, self.cache.cache_dir / "pmc_requirements.json")
+            return self.requirements
+
+        self.patch = patch("app.ui.my_pmc_page.load_requirements", side_effect=requirements)
         self.patch.start()
         self.addCleanup(self.patch.stop)
 
@@ -333,7 +337,7 @@ class MainGoalsUiTests(TestCase):
         page.refresh()
         self.assertEqual(goals.detail_state.text(), "Completed")
 
-    def test_missing_supplemental_data_keeps_quest_verify_without_dead_navigation(self):
+    def test_missing_supplemental_data_keeps_quest_verify_and_known_navigation(self):
         self.requirements = {}
         page = self.open_page()
         page.level_spin.setValue(42)
@@ -342,7 +346,8 @@ class MainGoalsUiTests(TestCase):
         goals = self.show_goal(page, KAPPA)
         shooter = next(row for row in goals.goals[KAPPA].stages if row.id == SHOOTER)
         self.assertEqual(shooter.state, GoalState.VERIFY)
-        self.assertEqual(goals.navigable, frozenset())
+        self.assertIn(SHOOTER, goals.navigable)
+        self.assertEqual(goals.navigable, frozenset(page.evaluations))
         self.assertIn("Verify", section(goals.detail, "actions").child(0).text(1))
 
     def test_splitter_selection_icons_and_snapshot_reuse(self):

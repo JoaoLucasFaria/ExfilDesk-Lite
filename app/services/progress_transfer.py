@@ -17,6 +17,7 @@ from app.models.pmc_main_goals import ENDING_IDS, MAIN_GOAL_IDS
 from app.models.pmc_story_gates import BOREAS_C1_HANDOFF
 from app.models.pmc_visibility import TOUR_STAGES
 from app.models.quest_status import STATUS_LABELS
+from app.services.pmc_onboarding import finish_onboarding, require_pending
 from app.services.pmc_profile_settings import PROFILE_KEYS, profile_snapshot, store_profile
 from app.services.progress_manager import ProgressManager
 
@@ -114,6 +115,50 @@ def _profile_value_valid(key, value):
     return _integer(value, -1, 4)
 
 
+def _local_profile_values(profile):
+    """Export the same effective values My PMC reads from legacy installations."""
+    values = {}
+    adjusted = []
+    for key, value in profile.items():
+        if key not in PROFILE_KEYS:
+            raise TransferError(f"Unsupported local My PMC field: {key}.")
+        try:
+            if _profile_value_valid(key, value):
+                values[key] = value
+                continue
+        except (ValueError, TypeError, RecursionError):
+            pass
+        field = key.split("/", 2)[2]
+        if field == "name":
+            normalized = str(value)[:48]
+        elif field == "faction":
+            normalized = "USEC"
+        elif field.startswith("story/"):
+            normalized = str(value).strip().lower() in ("true", "1", "yes")
+        elif field in ("visible_quests", "hidden_quests"):
+            try:
+                items = json.loads(str(value))
+            except (ValueError, RecursionError):
+                items = []
+            normalized = json.dumps([item for item in items if _text(item)] if isinstance(items, list) else [])
+        else:
+            try:
+                number = int(value)
+            except (ValueError, TypeError, OverflowError):
+                number = None
+            if field == "level":
+                normalized = min(79, max(1, number if number is not None else 1))
+            elif field == "tour_stage":
+                normalized = number if number is not None and 0 <= number < len(TOUR_STAGES) else 0
+            elif field == "ll_semantics_version":
+                normalized = 1 if str(value) in ("", "1") else 2
+            else:
+                normalized = number if number is not None and -1 <= number <= 4 else -1
+        values[key] = normalized
+        adjusted.append(key)
+    return values, tuple(adjusted)
+
+
 def _validate_payload(payload):
     if not isinstance(payload, dict) or set(payload) != {"tables", "pmc_profile"}:
         raise TransferError("The progress payload is incomplete.")
@@ -152,6 +197,7 @@ class ProgressTransfer:
         self.progress = progress
         self.settings = settings
         self.backup_directory = Path(backup_directory)
+        self.normalized_fields = ()
 
     def _snapshot(self, connection):
         _check_sqlite(connection)
@@ -161,7 +207,13 @@ class ProgressTransfer:
             )]
             for table, (columns, key_size) in TABLES.items()
         }
-        return {"tables": tables, "pmc_profile": profile_snapshot(connection, self.settings)}
+        profile, self.normalized_fields = _local_profile_values(profile_snapshot(connection, self.settings))
+        return {"tables": tables, "pmc_profile": profile}
+
+    def normalization_notice(self):
+        if not self.normalized_fields:
+            return ""
+        return " The backup uses effective values for legacy settings: " + ", ".join(self.normalized_fields) + "."
 
     @staticmethod
     def _write(path, payload):
@@ -249,10 +301,12 @@ class ProgressTransfer:
             yield connection, before, backup
             _check_sqlite(connection)
 
-    def replace(self, payload):
+    def replace(self, payload, *, setup_mode=None):
         """Replace only personal data in one transaction."""
         _validate_payload(payload)
         with self._backed_up_transaction() as (connection, _, backup):
+            if setup_mode is not None:
+                require_pending(connection, self.settings)
             for table, (columns, _) in TABLES.items():
                 fields = columns.split()
                 connection.execute(f"DELETE FROM {table}")
@@ -261,6 +315,8 @@ class ProgressTransfer:
                     payload["tables"][table],
                 )
             store_profile(connection, payload["pmc_profile"])
+            if setup_mode is not None:
+                finish_onboarding(connection, setup_mode)
         return backup
 
     def reset_mode(self, mode):

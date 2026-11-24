@@ -170,10 +170,16 @@ class GoalEvaluation:
     progress_limit: str = ""
 
 
+_CATALOG_PATH = Path(__file__).with_name("pmc_main_goals_catalog.json")
+
+
+def main_goals_catalog_available():
+    return _CATALOG_PATH.is_file()
+
+
 @cache
 def _load_catalog():
-    path = Path(__file__).with_name("pmc_main_goals_catalog.json")
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(_CATALOG_PATH.read_text(encoding="utf-8"))
 
 
 def main_goal_names() -> dict[str, str]:
@@ -441,7 +447,7 @@ def _goal_hand_ins(ctx, quest_id, expected_count, audited_item=None):
 
 def tracked_goal_hand_ins(report, selection):
     """Yield current goal demands from exact catalog rows, without quest-route forecasts."""
-    if selection is None or selection.observations.mode != report.mode:
+    if selection is None or selection.observations.mode != report.mode or not main_goals_catalog_available():
         return
     catalog = _load_catalog()
     for goal_id in ("kappa_container", "bigger_pockets"):
