@@ -16,7 +16,7 @@ from app.services.traders import get_trader_name
 from urllib.parse import urlparse
 from app.services.tarkov_api import TarkovApi
 from app.services.cache_manager import CacheManager
-from app.services.pmc_catalog_bundle import BUNDLE_DIR, MIN_QUESTS, QUEST_BASE, load_bundle
+from app.services.pmc_catalog_bundle import BUNDLE_DIR, MIN_QUESTS, QUEST_BASE, PmcCatalogStore, load_bundle
 from app.services.pmc_enriched import SOURCE_MIRROR_URL, SOURCE_URL, save_requirements
 from app.services.cache_maintenance import clear_downloaded_image_cache
 from app.services.progress_manager import ProgressManager
@@ -126,13 +126,18 @@ class TarkovWikiLite(QMainWindow):
 
         # Services
         self.api = TarkovApi(self)
-        bundle, bundle_error = None, ""
-        if BUNDLE_DIR.exists():
+        self.pmc_catalog_store = PmcCatalogStore(paths.profile / "pmc_catalogs")
+        installed = self.pmc_catalog_store.load()
+        bundle, bundle_error = installed.bundle, ""
+        if bundle is None and BUNDLE_DIR.exists():
             try:
                 bundle = load_bundle(BUNDLE_DIR)
             except (OSError, ValueError, RecursionError) as error:
                 bundle_error = str(error)
-        self.cache = CacheManager(paths.cache, bundle=bundle, bundle_error=bundle_error)
+        self.cache = CacheManager(
+            paths.cache, bundle=bundle, bundle_error=bundle_error,
+            prefer_bundle=installed.bundle is not None,
+        )
         self._catalog_download_pending = False
         self.guide_images = GuideImageCache(
             paths.cache / "guide_images",
@@ -253,7 +258,9 @@ class TarkovWikiLite(QMainWindow):
             cache=self.cache,
             initial_mode=self.mode.currentData(),
             open_quest=self.open_quest_from_items,
-            hideout_catalog=ItemHideoutRequirements(self.api, paths.cache, bundle=bundle),
+            hideout_catalog=ItemHideoutRequirements(
+                self.api, paths.cache, bundle=bundle, prefer_bundle=self.cache.prefer_bundle,
+            ),
             item_thumbnails=item_thumbnails,
         )
         self.stack.addWidget(self.items_page)
@@ -286,6 +293,7 @@ class TarkovWikiLite(QMainWindow):
             lambda: self._clear_item_cache(item_thumbnails),
             guide_catalog=self.guide_catalog, guide_settings=self.settings,
             on_guides_changed=self._refresh_guide_references,
+            pmc_catalog_store=self.pmc_catalog_store, installed_pmc_catalog=installed,
         )
         self.page_ids["settings"] = self.stack.addWidget(self.settings_page)
         if self._onboarding_pending:
@@ -1245,6 +1253,11 @@ class TarkovWikiLite(QMainWindow):
     # ---------- CACHE AND API ----------
 
     def _download_pmc_catalogs(self):
+        if self.cache.prefer_bundle:
+            self.pmc_page.catalog_message.setText(
+                "An installed offline snapshot is in use. Import updates in Settings."
+            )
+            return
         if self._catalog_download_pending:
             return
         mode = self.mode.currentData()
@@ -1302,16 +1315,14 @@ class TarkovWikiLite(QMainWindow):
         self.details.setHtml("<h2>Loading quests...</h2>")
 
         # Try the local cache first
-        if not force:
+        if not force or self.cache.prefer_bundle:
             cached_tasks = self.cache.load_tasks(mode)
 
             if cached_tasks is not None:
                 self.set_tasks(cached_tasks)
 
-                self.status.setText(
-                    f"Loaded from local cache: "
-                    f"{len(cached_tasks)} quests"
-                )
+                source = "installed snapshot" if self.cache.prefer_bundle else "local cache"
+                self.status.setText(f"Loaded from {source}: {len(cached_tasks)} quests")
                 return
 
         # Request fresh data if the cache is unavailable

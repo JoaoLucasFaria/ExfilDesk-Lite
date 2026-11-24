@@ -1,15 +1,17 @@
 """Bootstrap, offline resources and recovery in isolated profiles."""
 
 import json
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+from PySide6.QtCore import QLockFile
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.models.quest_status import COMPLETED
-from app.services.pmc_catalog_bundle import load_bundle
+from app.services.pmc_catalog_bundle import PmcCatalogStore, load_bundle
 from app.services.pmc_enriched import SOURCE_MIRROR_URL, SOURCE_URL
 from app.ui.main_window import TarkovWikiLite
 from tools.prepare_pmc_catalog_bundle import prepare_bundle
@@ -181,3 +183,170 @@ class CatalogTests(TestCase):
             window.pmc_page.catalog_download.click()
         self.assertIn("Existing data was kept", window.pmc_page.catalog_message.text())
         self.assertEqual(supplement.read_bytes(), before)
+
+    def installable(self, revision=1, snapshot=None):
+        target = self.root / f"candidate-{revision}"
+        prepare_bundle(self.inputs, target, snapshot or f"revision-{revision}",
+                       "Synthetic test-owned fixtures", revision=revision, origin="Synthetic fixtures")
+        return target
+
+    def test_install_reopen_and_idempotence(self):
+        store = PmcCatalogStore(self.root / "store")
+        self.assertIsNone(store.load().bundle)
+        source = self.installable()
+        installed = store.install(source)
+        self.assertEqual(installed.bundle.snapshot, "revision-1")
+        self.assertEqual(PmcCatalogStore(store.root).load().bundle, installed.bundle)
+        pointer = store.pointer.read_bytes()
+        self.assertEqual(store.install(source), installed)
+        self.assertEqual(store.pointer.read_bytes(), pointer)
+        self.assertEqual(len(list(store.snapshots.iterdir())), 1)
+
+    def test_reject_invalid_candidates_without_replacing_active_snapshot(self):
+        store = PmcCatalogStore(self.root / "store")
+        active = store.install(self.installable()).bundle
+        path = "tasks_regular.json"
+        for revision, problem in enumerate(("missing", "hash", "schema", "app_version", "prerequisite"), 2):
+            with self.subTest(problem=problem):
+                candidate = self.installable(revision)
+                manifest_path = candidate / "manifest.json"
+                manifest = json.loads(manifest_path.read_bytes())
+                target = candidate / path
+                if problem == "missing":
+                    target.unlink()
+                elif problem == "hash":
+                    target.write_bytes(b"[]")
+                elif problem == "app_version":
+                    manifest["app_catalog_format"] = 99
+                else:
+                    rows = json.loads(target.read_bytes())
+                    if problem == "schema":
+                        rows[0]["name"] = ""
+                    else:
+                        rows[0]["taskRequirements"] = [{"task": "pve-prior", "status": ["complete"]}]
+                    self.write(target, rows)
+                    manifest["files"][path]["sha256"] = sha256(target.read_bytes()).hexdigest()
+                self.write(manifest_path, manifest)
+                with self.assertRaises((ValueError, FileNotFoundError)):
+                    store.install(candidate)
+                self.assertEqual(store.load().bundle, active)
+
+    def test_downgrade_and_reused_revision_are_rejected(self):
+        older = self.installable(1)
+        newer = self.installable(2)
+        store = PmcCatalogStore(self.root / "store")
+        active = store.install(newer)
+        with self.assertRaisesRegex(ValueError, "newer"):
+            store.install(older)
+        manifest_path = newer / "manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest["snapshot"] = "different snapshot"
+        self.write(manifest_path, manifest)
+        with self.assertRaisesRegex(ValueError, "revision reuse"):
+            store.install(newer)
+        self.assertEqual(store.load(), active)
+
+    def test_abandoned_staging_is_never_selected(self):
+        store = PmcCatalogStore(self.root / "store")
+        old = store.install(self.installable())
+        interrupted = store.root / ".staging-interrupted"
+        interrupted.mkdir()
+        (interrupted / "manifest.json").write_text("{", encoding="utf-8")
+        self.assertEqual(PmcCatalogStore(store.root).load(), old)
+
+    def test_interrupted_activation_can_retry_without_duplicate_snapshot(self):
+        store = PmcCatalogStore(self.root / "store")
+        old = store.install(self.installable())
+        candidate = self.installable(2)
+        previous_pointer = store.pointer.read_bytes()
+        with patch.object(Path, "replace", side_effect=OSError("interrupted before pointer swap")):
+            with self.assertRaises(OSError):
+                store.install(candidate)
+        self.assertEqual(store.pointer.read_bytes(), previous_pointer)
+        self.assertEqual(PmcCatalogStore(store.root).load(), old)
+        self.assertEqual(list(store.root.glob(".activate-*")), [])
+        self.assertEqual(store.install(candidate).bundle.revision, 2)
+        self.assertEqual(len(list(store.snapshots.iterdir())), 2)
+
+    def test_corrupt_active_snapshot_recovers_previous_on_restart(self):
+        store = PmcCatalogStore(self.root / "store")
+        old = store.install(self.installable()).bundle
+        store.install(self.installable(2))
+        active = json.loads(store.pointer.read_bytes())["active"]
+        (store.snapshots / active / "tasks_pve.json").write_bytes(b"corrupt")
+        recovered = PmcCatalogStore(store.root).load()
+        self.assertEqual(recovered.bundle, old)
+        self.assertIn("previous verified snapshot", recovered.integrity)
+        with self.assertRaisesRegex(ValueError, "newer"):
+            store.install(self.root / "candidate-1")
+
+    def test_parallel_installer_does_not_change_activation(self):
+        store = PmcCatalogStore(self.root / "store")
+        active = store.install(self.installable())
+        candidate = self.installable(2)
+        lock = QLockFile(str(store.root / "install.lock"))
+        lock.setStaleLockTime(0)
+        self.assertTrue(lock.tryLock(0))
+        try:
+            with self.assertRaisesRegex(OSError, "lock"):
+                store.install(candidate)
+            self.assertEqual(store.load(), active)
+        finally:
+            lock.unlock()
+
+    def test_settings_install_preserves_progress_and_uses_one_snapshot_offline(self):
+        window = self.open_window()
+        source = self.installable()
+        profile = window.progress
+        profile.set_completed("regular", "regular-prior", True)
+        profile.set_pinned("regular", "regular-prior", True)
+        profile.set_objective_progress("pve", "pve-gated", "handover", 1)
+        profile.set_hideout_level("pve", f"{1000:024x}", 1)
+        window.pmc_page.level_spin.setValue(12)
+        window.pmc_page.faction_combo.setCurrentText("BEAR")
+        window.settings.sync()
+        database = profile.database_path
+        preferences = Path(window.settings.fileName())
+        before = (database.read_bytes(), preferences.read_bytes())
+        self.assertIn("No local snapshot", window.settings_page.pmc_data_status.text())
+        with patch("app.ui.settings_page.QFileDialog.getExistingDirectory", return_value=str(source)):
+            window.settings_page._import_pmc_snapshot()
+        self.assertIn("Restart", window.settings_page.pmc_data_message.text())
+        self.assertIn("Synthetic fixtures", window.settings_page.pmc_data_status.text())
+        self.assertEqual((database.read_bytes(), preferences.read_bytes()), before)
+        self.assertEqual(list((self.root / "profile" / "backups").glob("*")), [])
+        self.assertFalse(window.cache.prefer_bundle)
+
+        window.cache.save_tasks("regular", [{"id": "legacy", "name": "Legacy cache"}])
+        foreign_supplement = {"schemaVersion": 2, "quests": [
+            {"id": key} for key in sorted({row["id"] for row in self.tasks["regular"]})
+        ]}
+        foreign_supplement["quests"].append({"id": "pve-gated", "minPlayerLevel": 99})
+        self.write(window.cache.cache_dir / "pmc_requirements.json", foreign_supplement)
+        hideout = json.loads((self.inputs / "item_hideout_requirements_pve.json").read_bytes())
+        hideout["stations"][0]["station_name"] = "Stale cached station"
+        self.write(window.cache.cache_dir / "item_hideout_requirements_pve.json", hideout)
+        window.close()
+        reopened = self.open_window()
+        reopened.open_page("quests")
+        reopened.load_tasks(force=True)
+        self.assertTrue(reopened.cache.prefer_bundle)
+        self.assertTrue(reopened.progress.get_state("regular", "regular-prior")["pinned"])
+        self.assertTrue(reopened.progress.get_state("regular", "regular-prior")["completed"])
+        self.assertEqual(reopened.pmc_page.level_spin.value(), 12)
+        self.assertEqual(reopened.pmc_page.faction_combo.currentText(), "BEAR")
+        self.assertIn("regular-gated", {row["id"] for row in reopened.tasks})
+        reopened.mode.setCurrentIndex(reopened.mode.findData("pve"))
+        reopened.open_page("my_pmc")
+        self.assertIn("pve-gated", reopened.pmc_page.evaluations)
+        self.assertNotIn("regular-gated", reopened.pmc_page.evaluations)
+        self.assertNotIn("minPlayerLevel", reopened.pmc_page.enriched_by_id["pve-gated"])
+        self.assertEqual(reopened.progress.get_quest_objective_progress("pve", "pve-gated"), {"handover": 1})
+        self.assertEqual(reopened.progress.get_hideout_levels("pve"), {f"{1000:024x}": 1})
+        stations = reopened.items_page.hideout_requirements
+        self.assertEqual(stations.stations("pve")[0]["station_name"], "pve station 0")
+        stations.ensure("pve", lambda: None, force=True)
+        reopened._download_pmc_catalogs()
+        reopened.settings_page.clear_cache()
+        self.assertIsNotNone(reopened.pmc_catalog_store.load().bundle)
+        self.network.assert_not_called()

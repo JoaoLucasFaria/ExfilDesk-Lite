@@ -292,9 +292,10 @@ def _write(path: Path, stations: list[dict], metadata: dict) -> None:
 
 class ItemHideoutRequirements:
     """Keep game-specific Hideout requirements isolated and cached."""
-    def __init__(self, api, cache_dir: Path, *, bundle=None):
+    def __init__(self, api, cache_dir: Path, *, bundle=None, prefer_bundle=False):
         self.api = api
         self.cache_dir = Path(cache_dir)
+        self._prefer_bundle = prefer_bundle
         self._stations: dict[str, list[dict]] = {}
         self._index: dict[str, dict[str, list[dict]]] = {}
         self._metadata: dict[str, dict] = {}
@@ -303,7 +304,7 @@ class ItemHideoutRequirements:
         self._listeners: dict[str, set[Callable[[], None]]] = {}
         self._failed_at: dict[str, float] = {}
         for mode in MODES:
-            records, meta = _read(self._path(mode), mode)
+            records, meta = (None, {}) if prefer_bundle else _read(self._path(mode), mode)
             if records is None and bundle is not None:
                 records, meta = _read(bundle.files[self._path(mode).name], mode)
                 if records is not None:
@@ -320,7 +321,7 @@ class ItemHideoutRequirements:
         self._metadata[mode] = metadata or {"mode": mode, "fetched_at": timestamp}
 
     def ensure(self, mode: str, on_updated: Callable[[], None], force: bool = False) -> None:
-        if mode not in MODES:
+        if mode not in MODES or self._prefer_bundle:
             return
         if mode in self._loading:
             self._listeners[mode].add(on_updated)

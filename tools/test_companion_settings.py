@@ -83,7 +83,7 @@ class CompanionSettingsTests(TestCase):
 
         page = window.settings_page
         self.assertEqual({box.title() for box in page.findChildren(QGroupBox)},
-                         {"Companion", "Guide References", "Data Management", "Maintenance", "PMC Management"})
+                         {"Companion", "Guide References", "Data Management", "My PMC Data", "Maintenance", "PMC Management"})
         self.assertEqual(page.active_profile.text(), "Active profile | PvP")
         window.mode.setCurrentIndex(window.mode.findData("pve"))
         self.assertEqual(page.active_profile.text(), "Active profile | PvE")

@@ -11,10 +11,11 @@ from app.services.pmc_catalog_bundle import MIN_QUESTS, quest_records, read_reso
 class CacheManager:
     """Read and write cached quest data."""
 
-    def __init__(self, cache_dir: Path, *, bundle=None, bundle_error="") -> None:
+    def __init__(self, cache_dir: Path, *, bundle=None, bundle_error="", prefer_bundle=False) -> None:
         self.cache_dir = cache_dir
         self.bundle = bundle
         self.bundle_error = bundle_error
+        self.prefer_bundle = prefer_bundle
 
     def get_cache_path(self, mode: str) -> Path:
         """Return the cache file for a game mode."""
@@ -28,6 +29,8 @@ class CacheManager:
         """Load cached quests, if valid data exists."""
 
         path = self.get_cache_path(mode)
+        if self.prefer_bundle:
+            return quest_records(self.bundle.files[path.name])
 
         try:
             return quest_records(read_resource(path), minimum=MIN_QUESTS if self.bundle else 1)

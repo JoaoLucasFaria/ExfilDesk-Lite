@@ -43,7 +43,8 @@ def request_progress_replacement(parent, transfer, label, report, directory="", 
 
 class SettingsPage(QWidget):
     def __init__(self, preferences, mode, transfer, on_progress_replaced, clear_cache, *,
-                 guide_catalog=None, guide_settings=None, on_guides_changed=None):
+                 guide_catalog=None, guide_settings=None, on_guides_changed=None,
+                 pmc_catalog_store=None, installed_pmc_catalog=None):
         super().__init__()
         self.preferences = preferences
         self.transfer = transfer
@@ -125,6 +126,9 @@ class SettingsPage(QWidget):
             self.on_guides_changed = on_guides_changed
             self._add_guide_references(sections)
         self._add_data_management(sections)
+        if pmc_catalog_store is not None:
+            self.pmc_catalog_store = pmc_catalog_store
+            self._add_pmc_data(sections, installed_pmc_catalog)
         self._add_maintenance(sections)
         self._add_pmc_management(sections)
         mode.currentIndexChanged.connect(lambda: self._show_profile(mode))
@@ -214,6 +218,39 @@ class SettingsPage(QWidget):
         self.guide_message.setText(f"{summary} Valid guides imported.")
         self._show_guide_source()
         self.on_guides_changed()
+
+    def _add_pmc_data(self, sections, installed):
+        group = QGroupBox("My PMC Data")
+        layout = QVBoxLayout(group)
+        layout.addWidget(self._note("Local snapshots are for internal testing. Importing leaves player progress intact."))
+        self.pmc_data_status = self._note("")
+        self.pmc_data_status.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.pmc_data_status)
+        self._show_pmc_data(installed)
+        self.pmc_data_message = self._note("")
+        self.pmc_data_message.setTextFormat(Qt.TextFormat.PlainText)
+        button = QPushButton("Import My PMC Snapshot")
+        button.clicked.connect(self._import_pmc_snapshot)
+        layout.addWidget(button)
+        layout.addWidget(self.pmc_data_message)
+        sections.addWidget(group)
+
+    def _show_pmc_data(self, installed):
+        bundle = installed.bundle
+        detail = f"{bundle.snapshot} (revision {bundle.revision}) | Declared origin: {bundle.origin}\n" if bundle else ""
+        self.pmc_data_status.setText(detail + installed.integrity)
+
+    def _import_pmc_snapshot(self):
+        directory = QFileDialog.getExistingDirectory(self, "Import My PMC Snapshot")
+        if not directory:
+            return
+        try:
+            installed = self.pmc_catalog_store.install(directory)
+        except (OSError, ValueError, RecursionError) as error:
+            self.pmc_data_message.setText(f"Import failed. The existing snapshot was kept. {error}")
+            return
+        self._show_pmc_data(installed)
+        self.pmc_data_message.setText("Snapshot verified and installed. Restart to use it in all views.")
 
     def _add_maintenance(self, sections):
         group = QGroupBox("Maintenance")

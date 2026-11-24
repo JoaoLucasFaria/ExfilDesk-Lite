@@ -920,10 +920,12 @@ class MyPMCPage(QWidget):
                 message += f" Offline bundle could not be loaded ({bad_bundle})."
             self._show_empty(message)
             return
-        try:
-            enriched = load_requirements(self.cache.cache_dir / "pmc_requirements.json")
-        except (OSError, ValueError, TypeError, RecursionError):
-            enriched = {}
+        enriched = {}
+        if not getattr(self.cache, "prefer_bundle", False):
+            try:
+                enriched = load_requirements(self.cache.cache_dir / "pmc_requirements.json")
+            except (OSError, ValueError, TypeError, RecursionError):
+                pass
         if not enriched and bundle:
             enriched = parse_requirements(json.loads(bundle.files["pmc_requirements.json"].decode("utf-8")))
         if goal_catalog is not None and enriched == goal_catalog[2]:
