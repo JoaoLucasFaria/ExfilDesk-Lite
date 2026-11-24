@@ -33,6 +33,14 @@ class ThumbnailCache(QObject):
         self._icons = OrderedDict()
         self._pending = set()
         self._failed = set()
+        self._generation = 0
+
+    def invalidate(self):
+        """Drop memory entries and ignore downloads started before clearing."""
+        self._generation += 1
+        self._icons.clear()
+        self._failed.clear()
+        self.updated.emit("")
 
     def retry_failures(self):
         self._failed.clear()
@@ -53,7 +61,8 @@ class ThumbnailCache(QObject):
             return self._icons[url]
         if self.network is not None and (self.max_pending is None or len(self._pending) < self.max_pending):
             self._pending.add(url)
-            self._download(url, lambda data: self._received(url, path, data))
+            generation = self._generation
+            self._download(url, lambda data: self._received(url, path, data, generation))
         return self._icons.get(url, QIcon())
 
     def _thumbnail_path(self, url):
@@ -78,8 +87,11 @@ class ThumbnailCache(QObject):
         if len(self._icons) > self.max_cached_images:
             self._icons.popitem(last=False)
 
-    def _received(self, url, path, data):
+    def _received(self, url, path, data, generation):
         self._pending.discard(url)
+        if generation != self._generation:
+            self.settled.emit(url)
+            return
         if data:
             pixmap, _ = decode_item_pixmap(data, self.image_size)
             if pixmap is not None:

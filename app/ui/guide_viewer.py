@@ -3,7 +3,7 @@
 
 from PySide6.QtCore import Qt, QSize, QTimer, QUrl
 from PySide6.QtGui import (
-    QDesktopServices,
+    QColor, QDesktopServices,
     QImageReader,
     QPixmap,
     QPainter,
@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QVBoxLayout,
+    QVBoxLayout, QWidget,
 )
 
 from app.services.guide_images import GuideImageCache
@@ -60,7 +60,7 @@ class ZoomView(QGraphicsView):
             self.zoom_level = 1.0
 
 
-class GuideDialog(QDialog):
+class GuideGallery(QWidget):
     """Show curated quest images one at a time."""
 
     def __init__(
@@ -69,20 +69,22 @@ class GuideDialog(QDialog):
         images: list[dict],
         cache: GuideImageCache,
         parent=None,
+        *, show_source=True, transparent_background=False,
     ):
         super().__init__(parent)
 
         self.images = images
         self.cache = cache
         self.index = 0
+        self._request_generation = 0
 
-        self.setWindowTitle(f"Location Guide - {quest_name}")
-        self.resize(950, 680)
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
 
         self.title = QLabel()
+        self.title.setAccessibleName(quest_name)
+        self.title.setTextFormat(Qt.TextFormat.PlainText)
         self.title.setStyleSheet(
             "font-size: 19px; font-weight: bold;"
             "color: #bdd393;"
@@ -90,6 +92,7 @@ class GuideDialog(QDialog):
         layout.addWidget(self.title)
 
         self.description = QLabel()
+        self.description.setTextFormat(Qt.TextFormat.PlainText)
         self.description.setWordWrap(True)
         layout.addWidget(self.description)
 
@@ -139,9 +142,21 @@ class GuideDialog(QDialog):
         source_button = QPushButton("Source")
         source_button.clicked.connect(self.open_source)
         controls.addWidget(source_button)
+        source_button.setVisible(show_source)
 
         layout.addLayout(controls)
 
+        if transparent_background:
+            self.viewer.setStyleSheet("background: transparent; border: none;")
+            self.viewer.setBackgroundBrush(QColor(0, 0, 0, 0))
+            self.viewer.viewport().setAutoFillBackground(False)
+            self.setStyleSheet("QLabel { color: white; } QPushButton { background: #263238; }")
+        else:
+            self._style_second_screen()
+
+        self.show_image()
+
+    def _style_second_screen(self):
         self.setStyleSheet("""
             QDialog {
                 background: #151e23;
@@ -170,8 +185,6 @@ class GuideDialog(QDialog):
             }
         """)
 
-        self.show_image()
-
     def show_image(self):
         image = self.images[self.index]
 
@@ -193,17 +206,21 @@ class GuideDialog(QDialog):
 
         self.status.setText("Loading image...")
 
-        requested_index = self.index
+        self._request_generation += 1
+        generation = self._request_generation
 
         self.cache.load(
             image["url"],
             lambda path, error: self.image_loaded(
-                requested_index, path, error
+                generation, path, error
             ),
         )
 
-    def image_loaded(self, index, path, error):
-        if index != self.index:
+    def cancel_pending(self):
+        self._request_generation += 1
+
+    def image_loaded(self, generation, path, error):
+        if generation != self._request_generation:
             return
 
         if error or path is None:
@@ -266,3 +283,17 @@ class GuideDialog(QDialog):
 
         if source:
             QDesktopServices.openUrl(QUrl(source))
+
+
+class GuideDialog(QDialog):
+    """Host the shared gallery in the existing Second Screen dialog."""
+
+    def __init__(self, quest_name, images, cache, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Location Guide - {quest_name}")
+        self.resize(950, 680)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.gallery = GuideGallery(quest_name, images, cache, self)
+        self.finished.connect(self.gallery.cancel_pending)
+        layout.addWidget(self.gallery)

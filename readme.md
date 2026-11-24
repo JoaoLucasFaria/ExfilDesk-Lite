@@ -24,6 +24,101 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
+## In-Game Companion
+
+On Windows, run Tarkov in **Borderless**. Pin quests in Quests, select
+**In-Game Overlay** in Settings, save, then choose **Open Companion** on
+Home. The independent, always-on-top window opens as a small edge tab.
+Click the tab to expand or collapse it. If hover is enabled, placing the
+cursor on the tab opens it after the configured delay. Moving the cursor
+out of an expanded overlay returns it to the tab, including from the
+gallery and quick settings. This uses Qt cursor departure events. Clicks
+in another application are not monitored, so an overlay opened with
+the cursor already outside remains open until a later departure or a
+manual collapse. Click a pinned quest to show or hide
+its objectives, then choose **Reference images** when available. Use
+Previous, Next and zoom, then **Objectives** at the top right to return.
+Previously cached images work offline. Use **Exit Companion** at the bottom to close the
+overlay and release its shortcut. The PMC tab only collapses the panel.
+
+Placement is stored separately from Second Screen. The overlay defaults
+to the left edge and vertical center of the app's monitor. Drag the
+collapsed PMC tab to adjust its height or move it to another monitor.
+It snaps to the nearer vertical edge and saves the new location on release.
+The gear at the bottom opens **Panel Width**, **Background Opacity**,
+**Gallery Background Opacity** and **Panel Height Limit**. The opacity
+sliders preview their respective settings on the panel. **Apply** saves
+them immediately. The gallery keeps images and controls at full opacity. The
+quest list scrolls inside the height limit. Edits made in the main Settings
+page apply the next time you choose **Open Companion**. An
+empty shortcut disables the Windows hotkey. If desired, choose
+Ctrl+Shift+F11 or another supported combination with Ctrl or Alt and a
+letter, digit or F1-F11. The hotkey takes effect while the overlay is
+open. If registration fails, the app reports it and the tab remains
+usable. Closing the overlay unregisters the shortcut.
+
+Test in Borderless by checking that clicks outside the collapsed tab and
+expanded panel reach the game, that mouse interaction leaves game focus
+unchanged, and that switching back to Second Screen restores its position.
+Exclusive fullscreen is outside this release's scope. Overlay behavior
+depends on the desktop window manager and game settings. Use Second
+Screen if the game blocks it.
+
+## Settings > Data Management
+
+Use **Export Progress** and **Import Progress** to move a profile between
+computers. **Create Backup** saves the same package in the operating system's
+local application data directory, under `TarkovWikiLite/backups` (normally
+`%LOCALAPPDATA%/TarkovWikiLite/backups` on Windows). Use **Restore Backup** to
+select a package. In the PMC Sandbox, backups go to the temporary Sandbox
+profile. Export to an explicit destination if you need to keep a Sandbox copy.
+
+Import and restore replace both PvP and PvE. The app validates the package,
+asks for confirmation, and saves a safety backup before changing the live
+database. Quest status and pins, objective counts, Hideout, item counts,
+Main Goals and My PMC settings such as level, faction, traders and story
+milestones travel together. Keep packages private if they contain a PMC
+nickname. Companion and visual preferences, global catalogs and resource
+caches remain local.
+
+The portable format is UTF-8 JSON with `format: tarkov-wiki-lite-progress`,
+integer `version: 1`, a UTC creation timestamp and a SHA-256 checksum of the
+payload encoded as compact UTF-8 JSON with sorted object keys. The payload
+contains the six personal SQLite tables as ordered rows and the allowlisted
+My PMC profile fields. New versions can dispatch on the format and version
+before decoding the payload. This release accepts v1 packages up to 32 MiB
+and reports incompatible versions or invalid data before confirmation.
+
+A consistent SQLite read transaction includes committed WAL data. Restore
+applies the approved records in one transaction, retaining the same database
+file and any unrelated tables. Legacy PMC profile settings are read from
+the INI until the first successful import or restore. At that point, My PMC
+uses the matching SQLite snapshot so both parts of the profile can be replaced
+atomically. Earlier app versions may still read the legacy PMC values in the
+INI. Keep a portable backup before moving between versions.
+
+## Settings > Maintenance and PMC Management
+
+**Clear Cache** removes generated item thumbnails and previews from
+`cache/item_thumbnails` and `cache/item_previews`. Items may display without
+images offline until they are downloaded again. Quest and item catalogs, PMC
+rules, guide images and local data stay available. Files that cannot be
+removed are reported, and clearing can be retried after they are released.
+
+**Reset PMC** requires an explicit PvP or PvE selection. It returns that mode
+to the same starting state as a fresh profile (level 1, unknown trader levels,
+no recorded Tour or story progress). It clears quests, pins, deliveries,
+availability overrides, Hideout and inventory. Main Goals keep their tracked
+choices and desired ending. Recorded pocket expansion, Fence reputation and
+the achieved ending are cleared. The PMC name and faction stay, as do
+Companion and app preferences and the other game mode's complete profile.
+
+Before the reset, the app saves and reads back a portable backup of both
+modes. It clears the selected records and saves the matching My PMC profile
+in one SQLite transaction. From then on, My PMC reads that SQLite snapshot,
+including after restart. Restore Backup can undo a reset by replacing both
+modes with the selected backup.
+
 ## PMC Test Sandbox
 
 Launch a fresh temporary profile from an activated virtual environment.

@@ -1,0 +1,285 @@
+"""Portable, versioned snapshots of the player's progress."""
+
+import hashlib
+import hmac
+import json
+import math
+import sqlite3
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from PySide6.QtCore import QIODevice, QSaveFile
+
+from app.models.pmc_item_inventory import MAX_ITEM_COUNT
+from app.models.pmc_main_goals import ENDING_IDS, MAIN_GOAL_IDS
+from app.models.pmc_story_gates import BOREAS_C1_HANDOFF
+from app.models.pmc_visibility import TOUR_STAGES
+from app.models.quest_status import STATUS_LABELS
+from app.services.pmc_profile_settings import PROFILE_KEYS, profile_snapshot, store_profile
+from app.services.progress_manager import ProgressManager
+
+
+FORMAT = "tarkov-wiki-lite-progress"
+VERSION = 1
+MAX_BYTES = 32 * 1024 * 1024
+# Fixed order and primary key length are part of format v1.
+TABLES = {
+    "quest_progress": ("mode quest_id status pinned updated_at", 2),
+    "objective_progress": ("mode quest_id objective_id progress updated_at", 3),
+    "hideout_station_progress": ("mode station_id level", 2),
+    "pmc_item_inventory": ("mode item_id owned fir", 2),
+    "pmc_tracked_goals": ("mode goal_id", 2),
+    "pmc_goal_observations": ("mode expanded_pockets fence_reputation target_ending achieved_ending", 1),
+}
+
+
+class TransferError(ValueError):
+    """The progress package cannot be processed."""
+
+
+def _json_bytes(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                      allow_nan=False).encode("utf-8")
+
+
+def _unique_object(pairs):
+    values = dict(pairs)
+    if len(values) != len(pairs):
+        raise TransferError("The file contains duplicate JSON fields.")
+    return values
+
+
+def _integer(value, minimum=0, maximum=2**63 - 1):
+    return type(value) is int and minimum <= value <= maximum
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value) and "\x00" not in value
+
+
+def _nullable(value, validator):
+    return value is None or validator(value)
+
+
+def _date(value):
+    return value is None or isinstance(value, str)
+
+
+def _row_valid(table, row):
+    values = row[1:]
+    if table == "quest_progress":
+        quest, status, pinned, stamp = values
+        return _text(quest) and isinstance(status, str) and status in STATUS_LABELS and _integer(pinned, 0, 1) and _date(stamp)
+    if table == "objective_progress":
+        quest, objective, count, stamp = values
+        return _text(quest) and _text(objective) and _integer(count) and _date(stamp)
+    if table == "hideout_station_progress":
+        station, level = values
+        return _text(station) and _integer(level)
+    if table == "pmc_item_inventory":
+        item, owned, fir = values
+        return (isinstance(item, str) and len(item) == 24 and all(c in "0123456789abcdef" for c in item)
+                and _integer(owned, 0, MAX_ITEM_COUNT) and _nullable(fir, lambda n: _integer(n, 0, owned)))
+    if table == "pmc_tracked_goals":
+        return values[0] in MAIN_GOAL_IDS
+    pockets, reputation, target, achieved = values
+    return (_nullable(pockets, lambda n: _integer(n, 0, 1))
+            and _nullable(reputation, lambda n: type(n) in (int, float) and math.isfinite(n))
+            and (target is None or target in ENDING_IDS) and (achieved is None or achieved in ENDING_IDS))
+
+
+def _profile_value_valid(key, value):
+    field = key.split("/", 2)[2]
+    if field == "name":
+        return isinstance(value, str) and len(value) <= 48
+    if field == "faction":
+        return value in ("USEC", "BEAR")
+    if field in ("visible_quests", "hidden_quests"):
+        if not isinstance(value, str):
+            return False
+        entries = json.loads(value)
+        return isinstance(entries, list) and all(_text(entry) for entry in entries)
+    if field == f"story/{BOREAS_C1_HANDOFF}":
+        return type(value) is bool or str(value).strip().lower() in ("true", "false", "yes", "no", "1", "0")
+    if isinstance(value, str) and len(value) <= 4:
+        value = int(value)
+    if field == "level":
+        return _integer(value, 1, 79)
+    if field == "tour_stage":
+        return _integer(value, 0, len(TOUR_STAGES) - 1)
+    if field == "ll_semantics_version":
+        return _integer(value, 1, 2)
+    return _integer(value, -1, 4)
+
+
+def _validate_payload(payload):
+    if not isinstance(payload, dict) or set(payload) != {"tables", "pmc_profile"}:
+        raise TransferError("The progress payload is incomplete.")
+    tables = payload["tables"]
+    if not isinstance(tables, dict) or set(tables) != set(TABLES):
+        raise TransferError("The progress file is missing required tables or contains unsupported tables.")
+    for table, (columns, key_size) in TABLES.items():
+        rows = tables[table]
+        if not isinstance(rows, list):
+            raise TransferError(f"Invalid records for {table}.")
+        keys = set()
+        for row in rows:
+            if (not isinstance(row, list) or len(row) != len(columns.split())
+                    or row[0] not in ProgressManager.VALID_MODES or not _row_valid(table, row)):
+                raise TransferError(f"Invalid record in {table}.")
+            key = tuple(row[:key_size])
+            if key in keys:
+                raise TransferError(f"Duplicate record in {table}.")
+            keys.add(key)
+    profile = payload["pmc_profile"]
+    if not isinstance(profile, dict):
+        raise TransferError("Invalid My PMC profile.")
+    for key, value in profile.items():
+        if key not in PROFILE_KEYS or not _profile_value_valid(key, value):
+            raise TransferError(f"Invalid My PMC field: {key[:120]}.")
+    return payload
+
+
+def _check_sqlite(connection):
+    if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+        raise TransferError("The local progress database did not pass the SQLite integrity check.")
+
+
+class ProgressTransfer:
+    def __init__(self, progress, settings, backup_directory):
+        self.progress = progress
+        self.settings = settings
+        self.backup_directory = Path(backup_directory)
+
+    def _snapshot(self, connection):
+        _check_sqlite(connection)
+        tables = {
+            table: [list(row) for row in connection.execute(
+                f"SELECT {', '.join(columns.split())} FROM {table} ORDER BY {', '.join(columns.split()[:key_size])}"
+            )]
+            for table, (columns, key_size) in TABLES.items()
+        }
+        return {"tables": tables, "pmc_profile": profile_snapshot(connection, self.settings)}
+
+    @staticmethod
+    def _write(path, payload):
+        content = _json_bytes({
+            "format": FORMAT, "version": VERSION, "created_at": datetime.now(timezone.utc).isoformat(),
+            "sha256": hashlib.sha256(_json_bytes(payload)).hexdigest(), "payload": payload,
+        })
+        if len(content) > MAX_BYTES:
+            raise TransferError("The progress file exceeds the supported size.")
+        output = QSaveFile(str(path))
+        output.setDirectWriteFallback(False)
+        if not output.open(QIODevice.OpenModeFlag.WriteOnly):
+            raise OSError(output.errorString())
+        if output.write(content) != len(content):
+            output.cancelWriting()
+            raise OSError(output.errorString())
+        if not output.commit():
+            raise OSError(output.errorString())
+
+    def export(self, path):
+        path = Path(path)
+        protected = [self.progress.database_path, Path(self.settings.fileName())]
+        if path.suffix.lower() != ".json" or any(path.resolve() == p.resolve() for p in protected):
+            raise TransferError("Choose a JSON file outside the active profile files.")
+        with closing(self.progress._connect()) as connection, connection:
+            connection.execute("BEGIN")
+            payload = self._snapshot(connection)
+        _validate_payload(payload)
+        self._write(path, payload)
+
+    def _backup(self, payload):
+        self.backup_directory.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        path = self.backup_directory / f"progress-{timestamp}-{uuid4().hex}.json"
+        if path.exists():
+            raise FileExistsError("A backup already exists at the generated path.")
+        self._write(path, payload)
+        return path
+
+    def create_backup(self):
+        with closing(self.progress._connect()) as connection, connection:
+            connection.execute("BEGIN")
+            payload = self._snapshot(connection)
+        _validate_payload(payload)
+        return self._backup(payload)
+
+    @staticmethod
+    def read(path):
+        try:
+            if not Path(path).is_file():
+                raise OSError("The selected progress file does not exist.")
+            with open(path, "rb") as source:
+                data = source.read(MAX_BYTES + 1)
+            if len(data) > MAX_BYTES:
+                raise TransferError("The progress file exceeds the supported size.")
+            envelope = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object)
+            if not isinstance(envelope, dict) or envelope.get("format") != FORMAT:
+                raise TransferError("This file is not a Tarkov Wiki Lite progress package.")
+            if type(envelope.get("version")) is not int or envelope["version"] != VERSION:
+                raise TransferError("This progress package version is not supported.")
+            if set(envelope) != {"format", "version", "created_at", "sha256", "payload"}:
+                raise TransferError("The progress package metadata is incomplete.")
+            datetime.fromisoformat(envelope["created_at"])
+            payload = envelope["payload"]
+            checksum = envelope["sha256"]
+            if not isinstance(checksum, str) or not checksum.isascii() or not hmac.compare_digest(
+                checksum, hashlib.sha256(_json_bytes(payload)).hexdigest(),
+            ):
+                raise TransferError("The progress package checksum does not match.")
+            return _validate_payload(payload)
+        except TransferError:
+            raise
+        except (ValueError, TypeError, RecursionError, OverflowError) as error:
+            raise TransferError("The progress package is corrupt or contains invalid data.") from error
+
+    @contextmanager
+    def _backed_up_transaction(self):
+        with closing(self.progress._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            before = self._snapshot(connection)
+            _validate_payload(before)
+            backup = self._backup(before)
+            if self.read(backup) != before:
+                raise TransferError("The safety backup does not match current progress.")
+            yield connection, before, backup
+            _check_sqlite(connection)
+
+    def replace(self, payload):
+        """Replace only personal data in one transaction."""
+        _validate_payload(payload)
+        with self._backed_up_transaction() as (connection, _, backup):
+            for table, (columns, _) in TABLES.items():
+                fields = columns.split()
+                connection.execute(f"DELETE FROM {table}")
+                connection.executemany(
+                    f"INSERT INTO {table} ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})",
+                    payload["tables"][table],
+                )
+            store_profile(connection, payload["pmc_profile"])
+        return backup
+
+    def reset_mode(self, mode):
+        """Return one mode to a new season, keeping identity and goal choices."""
+        if mode not in ProgressManager.VALID_MODES:
+            raise TransferError("Select PvP or PvE before resetting progress.")
+        with self._backed_up_transaction() as (connection, before, backup):
+            for table in TABLES:
+                if table != "pmc_tracked_goals":
+                    connection.execute(f"DELETE FROM {table} WHERE mode = ?", (mode,))
+            target = next((row[3] for row in before["tables"]["pmc_goal_observations"] if row[0] == mode), None)
+            if target is not None:
+                connection.execute(
+                    "INSERT INTO pmc_goal_observations (mode, target_ending) VALUES (?, ?)", (mode, target),
+                )
+            prefix = f"pmc/{mode}/"
+            values = {
+                key: value for key, value in before["pmc_profile"].items()
+                if not key.startswith(prefix) or key in (prefix + "name", prefix + "faction")
+            }
+            store_profile(connection, values)
+        return backup

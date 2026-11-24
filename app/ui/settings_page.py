@@ -1,0 +1,388 @@
+"""Application preferences and the scope of future settings sections."""
+
+import sqlite3
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
+    QKeySequenceEdit, QLabel, QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
+)
+
+from app.services.companion_preferences import RANGES, WINDOW_FIELDS
+
+
+class SettingsPage(QWidget):
+    def __init__(self, preferences, mode, transfer, on_progress_replaced, clear_cache):
+        super().__init__()
+        self.preferences = preferences
+        self.transfer = transfer
+        self.on_progress_replaced = on_progress_replaced
+        self.clear_cache = clear_cache
+        self.controls = {}
+        self.setStyleSheet("""
+            QGroupBox {
+                border: 1px solid #405348;
+                border-radius: 8px;
+                margin-top: 12px;
+                padding: 8px;
+                font-weight: bold;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 4px;
+                color: #bdd393;
+            }
+            QGroupBox QLabel { font-weight: normal; }
+        """)
+        layout = QVBoxLayout(self)
+        title = QLabel("Settings")
+        title.setStyleSheet("font-size: 24px; font-weight: bold; color: #bdd393;")
+        layout.addWidget(title)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        layout.addWidget(scroll)
+        body = QWidget()
+        sections = QVBoxLayout(body)
+        scroll.setWidget(body)
+
+        companion = QGroupBox("Companion")
+        sections.addWidget(companion)
+        companion_layout = QVBoxLayout(companion)
+        companion_layout.addWidget(self._note(
+            "Save, then use Open Companion on Home to apply changes. Placement is saved separately "
+            "for Second Screen and In-Game Overlay. Drag the PMC tab to move the overlay or use its "
+            "gear to adjust width, height and opacity. Overlay shortcuts are optional. "
+            "Try Ctrl+Shift+F11, or clear the field to disable."
+        ))
+        form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        companion_layout.addLayout(form)
+        self._choice(form, "display_mode", "Display Mode", (
+            ("Second Screen", "second_screen"), ("In-Game Overlay", "overlay"),
+        ))
+        self.monitor = self._choice(form, "monitor", "Monitor", (("Automatic", ""),))
+        self._choice(form, "position", "Position", (("Left", "left"), ("Right", "right")))
+        self._number(form, "vertical_position", "Vertical Position", "%", "0% at the top, 100% at the bottom.")
+        self._number(form, "background_opacity", "Background Opacity (Overlay)", "%")
+        self._number(form, "gallery_background_opacity", "Gallery Background Opacity", "%")
+        self._number(form, "panel_width", "Panel Width", " px")
+        hover = QCheckBox("Open on Hover (Overlay)")
+        self.controls["open_on_hover"] = hover
+        form.addRow(hover)
+        self._number(form, "hover_delay", "Hover Delay (Overlay)", " ms")
+        shortcut = QKeySequenceEdit()
+        shortcut.setMaximumSequenceLength(1)
+        shortcut.setClearButtonEnabled(True)
+        shortcut.setAccessibleName("Keyboard Shortcut")
+        self.controls["keyboard_shortcut"] = shortcut
+        form.addRow("Keyboard Shortcut (Overlay)", shortcut)
+
+        actions = QHBoxLayout()
+        self.message = self._note("")
+        actions.addWidget(self.message, 1)
+        self.save_button = QPushButton("Save preferences")
+        self.save_button.clicked.connect(self._save)
+        actions.addWidget(self.save_button)
+        companion_layout.addLayout(actions)
+
+        self._add_data_management(sections)
+        self._add_maintenance(sections)
+        self._add_pmc_management(sections)
+        mode.currentIndexChanged.connect(lambda: self._show_profile(mode))
+        self._show_profile(mode)
+        sections.addStretch()
+        QApplication.instance().screenAdded.connect(self._update_monitors)
+        QApplication.instance().screenRemoved.connect(self._update_monitors)
+        self._load()
+        self.controls["display_mode"].currentIndexChanged.connect(self._switch_placement)
+
+    @staticmethod
+    def _note(text):
+        label = QLabel(text)
+        label.setWordWrap(True)
+        label.setStyleSheet("color: #a3b2b3;")
+        return label
+
+    def _add_maintenance(self, sections):
+        group = QGroupBox("Maintenance")
+        layout = QVBoxLayout(group)
+        layout.addWidget(self._note(
+            "Clear cached item thumbnails and previews. They download again on demand. "
+            "Quest and item catalogs, guide images, backups and profiles are kept."
+        ))
+        self.clear_cache_button = QPushButton("Clear Cache")
+        self.clear_cache_button.clicked.connect(self._clear_cache)
+        layout.addWidget(self.clear_cache_button)
+        self.cache_message = self._note("")
+        self.cache_message.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.cache_message)
+        layout.addWidget(self._note(
+            "Data Integrity and Catalog Updates are informational in this release."
+        ))
+        sections.addWidget(group)
+
+    def _clear_cache(self):
+        answer = QMessageBox.question(
+            self, "Clear Cache",
+            "Remove downloaded item thumbnails and larger previews? Images may be unavailable "
+            "offline until downloaded again. Offline catalogs and guide images will stay available.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        result = self.clear_cache()
+        message = f"Removed {result.removed} cached item image(s)."
+        if result.failed:
+            message += f" Could not clear {len(result.failed)} entry(s). {result.failed[0]}"
+        self.cache_message.setText(message)
+
+    def _add_pmc_management(self, sections):
+        group = QGroupBox("PMC Management")
+        layout = QVBoxLayout(group)
+        self.active_profile = self._note("")
+        layout.addWidget(self.active_profile)
+        layout.addWidget(self._note("Select a mode to start a new season. The other mode is preserved."))
+        controls = QHBoxLayout()
+        self.reset_mode = QComboBox()
+        self.reset_mode.setAccessibleName("Mode to reset")
+        self.reset_mode.addItem("Select a mode", None)
+        self.reset_mode.addItem("PvP", "regular")
+        self.reset_mode.addItem("PvE", "pve")
+        self.reset_button = QPushButton("Reset PMC")
+        self.reset_button.setEnabled(False)
+        self.reset_mode.currentIndexChanged.connect(
+            lambda: self.reset_button.setEnabled(self.reset_mode.currentData() is not None)
+        )
+        self.reset_button.clicked.connect(self._reset_pmc)
+        controls.addWidget(self.reset_mode, 1)
+        controls.addWidget(self.reset_button)
+        layout.addLayout(controls)
+        self.reset_message = self._note("")
+        self.reset_message.setTextFormat(Qt.TextFormat.PlainText)
+        self.reset_message.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.reset_message)
+        sections.addWidget(group)
+
+    def _reset_pmc(self):
+        mode = self.reset_mode.currentData()
+        if mode is None:
+            return
+        label = self.reset_mode.currentText()
+        answer = QMessageBox.question(
+            self, f"Reset {label} PMC",
+            f"Start a new season in {label}? This clears its quest status, pins and deliveries, "
+            "level, traders, Hideout, inventory, Tour, seasonal overrides and recorded Main Goals outcomes. "
+            "PMC name and faction, tracked goals and the desired ending will be kept. "
+            "A verified backup of both modes will be saved first.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            backup = self.transfer.reset_mode(mode)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.reset_message.setText(f"Could not reset {label} progress. {error}")
+            return
+        self.on_progress_replaced()
+        self.reset_mode.setCurrentIndex(0)
+        self.reset_message.setText(f"{label} PMC reset. Safety backup saved to {backup}")
+
+    def _add_data_management(self, sections):
+        group = QGroupBox("Data Management")
+        layout = QVBoxLayout(group)
+        layout.addWidget(self._note(
+            "Export or back up all progress for PvP and PvE. Imports and restores replace both modes "
+            "after saving a safety backup. Companion and app preferences stay on this computer."
+        ))
+        buttons = QGridLayout()
+        self.data_buttons = {}
+        for index, (label, action) in enumerate((
+            ("Export Progress", self._export_progress),
+            ("Import Progress", lambda: self._replace_progress(False)),
+            ("Create Backup", self._create_backup),
+            ("Restore Backup", lambda: self._replace_progress(True)),
+        )):
+            button = QPushButton(label)
+            button.clicked.connect(action)
+            buttons.addWidget(button, index // 2, index % 2)
+            self.data_buttons[label] = button
+        layout.addLayout(buttons)
+        self.data_message = self._note("")
+        self.data_message.setTextFormat(Qt.TextFormat.PlainText)
+        self.data_message.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.data_message)
+        sections.addWidget(group)
+
+    def _export_progress(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Export Progress", "tarkov-progress.json", "Progress (*.json)")
+        if not path:
+            return
+        if not Path(path).suffix:
+            path += ".json"
+        self._write_progress("Exported progress", self.transfer.export, path)
+
+    def _create_backup(self):
+        self._write_progress("Backup saved", self.transfer.create_backup)
+
+    def _write_progress(self, label, operation, *args):
+        try:
+            result = operation(*args)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.data_message.setText(f"Could not save progress. {error}")
+            return
+        self.data_message.setText(f"{label} to {result or args[0]}")
+
+    def _replace_progress(self, restoring):
+        label = "Restore Backup" if restoring else "Import Progress"
+        directory = str(self.transfer.backup_directory) if restoring else ""
+        path, _ = QFileDialog.getOpenFileName(self, label, directory, "Progress (*.json)")
+        if not path:
+            return
+        try:
+            payload = self.transfer.read(path)
+        except (OSError, ValueError) as error:
+            self.data_message.setText(f"Could not open progress file. {error}")
+            return
+        answer = QMessageBox.question(
+            self, label,
+            "Replace all current PvP and PvE progress with the selected file? "
+            "This includes quests and deliveries, My PMC profile and trader levels, Hideout, "
+            "inventory and Main Goals. A safety backup will be saved first. "
+            "App and Companion preferences will be preserved.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            backup = self.transfer.replace(payload)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.data_message.setText(f"Could not replace progress. {error}")
+            return
+        self.on_progress_replaced()
+        self.data_message.setText(f"Progress replaced. Safety backup saved to {backup}")
+
+    def _show_profile(self, mode):
+        self.active_profile.setText(f"Active profile | {mode.currentText()}")
+
+    def _choice(self, form, key, label, choices):
+        field = QComboBox()
+        for text, value in choices:
+            field.addItem(text, value)
+        self.controls[key] = field
+        form.addRow(label, field)
+        return field
+
+    def _number(self, form, key, label, suffix, hint=""):
+        field = QSpinBox()
+        field.setRange(*RANGES[key])
+        field.setSuffix(suffix)
+        if hint:
+            field.setToolTip(hint)
+        self.controls[key] = field
+        form.addRow(label, field)
+
+    def _update_monitors(self, *_):
+        selected = self.monitor.currentData() or ""
+        self.monitor.clear()
+        self.monitor.addItem("Automatic", "")
+        for index, screen in enumerate(QApplication.screens(), 1):
+            name = screen.name()
+            if name and self.monitor.findData(name) < 0:
+                self.monitor.addItem(f"{index} - {name}", name)
+        self._select_monitor(selected)
+
+    def _select_monitor(self, name):
+        if self.monitor.findData(name) < 0:
+            self.monitor.addItem(f"Unavailable - {name}", name)
+        self.monitor.setCurrentIndex(self.monitor.findData(name))
+
+    def _load(self):
+        self.saved = self.preferences.load()
+        self._placement_saved = {
+            "second_screen": {key: self.saved[key] for key in WINDOW_FIELDS},
+            "overlay": {key: self.preferences.overlay_options()[key] for key in WINDOW_FIELDS},
+        }
+        self._placements = {mode: values.copy() for mode, values in self._placement_saved.items()}
+        self._placement_mode = self.saved["display_mode"]
+        self._update_monitors()
+        self._fill(self.saved | self._placements[self._placement_mode])
+
+    def _fill(self, values):
+        for key, value in values.items():
+            field = self.controls[key]
+            if key == "monitor":
+                self._select_monitor(value)
+            elif isinstance(field, QComboBox):
+                field.setCurrentIndex(field.findData(value))
+            elif isinstance(field, QSpinBox):
+                field.setValue(value)
+            elif isinstance(field, QCheckBox):
+                field.setChecked(value)
+            else:
+                field.setKeySequence(QKeySequence.fromString(value, QKeySequence.SequenceFormat.PortableText))
+
+    def _values(self, keys):
+        values = {}
+        for key in keys:
+            field = self.controls[key]
+            if isinstance(field, QComboBox):
+                values[key] = field.currentData()
+            elif isinstance(field, QSpinBox):
+                values[key] = field.value()
+            elif isinstance(field, QCheckBox):
+                values[key] = field.isChecked()
+            else:
+                values[key] = field.keySequence().toString(QKeySequence.SequenceFormat.PortableText)
+        return values
+
+    def _switch_placement(self, *_):
+        self._placements[self._placement_mode] = self._values(WINDOW_FIELDS)
+        self._placement_mode = self.controls["display_mode"].currentData()
+        self._fill(self._placements[self._placement_mode])
+
+    def reflect_overlay_changes(self, changes):
+        """Update untouched fields while retaining explicit unsaved Settings edits."""
+        self._placements[self._placement_mode] = self._values(WINDOW_FIELDS)
+        placement = self._placements["overlay"]
+        baseline = self._placement_saved["overlay"]
+        for key, value in changes.items():
+            if key.startswith("overlay/"):
+                field = key.removeprefix("overlay/")
+                if field not in WINDOW_FIELDS:
+                    continue
+                if placement[field] == baseline[field]:
+                    placement[field] = value
+                    if self._placement_mode == "overlay":
+                        self._fill({field: value})
+                baseline[field] = value
+            else:
+                if self._values((key,))[key] == self.saved[key]:
+                    self._fill({key: value})
+                self.saved[key] = value
+
+    def _save(self):
+        self._placements[self._placement_mode] = self._values(WINDOW_FIELDS)
+        values = self._values(key for key in self.controls if key not in WINDOW_FIELDS)
+        changes = {key: value for key, value in values.items() if value != self.saved[key]}
+        for mode, placement in self._placements.items():
+            group = "overlay/" if mode == "overlay" else ""
+            changes.update({
+                group + key: value for key, value in placement.items()
+                if value != self._placement_saved[mode][key]
+            })
+        try:
+            self.preferences.save(changes)
+        except OSError as error:
+            self.message.setText(str(error))
+            return
+        self.saved = self.preferences.load()
+        self._placement_saved = {mode: values.copy() for mode, values in self._placements.items()}
+        self.message.setText("Preferences saved.")

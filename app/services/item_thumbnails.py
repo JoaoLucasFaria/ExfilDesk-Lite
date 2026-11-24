@@ -28,6 +28,11 @@ class ItemThumbnails(ThumbnailCache):
         super().__init__(cache_dir, network, parent, normalize=_validate_url)
         self._previews = None
 
+    def invalidate(self):
+        if self._previews is not None:
+            self._previews.invalidate()
+        super().invalidate()
+
     def previews(self):
         """Use a separate bounded cache for item images opened on demand."""
         if self._previews is None:

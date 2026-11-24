@@ -15,8 +15,12 @@ from app.services.traders import get_trader_name
 from urllib.parse import urlparse
 from app.services.tarkov_api import TarkovApi
 from app.services.cache_manager import CacheManager
+from app.services.cache_maintenance import clear_item_image_cache
 from app.services.progress_manager import ProgressManager
+from app.services.progress_transfer import ProgressTransfer
+from app.services.companion_preferences import CompanionPreferences
 from app.ui.companion_window import CompanionWindow
+from app.ui.companion_overlay import CompanionOverlay
 from app.services.item_catalog import ItemCatalog
 from app.models.quest_status import STATUS_LABELS
 from app.models.guide_catalog import get_quest_guide
@@ -26,9 +30,10 @@ from app.services.item_hideout_requirements import ItemHideoutRequirements
 from app.services.item_thumbnails import ItemThumbnails
 from app.ui.items_page import ItemsPage
 from app.ui.my_pmc_page import MyPMCPage
+from app.ui.settings_page import SettingsPage
 
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings, QStandardPaths, Qt
 from PySide6.QtWidgets import (
     QFrame,
     QLayout,
@@ -117,6 +122,7 @@ class TarkovWikiLite(QMainWindow):
             str(settings_dir / "preferences.ini"), QSettings.Format.IniFormat, self,
         )
         self.settings.setFallbacksEnabled(False)
+        self.companion_preferences = CompanionPreferences(self.settings)
         # Application state
         self.tasks = []
         self.filtered_tasks = []
@@ -161,6 +167,7 @@ class TarkovWikiLite(QMainWindow):
             ("quests", "☷  Quests"),
             ("items", "▣  Items"),
             ("flea", "$  Flea Market"),
+            ("settings", "Settings"),
         ]
 
         for page_id, text in navigation:
@@ -233,6 +240,14 @@ class TarkovWikiLite(QMainWindow):
               item_thumbnails=item_thumbnails,
           )
         self.stack.addWidget(self.pmc_page)
+        user_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)
+        backup_root = Path(user_data) / "TarkovWikiLite" if sandbox_root is None else profile_root
+        transfer = ProgressTransfer(self.progress, self.settings, backup_root / "backups")
+        self.settings_page = SettingsPage(
+            self.companion_preferences, self.mode, transfer, self._reload_transferred_progress,
+            lambda: self._clear_item_cache(item_thumbnails),
+        )
+        self.page_ids["settings"] = self.stack.addWidget(self.settings_page)
 
         # Global dark theme
         self.setStyleSheet("""
@@ -331,7 +346,25 @@ class TarkovWikiLite(QMainWindow):
 
         mode = self.mode.currentData()
 
-        if not hasattr(self, "companion_window"):
+        if self.companion_preferences.load()["display_mode"] == "overlay":
+            if hasattr(self, "companion_window") and self.companion_window.isVisible():
+                self.companion_window.close()
+            if not hasattr(self, "overlay_window"):
+                self.overlay_window = CompanionOverlay(
+                    self.progress, self.cache, self.guide_images, self.companion_preferences,
+                )
+                self.overlay_window.preferences_changed.connect(self.settings_page.reflect_overlay_changes)
+                self.mode.currentIndexChanged.connect(self._update_overlay_mode)
+            message = self.overlay_window.open_overlay(mode, self.companion_preferences.overlay_options(), self.screen())
+            if message:
+                self.settings_page.message.setText(message)
+                self.status.setText(message)
+            return
+
+        if hasattr(self, "overlay_window"):
+            self.overlay_window.close()
+        first_open = not hasattr(self, "companion_window")
+        if first_open:
             self.companion_window = CompanionWindow(
                 self.progress,
                 self.cache,
@@ -341,39 +374,49 @@ class TarkovWikiLite(QMainWindow):
             self.companion_window.objective_progress_changed.connect(self.pmc_page.invalidate_needed_items)
             if self.is_sandbox:
                 self.companion_window.setWindowTitle("Tarkov Wiki Lite - Companion [SANDBOX]")
-
-            self.companion_window.show()
-
-            # Place the window on another monitor when available
-            screens = QApplication.screens()
-
-            if len(screens) > 1 and not self.companion_window.geometry_restored:
-                main_screen = self.screen()
-
-                second_screen = next(
-                    (
-                        screen for screen in screens
-                        if screen != main_screen
-                    ),
-                    screens[1],
-                )
-
-                area = second_screen.availableGeometry()
-
-                x = max(
-                    area.left() + 12,
-                    area.right()
-                    - self.companion_window.width()
-                    - 12,
-                )
-
-                y = area.top() + 30
-
-                self.companion_window.move(x, y)
-
         else:
             self.companion_window.set_mode(mode)
-            self.companion_window.show()
+
+        companion = self.companion_window
+        companion.show()
+        options = self.companion_preferences.window_options()
+        if first_open or options != self._applied_companion_options:
+            self._place_companion(companion, options, first_open)
+            self._applied_companion_options = options
+
+    def _update_overlay_mode(self, *_):
+        if self.overlay_window.isVisible():
+            self.overlay_window.set_mode(self.mode.currentData())
+
+    def closeEvent(self, event):
+        overlay = getattr(self, "overlay_window", None)
+        if overlay is not None:
+            overlay.close()
+        super().closeEvent(event)
+
+    def _place_companion(self, companion, options, first_open):
+        screens = QApplication.screens()
+        configured_placement = any(key in options for key in ("monitor", "position", "vertical_position"))
+        place = configured_placement or (
+            first_open and len(screens) > 1 and not companion.geometry_restored
+        )
+        target = companion.screen()
+        if place:
+            target = next((screen for screen in screens if screen.name() == options.get("monitor")), None)
+            if target is None:
+                target = next((screen for screen in screens if screen != self.screen()), self.screen())
+        if target is None:
+            return
+        area = target.availableGeometry()
+        if "panel_width" in options:
+            companion.resize(min(options["panel_width"], area.width()), companion.height())
+        if place:
+            space_x = max(0, area.width() - companion.frameGeometry().width())
+            inset = min(12, space_x // 2)
+            x = inset if options.get("position") == "left" else space_x - inset
+            space_y = max(0, area.height() - companion.frameGeometry().height())
+            y = space_y * options.get("vertical_position", 0) // 100 if configured_placement else min(30, space_y)
+            companion.move(area.left() + x, area.top() + y)
 
     def get_quest_progress_summary(
         self,
@@ -449,6 +492,10 @@ class TarkovWikiLite(QMainWindow):
 
     def refresh_home_pins(self) -> None:
         """Show all pinned quests with expandable details."""
+        overlay = getattr(self, "overlay_window", None)
+        if overlay is not None and overlay.isVisible():
+            overlay.refresh()
+
 
         mode = self.mode.currentData()
         mode_label = "PvP" if mode == "regular" else "PvE"
@@ -1357,6 +1404,18 @@ class TarkovWikiLite(QMainWindow):
     def _save_objective_progress(self, mode, quest_id, objective_id, value):
         self.progress.set_objective_progress(mode, quest_id, objective_id, value)
         self.pmc_page.invalidate_needed_items(mode)
+
+    def _clear_item_cache(self, thumbnails):
+        result = clear_item_image_cache(self.cache.cache_dir)
+        thumbnails.invalidate()
+        return result
+
+    def _reload_transferred_progress(self):
+        self.pmc_page.reload_progress_profile()
+        task = self.get_selected_quest()
+        if task is not None:
+            self.render_objectives(task)
+        self._refresh_progress_views()
 
     def _refresh_progress_views(self) -> None:
         self.pmc_page.refresh()

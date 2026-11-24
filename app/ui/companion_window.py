@@ -29,6 +29,24 @@ from app.models.guide_catalog import get_quest_guide
 from app.services.guide_images import GuideImageCache
 from app.ui.guide_viewer import GuideDialog, ZoomView
 
+def pinned_tasks(progress, cache, mode):
+    pinned = progress.get_pinned_quests(mode)
+    if not pinned:
+        return []
+    indexed = {
+        str(task["id"]): task for task in (cache.load_tasks(mode) or [])
+        if isinstance(task, dict) and task.get("id")
+    }
+    return [(quest_id, indexed.get(quest_id)) for quest_id in pinned]
+
+
+def quest_objectives(task):
+    values = task.get("objectives")
+    if isinstance(values, dict):
+        values = list(values.values())
+    return [row for row in values if isinstance(row, dict)] if isinstance(values, list) else []
+
+
 class ClickableGuideLabel(QLabel):
     """A label that opens a quest's visual guide when clicked."""
 
@@ -314,19 +332,9 @@ class CompanionWindow(QWidget):
         layout = QVBoxLayout(container)
         layout.setSpacing(12)
 
-        pinned_ids = self.progress.get_pinned_quests(
-            self.mode
-        )
+        pinned = pinned_tasks(self.progress, self.cache, self.mode)
 
-        tasks = self.cache.load_tasks(self.mode) or []
-
-        tasks_by_id = {
-            str(task["id"]): task
-            for task in tasks
-            if task.get("id")
-        }
-
-        if not pinned_ids:
+        if not pinned:
             empty = QLabel(
                 "No pinned quests.\n\n"
                 "Pin a quest in the Quests tab first."
@@ -334,8 +342,7 @@ class CompanionWindow(QWidget):
             empty.setWordWrap(True)
             layout.addWidget(empty)
 
-        for quest_id in pinned_ids:
-            task = tasks_by_id.get(quest_id)
+        for quest_id, task in pinned:
 
             if task is None:
                 layout.addWidget(
@@ -466,18 +473,7 @@ class CompanionWindow(QWidget):
             done.setStyleSheet("color: #a8cb8a;")
             layout.addWidget(done)
 
-        objectives = task.get("objectives") or []
-
-        if isinstance(objectives, dict):
-            objectives = list(objectives.values())
-
-        if not isinstance(objectives, list):
-            objectives = []
-
-        for objective in objectives:
-            if not isinstance(objective, dict):
-                continue
-
+        for objective in quest_objectives(task):
             description = objective.get("description")
             objective_id = str(objective.get("id") or "")
 

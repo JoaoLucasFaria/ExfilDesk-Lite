@@ -39,6 +39,7 @@ from app.ui.my_pmc_main_goals_page import MainGoalsOverview, MyPMCMainGoalsPage
 from app.ui.my_pmc_needed_items_page import MyPMCNeededItemsPage
 from app.ui.pmc_needed_items_overview import NeededItemsOverview
 from app.ui.pmc_quest_preview import quest_preview_html
+from app.services.pmc_profile_settings import PMCProfileSettings
 from app.services.pmc_enriched import load_requirements
 from app.services.traders import get_trader_name
 
@@ -68,6 +69,7 @@ class MyPMCPage(QWidget):
         self.global_mode_combo = global_mode_combo
         self.on_progress_changed = on_progress_changed
         self.settings = settings
+        self._profile_settings = PMCProfileSettings(progress, settings)
         self.hideout = MyPMCHideoutPage(
             progress, hideout_catalog, hideout_item_names or (lambda ids: {}), quest_name=self._display_name,
         )
@@ -522,10 +524,10 @@ class MyPMCPage(QWidget):
             )
 
     def _boreas_checkpoint_changed(self, checked):
-        self.settings.setValue(
+        self._profile_settings.setValue(
             f"pmc/{self._mode()}/story/{BOREAS_C1_HANDOFF}", bool(checked)
         )
-        self.settings.sync()
+        self._profile_settings.sync()
         self.refresh()
 
     def _story_flags(self) -> set[str]:
@@ -565,8 +567,8 @@ class MyPMCPage(QWidget):
         profile = NeededItemsProfile.from_progress(
             self.progress, mode, level=self.level_spin.value(), faction=self.faction_combo.currentText(),
             trader_levels=self._configured_traders(), story_flags=self._story_flags(),
-            tour_stage=self._tour_stage() if self.settings.contains(f"pmc/{mode}/tour_stage") else None,
-            level_recorded=self.settings.contains(f"pmc/{mode}/level"),
+            tour_stage=self._tour_stage() if self._profile_settings.contains(f"pmc/{mode}/tour_stage") else None,
+            level_recorded=self._profile_settings.contains(f"pmc/{mode}/level"),
         )
         catalog = self.hideout.catalog
         stations = catalog.stations(mode) if catalog is not None else []
@@ -669,8 +671,8 @@ class MyPMCPage(QWidget):
         profile = NeededItemsProfile(
             mode, level=self.level_spin.value(), faction=self.faction_combo.currentText(),
             trader_levels=self._configured_traders(), story_flags=self._story_flags(),
-            tour_stage=self._tour_stage() if self.settings.contains(f"pmc/{mode}/tour_stage") else None,
-            level_recorded=self.settings.contains(f"pmc/{mode}/level"),
+            tour_stage=self._tour_stage() if self._profile_settings.contains(f"pmc/{mode}/tour_stage") else None,
+            level_recorded=self._profile_settings.contains(f"pmc/{mode}/level"),
             quest_statuses=self.progress.get_quest_statuses(mode),
             objective_progress=objective_progress,
         )
@@ -711,14 +713,18 @@ class MyPMCPage(QWidget):
         else:
             self._global_mode_changed()
 
+    def reload_progress_profile(self):
+        self._profile_settings.reload()
+        self._load_profile(self._mode())
+
     def _load_profile(self, mode):
-        faction = str(self.settings.value(f"pmc/{mode}/faction", "USEC"))
-        raw_level = self.settings.value(f"pmc/{mode}/level", 1)
+        faction = str(self._profile_settings.value(f"pmc/{mode}/faction", "USEC"))
+        raw_level = self._profile_settings.value(f"pmc/{mode}/level", 1)
         try:
             level = min(79, max(1, int(raw_level)))
         except (TypeError, ValueError):
             level = 1
-        nickname = str(self.settings.value(f"pmc/{mode}/name", ""))[:48]
+        nickname = str(self._profile_settings.value(f"pmc/{mode}/name", ""))[:48]
         controls = [self.faction_combo, self.level_spin, self.name_edit]
         controls.extend(self.trader_combos.values())
         for widget in controls:
@@ -727,13 +733,13 @@ class MyPMCPage(QWidget):
         self.level_spin.setValue(level)
         self.name_edit.setText(nickname)
         trader_levels = self._load_trader_levels(mode)
-        writable = self.settings.status() == QSettings.Status.NoError
+        writable = self._profile_settings.status() == QSettings.Status.NoError
         for name, combo in self.trader_combos.items():
             index = combo.findData(trader_levels[name])
             combo.setCurrentIndex(index if index >= 0 else 0)
             combo.setEnabled(writable)
             combo.setToolTip("" if writable else "Trader preferences could not be saved. Reopen the app to retry.")
-        stage = self.settings.value(f"pmc/{mode}/tour_stage", 0)
+        stage = self._profile_settings.value(f"pmc/{mode}/tour_stage", 0)
         try:
             stage = int(stage)
         except (ValueError, TypeError):
@@ -741,7 +747,7 @@ class MyPMCPage(QWidget):
         self.tour_combo.blockSignals(True)
         self.tour_combo.setCurrentIndex(stage if 0 <= stage < len(TOUR_STAGES) else 0)
         self.tour_combo.blockSignals(False)
-        raw_boreas = self.settings.value(
+        raw_boreas = self._profile_settings.value(
             f"pmc/{mode}/story/{BOREAS_C1_HANDOFF}", False
         )
         boreas_done = str(raw_boreas).strip().lower() in ('true', '1', 'yes')
@@ -756,33 +762,33 @@ class MyPMCPage(QWidget):
 
     def _load_trader_levels(self, mode):
         version_key = f"pmc/{mode}/ll_semantics_version"
-        legacy = str(self.settings.value(version_key, "")) in ("", "1")
+        legacy = str(self._profile_settings.value(version_key, "")) in ("", "1")
         levels = {}
         for trader in self.trader_combos:
             key = f"pmc/{mode}/traders/{trader}"
             try:
-                level = int(self.settings.value(key, -1))
+                level = int(self._profile_settings.value(key, -1))
             except (TypeError, ValueError):
                 level = -1
             if legacy and level == 0:
                 level = -1
-                self.settings.setValue(key, level)
+                self._profile_settings.setValue(key, level)
             levels[trader] = level
 
         if legacy:
             # Persist legacy zeros as Unknown before the version can make zero mean Locked.
-            self.settings.sync()
-            if self.settings.status() == QSettings.Status.NoError:
-                self.settings.setValue(version_key, 2)
-                self.settings.sync()
+            self._profile_settings.sync()
+            if self._profile_settings.status() == QSettings.Status.NoError:
+                self._profile_settings.setValue(version_key, 2)
+                self._profile_settings.sync()
         return levels
 
     def _tour_changed(self, *_):
         stage = self.tour_combo.currentData()
         if type(stage) is not int or not 0 <= stage < len(TOUR_STAGES):
             return
-        self.settings.setValue(f"pmc/{self._mode()}/tour_stage", stage)
-        self.settings.sync()
+        self._profile_settings.setValue(f"pmc/{self._mode()}/tour_stage", stage)
+        self._profile_settings.sync()
         self._update_tour_display()
         self.refresh()
 
@@ -807,7 +813,7 @@ class MyPMCPage(QWidget):
         return stage if type(stage) is int and 0 <= stage < len(TOUR_STAGES) else 0
 
     def _load_visible(self, mode):
-        value = self.settings.value(f"pmc/{mode}/visible_quests", "[]")
+        value = self._profile_settings.value(f"pmc/{mode}/visible_quests", "[]")
         try:
             data = json.loads(str(value))
         except (ValueError, TypeError):
@@ -815,7 +821,7 @@ class MyPMCPage(QWidget):
         return {qid for qid in data if isinstance(qid, str)} if isinstance(data, list) else set()
 
     def _load_hidden(self, mode):
-        value = self.settings.value(f"pmc/{mode}/hidden_quests", "[]")
+        value = self._profile_settings.value(f"pmc/{mode}/hidden_quests", "[]")
         try:
             data = json.loads(str(value))
         except (ValueError, TypeError):
@@ -823,28 +829,28 @@ class MyPMCPage(QWidget):
         return {qid for qid in data if isinstance(qid, str)} if isinstance(data, list) else set()
 
     def _save_visible(self):
-        self.settings.setValue(
+        self._profile_settings.setValue(
             f"pmc/{self._mode()}/visible_quests",
             json.dumps(sorted(self._visible_ids)),
         )
-        self.settings.setValue(
+        self._profile_settings.setValue(
             f"pmc/{self._mode()}/hidden_quests",
             json.dumps(sorted(self._hidden_ids)),
         )
-        self.settings.sync()
+        self._profile_settings.sync()
 
     def _name_changed(self, value):
-        self.settings.setValue(f"pmc/{self._mode()}/name", value)
-        self.settings.sync()
+        self._profile_settings.setValue(f"pmc/{self._mode()}/name", value)
+        self._profile_settings.sync()
 
     def _profile_changed(self, *_):
         mode = self._mode()
-        self.settings.setValue(f"pmc/{mode}/faction", self.faction_combo.currentText())
-        self.settings.setValue(f"pmc/{mode}/level", self.level_spin.value())
-        if self.settings.status() == QSettings.Status.NoError:
+        self._profile_settings.setValue(f"pmc/{mode}/faction", self.faction_combo.currentText())
+        self._profile_settings.setValue(f"pmc/{mode}/level", self.level_spin.value())
+        if self._profile_settings.status() == QSettings.Status.NoError:
             for name, combo in self.trader_combos.items():
-                self.settings.setValue(f"pmc/{mode}/traders/{name}", int(combo.currentData()))
-        self.settings.sync()
+                self._profile_settings.setValue(f"pmc/{mode}/traders/{name}", int(combo.currentData()))
+        self._profile_settings.sync()
         self.refresh()
 
     def _configured_traders(self):

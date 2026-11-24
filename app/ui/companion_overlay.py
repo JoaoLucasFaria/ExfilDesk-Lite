@@ -1,0 +1,508 @@
+"""Read-only in-game Companion in an independent, non-activating Qt window."""
+
+from PySide6.QtCore import QEvent, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QPainter
+from PySide6.QtWidgets import (
+    QApplication, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QScrollArea, QSizePolicy,
+    QSlider, QStackedWidget, QVBoxLayout, QWidget,
+)
+
+from app.models.guide_catalog import get_quest_guide
+from app.models.quest import name_of
+from app.services.companion_hotkey import CompanionHotkey
+from app.services.companion_preferences import OVERLAY_HEIGHT, RANGES
+from app.ui.companion_window import pinned_tasks, quest_objectives
+from app.ui.guide_viewer import GuideGallery
+
+
+TAB_WIDTH = 28
+TAB_HEIGHT = 92
+
+
+def overlay_geometry(area, options, state):
+    if state == "collapsed":
+        width, height = TAB_WIDTH, TAB_HEIGHT
+    elif state == "images":
+        width, height = max(650, options["panel_width"]), area.height() * 3 // 4
+    else:
+        width, height = options["panel_width"], area.height() * options.get("panel_height", OVERLAY_HEIGHT) // 100
+    width, height = min(width, area.width()), min(height, area.height())
+    left = area.left() if options["position"] == "left" else area.left() + area.width() - width
+    top = area.top() + (area.height() - height) * options["vertical_position"] // 100
+    return QRect(left, top, width, height)
+
+
+def snap_placement(screens, point, offset, height):
+    def distance(screen):
+        area = screen.geometry()
+        dx = max(area.left() - point.x(), 0, point.x() - area.right())
+        dy = max(area.top() - point.y(), 0, point.y() - area.bottom())
+        return dx * dx + dy * dy
+
+    screen = min(screens, key=distance)
+    area = screen.availableGeometry()
+    travel = max(0, area.height() - min(height, area.height()))
+    top = min(travel, max(0, point.y() - offset - area.top()))
+    return {
+        "monitor": screen.name(),
+        "position": "left" if point.x() <= area.center().x() else "right",
+        "vertical_position": round(100 * top / travel) if travel else 0,
+    }
+
+
+class OverlayTab(QPushButton):
+    drag_moved = Signal(object, int)
+    drag_finished = Signal(object, int)
+
+    def __init__(self):
+        super().__init__("PMC")
+        self.origin = None
+        self.dragging = False
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.origin = event.globalPosition().toPoint()
+            self.offset = int(event.position().y())
+            self.dragging = False
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        point = event.globalPosition().toPoint()
+        if self.origin is not None and (
+            self.dragging or (point - self.origin).manhattanLength() >= QApplication.startDragDistance()
+        ):
+            self.dragging = True
+            self.drag_moved.emit(point, self.offset)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.origin = None
+            if self.dragging:
+                self.dragging = False
+                self.setDown(False)
+                self.drag_finished.emit(event.globalPosition().toPoint(), self.offset)
+                event.accept()
+                return
+        super().mouseReleaseEvent(event)
+
+
+class CompanionOverlay(QWidget):
+    preferences_changed = Signal(dict)
+
+    def __init__(self, progress, cache, image_cache, preferences):
+        flags = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                 | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
+        super().__init__(None, flags)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setWindowTitle("Tarkov Wiki Lite - In-Game Companion")
+        self.setStyleSheet("""
+            QLabel, QPushButton, QScrollArea, QGraphicsView { color: white; }
+            QScrollArea, QGraphicsView { border: none; background: transparent; }
+            QPushButton { background: rgba(32,32,32,200); border: 1px solid #555; padding: 3px; }
+            QPushButton:hover { background: #484848; }
+            QPushButton:disabled { color: #aaa; }
+        """)
+        self.progress, self.cache, self.image_cache = progress, cache, image_cache
+        self.preferences = preferences
+        self.expanded_quests = set()
+        self._drag_base = None
+        self.mode = None
+        self.options = {}
+        self.preferred_screen = None
+        self.state = "collapsed"
+        self.hover_open = False
+        self._mouse_engaged = False
+        self._outside = False
+        self._layout_departure = None
+        self._preview_key = None
+        self.gallery = None
+        self.hotkey = CompanionHotkey(QApplication.instance(), self.toggle)
+        self.expand_timer = QTimer(self, singleShot=True)
+        self.expand_timer.timeout.connect(self._expand_on_hover)
+        self.collapse_timer = QTimer(self, singleShot=True)
+        self.collapse_timer.timeout.connect(self._collapse_on_leave)
+        self.row = QHBoxLayout(self)
+        self.row.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        self.row.setContentsMargins(0, 0, 0, 0)
+        self.row.setSpacing(0)
+        self.tab = OverlayTab()
+        self.tab.setAccessibleName("Open or collapse In-Game Companion")
+        self.tab.setFixedWidth(TAB_WIDTH)
+        self.tab.setStyleSheet("padding: 0; font-size: 10px;")
+        self.tab.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        self.tab.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.tab.clicked.connect(self.toggle)
+        self.tab.pressed.connect(self.expand_timer.stop)
+        self.tab.drag_moved.connect(self._drag_tab)
+        self.tab.drag_finished.connect(self._drop_tab)
+        self.row.addWidget(self.tab)
+        self.panel = QWidget()
+        self.row.addWidget(self.panel, 1)
+        panel_layout = QVBoxLayout(self.panel)
+        panel_layout.setContentsMargins(8, 6, 8, 6)
+        header = QHBoxLayout()
+        self.back = QPushButton("Objectives")
+        self.back.clicked.connect(self.show_objectives)
+        header.addStretch()
+        header.addWidget(self.back)
+        panel_layout.addLayout(header)
+        self.pages = QStackedWidget()
+        panel_layout.addWidget(self.pages, 1)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.viewport().setAutoFillBackground(False)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.pages.addWidget(self.scroll)
+        self._create_quick_settings()
+        divider = QFrame()
+        divider.setFixedHeight(1)
+        divider.setStyleSheet("background: #444;")
+        panel_layout.addWidget(divider)
+        footer = QHBoxLayout()
+        self.gear = QPushButton(chr(0x2699))
+        self.gear.setAccessibleName("Quick settings")
+        self.gear.setToolTip("Quick settings")
+        self.gear.clicked.connect(self._toggle_quick_settings)
+        footer.addWidget(self.gear)
+        footer.addStretch()
+        self.exit_button = QPushButton("Exit Companion")
+        self.exit_button.setToolTip("Close the overlay. Open it again from Home.")
+        self.exit_button.clicked.connect(self.close)
+        footer.addWidget(self.exit_button)
+        panel_layout.addLayout(footer)
+        self.panel.hide()
+        app = QApplication.instance()
+        app.screenAdded.connect(self.reposition)
+        app.screenRemoved.connect(self.reposition)
+
+    def open_overlay(self, mode, options, preferred_screen):
+        self.mode, self.options = mode, options
+        self.expanded_quests.clear()
+        self.preferred_screen = preferred_screen.name() if preferred_screen is not None else None
+        self.collapse()
+        error = self.hotkey.register(options["keyboard_shortcut"])
+        self.tab.setToolTip(error or "Open or collapse In-Game Companion")
+        if not self.isVisible():
+            QApplication.instance().installEventFilter(self)
+        self.show()
+        return error
+
+    def reposition(self, *_):
+        screens = QApplication.screens()
+        requested = self.options.get("monitor") or self.preferred_screen
+        screen = next((screen for screen in screens if screen.name() == requested), QApplication.primaryScreen())
+        if screen is not None and self.options:
+            self.row.setDirection(QHBoxLayout.Direction.LeftToRight if self.options["position"] == "left"
+                                  else QHBoxLayout.Direction.RightToLeft)
+            bounds = overlay_geometry(screen.availableGeometry(), self.options, self.state)
+            cursor = QCursor.pos()
+            if self.isVisible() and self.geometry().contains(cursor) and not bounds.contains(cursor):
+                # A layout change such as returning from Images can uncover a stationary cursor.
+                self._layout_departure = cursor
+            self.setGeometry(bounds)
+
+    def _drag_tab(self, point, offset):
+        if self.state != "collapsed":
+            return
+        screens = QApplication.screens()
+        if screens:
+            self.expand_timer.stop()
+            if self._drag_base is None:
+                self._drag_base = {key: self.options[key] for key in ("monitor", "position", "vertical_position")}
+            self.options.update(snap_placement(screens, point, offset, TAB_HEIGHT))
+            self.reposition()
+
+    def _drop_tab(self, point, offset):
+        self._drag_tab(point, offset)
+        if self._drag_base is None:
+            return
+        base, self._drag_base = self._drag_base, None
+        changes = {f"overlay/{key}": self.options[key] for key in base}
+        try:
+            self.preferences.save(changes)
+        except OSError as error:
+            self.options.update(base)
+            self.reposition()
+            self.tab.setToolTip(str(error))
+            return
+        self.preferences_changed.emit(changes)
+
+    def _create_quick_settings(self):
+        self.quick = QScrollArea()
+        self.quick.setWidgetResizable(True)
+        self.quick.viewport().setAutoFillBackground(False)
+        contents = QWidget()
+        self.quick.setWidget(contents)
+        layout = QVBoxLayout(contents)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
+        self.quick_sliders = {}
+        for key, title, unit in (
+            ("panel_width", "Panel Width", " px"),
+            ("background_opacity", "Background Opacity", "%"),
+            ("gallery_background_opacity", "Gallery Background Opacity", "%"),
+            ("panel_height", "Panel Height Limit", "%"),
+        ):
+            label = self._label(title)
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setAccessibleName(title)
+            slider.valueChanged.connect(lambda value, text=title, suffix=unit, target=label:
+                                        target.setText(f"{text}  {value}{suffix}"))
+            if key.endswith("opacity"):
+                slider.valueChanged.connect(lambda _, field=key: self._preview_background(field))
+            slider.setRange(*RANGES[key])
+            layout.addWidget(label)
+            layout.addWidget(slider)
+            self.quick_sliders[key] = slider
+        self.quick_message = self._label("")
+        apply = QPushButton("Apply")
+        apply.clicked.connect(self._apply_quick_settings)
+        layout.addWidget(apply)
+        layout.addWidget(self.quick_message)
+        layout.addStretch()
+        self.pages.addWidget(self.quick)
+
+    def _toggle_quick_settings(self):
+        if self.state == "quick":
+            self.show_objectives()
+            return
+        self.hover_open = False
+        self.collapse_timer.stop()
+        self._discard_gallery()
+        saved = self.preferences.overlay_options()
+        self._quick_baseline = {key: saved[key] for key in self.quick_sliders}
+        for key, slider in self.quick_sliders.items():
+            slider.setValue(self._quick_baseline[key])
+        self._preview_key = None
+        self.state = "quick"
+        self.quick_message.clear()
+        self.pages.setCurrentWidget(self.quick)
+        self.update()
+        self.back.show()
+        self.reposition()
+
+    def _apply_quick_settings(self):
+        values = {key: slider.value() for key, slider in self.quick_sliders.items()}
+        changes = {key if key.endswith("opacity") else f"overlay/{key}": value
+                   for key, value in values.items() if value != self._quick_baseline[key]}
+        try:
+            self.preferences.save(changes)
+        except OSError as error:
+            self.quick_message.setText(str(error))
+            return
+        saved = self.preferences.overlay_options()
+        self._quick_baseline = {key: saved[key] for key in self.quick_sliders}
+        for key, slider in self.quick_sliders.items():
+            slider.setValue(self._quick_baseline[key])
+        self.options.update(self._quick_baseline)
+        self.reposition()
+        self.update()
+        self.quick_message.setText("Saved")
+        self.preferences_changed.emit(changes)
+
+    def _preview_background(self, key):
+        if self.state == "quick":
+            self._preview_key = key
+            self.update()
+
+    def _background_alpha(self):
+        if self.state == "quick" and self._preview_key is not None:
+            opacity = self.quick_sliders[self._preview_key].value()
+        else:
+            key = "gallery_background_opacity" if self.state == "images" else "background_opacity"
+            opacity = self.options[key]
+        # Keep an input surface even at the visually transparent setting.
+        return max(1, opacity * 255 // 100)
+
+    def paintEvent(self, event):
+        if self.options:
+            painter = QPainter(self)
+            painter.fillRect(self.rect(), QColor(0, 0, 0, self._background_alpha()))
+
+    def set_mode(self, mode):
+        if self.mode != mode:
+            self.mode = mode
+            self.expanded_quests.clear()
+            if self.state != "collapsed":
+                self.show_objectives()
+
+    @staticmethod
+    def _label(text):
+        label = QLabel(text)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        return label
+
+    def refresh(self):
+        if self.state != "expanded":
+            return
+        scroll_position = self.scroll.verticalScrollBar().value()
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 4, 0)
+        layout.setSpacing(3)
+        rows = pinned_tasks(self.progress, self.cache, self.mode)
+        self.expanded_quests.intersection_update(quest_id for quest_id, _ in rows)
+        if not rows:
+            layout.addWidget(self._label("No pinned quests. Pin a quest in Quests to see it here."))
+        for quest_id, task in rows:
+            if task is None:
+                layout.addWidget(self._label(f"Quest {quest_id[:8]} - cached data unavailable."))
+                continue
+            name = name_of(task.get("name"))
+            title = QPushButton()
+            title.setStyleSheet("text-align: left; font-weight: bold;")
+            title.setCheckable(True)
+            title.setToolTip(name)
+            title.setProperty("quest_id", quest_id)
+            layout.addWidget(title)
+            details = QWidget()
+            details_layout = QVBoxLayout(details)
+            details_layout.setContentsMargins(10, 2, 0, 5)
+            details_layout.setSpacing(3)
+            descriptions = [
+                row["description"] for row in quest_objectives(task)
+                if isinstance(row.get("description"), str) and row["description"].strip()
+            ]
+            for description in descriptions or ["Objective text unavailable."]:
+                details_layout.addWidget(self._label(description))
+            images = get_quest_guide(task)
+            if images:
+                image_button = QPushButton("Reference images")
+                image_button.clicked.connect(lambda checked=False, n=name, imgs=images: self.show_images(n, imgs))
+                details_layout.addWidget(image_button)
+            layout.addWidget(details)
+            expanded = quest_id in self.expanded_quests
+            title.setChecked(expanded)
+            self._show_quest_details(expanded, quest_id, name, title, details)
+            title.toggled.connect(lambda checked, key=quest_id, n=name, button=title, section=details:
+                                  self._show_quest_details(checked, key, n, button, section))
+        layout.addStretch()
+        self.scroll.setWidget(content)
+        self.scroll.verticalScrollBar().setValue(scroll_position)
+
+    def _show_quest_details(self, expanded, quest_id, name, button, details):
+        button.setText(("- " if expanded else "+ ") + name)
+        details.setVisible(expanded)
+        if expanded:
+            self.expanded_quests.add(quest_id)
+        else:
+            self.expanded_quests.discard(quest_id)
+
+    def _discard_gallery(self):
+        if self.gallery is not None:
+            self.gallery.cancel_pending()
+            self.pages.removeWidget(self.gallery)
+            self.gallery.deleteLater()
+            self.gallery = None
+
+    def show_objectives(self):
+        self._discard_gallery()
+        self.state = "expanded"
+        self.back.hide()
+        self.pages.setCurrentWidget(self.scroll)
+        self.panel.show()
+        self.reposition()
+        self.refresh()
+
+    def show_images(self, name, images):
+        self.hover_open = False
+        self.collapse_timer.stop()
+        self._discard_gallery()
+        self.state = "images"
+        self.reposition()
+        self.gallery = GuideGallery(
+            name, images, self.image_cache, show_source=False, transparent_background=True,
+        )
+        self.pages.addWidget(self.gallery)
+        self.pages.setCurrentWidget(self.gallery)
+        self.back.show()
+
+    def collapse(self):
+        self.expand_timer.stop()
+        self.collapse_timer.stop()
+        self._discard_gallery()
+        self.hover_open = False
+        self.state = "collapsed"
+        self._outside = False
+        self._mouse_engaged = False
+        self._layout_departure = None
+        self.panel.hide()
+        self.reposition()
+
+    def toggle(self):
+        if self.tab.dragging:
+            return
+        if self.state == "collapsed":
+            self.expand_timer.stop()
+            self.show_objectives()
+        elif self.hover_open:
+            self.hover_open = False
+            self.collapse_timer.stop()
+        else:
+            self.collapse()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self._outside = False
+        self._layout_departure = None
+        self.collapse_timer.stop()
+        if self.state == "collapsed" and self.tab.origin is None and self.options.get("open_on_hover"):
+            self.expand_timer.start(self.options["hover_delay"])
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.expand_timer.stop()
+        if self.state != "collapsed":
+            self._outside = True
+            self.collapse_timer.start()
+
+    def _expand_on_hover(self):
+        if self.isVisible() and self.state == "collapsed" and self.tab.origin is None:
+            self.hover_open = True
+            self.show_objectives()
+
+    def _owns_widget(self, widget):
+        while isinstance(widget, QWidget):
+            if widget is self:
+                return True
+            widget = widget.parentWidget()
+        return False
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        mouse_press = (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick)
+        mouse_end = (QEvent.Type.MouseButtonRelease, QEvent.Type.UngrabMouse)
+        if (self.state == "collapsed" or kind not in (*mouse_press, *mouse_end, QEvent.Type.Hide)
+                or not self._owns_widget(watched)):
+            return False
+        if kind in mouse_press:
+            self._mouse_engaged = True
+        elif kind in mouse_end:
+            self._mouse_engaged = False
+            if self._outside:
+                self.collapse_timer.start()
+        elif watched.isWindow() and self._outside:
+            self.collapse_timer.start()
+        return False
+
+    def _collapse_on_leave(self):
+        if not self._outside or self.state == "collapsed" or self._mouse_engaged or self.tab.origin is not None:
+            return
+        cursor = QCursor.pos()
+        if cursor == self._layout_departure or self.geometry().contains(cursor):
+            return
+        if (self._owns_widget(QApplication.activePopupWidget())
+                or self._owns_widget(QWidget.mouseGrabber())):
+            return
+        self.collapse()
+
+    def closeEvent(self, event):
+        QApplication.instance().removeEventFilter(self)
+        self.hotkey.close()
+        self.collapse()
+        super().closeEvent(event)

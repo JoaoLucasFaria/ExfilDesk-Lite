@@ -111,6 +111,13 @@ class ProgressManager:
                     )
                 """)
 
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS pmc_profile_snapshot (
+                        id INTEGER PRIMARY KEY CHECK(id = 1),
+                        preferences TEXT NOT NULL
+                    )
+                """)
+
     def _validate(self, mode: str, quest_id: str) -> None:
         if mode not in self.VALID_MODES:
             raise ValueError("Invalid game mode.")
