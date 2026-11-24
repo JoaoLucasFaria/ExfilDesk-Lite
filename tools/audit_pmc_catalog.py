@@ -131,17 +131,25 @@ def main():
     parser.add_argument('--all-traders-ll1', action='store_true')
     parser.add_argument('--trader', action='append', type=_ll_argument, default=[],
                         metavar='NAME=LL')
+    parser.add_argument('--cache-dir', type=Path, default=ROOT / 'cache',
+                        help='read-only input directory containing quest and supplemental snapshots')
+    parser.add_argument('--output', type=Path, default=ROOT / 'audit', help='report directory')
     args = parser.parse_args()
-    tasks = CacheManager(ROOT / 'cache').load_tasks(args.mode)
+    quests = args.cache_dir / f'tasks_{args.mode}.json'
+    tasks = CacheManager(args.cache_dir).load_tasks(args.mode)
     if not tasks:
-        parser.error(f'Missing cache/tasks_{args.mode}.json; open Quests in the app to create it')
-    enriched = load_requirements()
+        parser.error(f'Missing or invalid quest snapshot: {quests}. Pass --cache-dir with the input snapshots.')
+    supplement = args.cache_dir / 'pmc_requirements.json'
+    try:
+        enriched = load_requirements(supplement)
+    except (OSError, ValueError, TypeError, RecursionError) as error:
+        parser.error(f'Invalid supplemental snapshot: {supplement}. {error}')
     if not enriched:
-        parser.error('Missing supplemental snapshot; run python -m app.services.pmc_enriched')
+        parser.error(f'Missing supplemental snapshot: {supplement}. Pass --cache-dir with the input snapshots.')
     traders = {name: 1 for name in LOYALTY_TRADERS} if args.all_traders_ll1 else {}
     traders.update(args.trader)
     report = audit(tasks, enriched, args.faction, args.level, traders)
-    output = ROOT / 'audit'
+    output = args.output
     output.mkdir(parents=True, exist_ok=True)
     base = output / f'pmc_{args.mode}_audit'
     (base.with_suffix('.json')).write_text(

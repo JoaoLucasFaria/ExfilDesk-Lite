@@ -24,6 +24,63 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
+## Persistent profile and migration
+
+On Windows the application writes to `%LOCALAPPDATA%/TarkovWikiLite`.
+The live database and INI are in `profile/data` and `profile/config`.
+Existing portable progress backups stay in `backups`. Downloaded caches
+are written to `cache`. Bundled models and guides remain in the installation.
+The app can reuse selected public catalog snapshots from the earlier cache
+without changing the source. Larger downloads and guide images can be
+fetched again. The Sandbox writes its own cache and profile.
+
+Close older copies before updating. On the first launch from the earlier
+installation, the app reads `data/progress.db` and `config/preferences.ini`,
+including a committed WAL when present. It captures stable source bytes
+in a private staging area, verifies a SQLite backup and preserves it under
+`backups/legacy-profile-*`. Only a migrated and verified copy is published
+as the active profile. The old files remain available. Subsequent launches
+reuse the active profile, including when launching from a different
+extracted directory. If extracting to another folder before migrating,
+specify the earlier folder on the first launch:
+
+```powershell
+python main.py --legacy-profile "C:/Path/To/Earlier/TarkovWikiLite"
+```
+
+If two different profiles are found, the app asks before continuing.
+**Yes** keeps the persistent profile and saves an independent recovery copy
+of the older one. **Cancel** leaves both in place. To inspect a recovery
+copy without changing the live profile, run
+`python main.py --pmc-sandbox --legacy-profile "<recovery-folder>"`.
+Then export a portable package from Settings if you want to restore that
+progress deliberately. A restore replaces both modes.
+
+One running instance owns the user profile lock. Close that instance,
+including its Companion, before another launch. The lock uses process
+identity to recover after ordinary crashes. Close old versions as well
+because those versions do not honor the new lock or write to the new path.
+
+Portable packages preserve valid legacy preference values. If My PMC
+already displays a fallback or a clamped value for a malformed legacy
+setting, the backup saves that effective value and reports the affected
+keys. The INI and original migration archives preserve the raw values.
+Packages received from elsewhere still undergo strict validation.
+
+## First-run setup
+
+A new installation opens **Welcome, PMC.** Choose an optional profile name,
+faction and game mode to start at level 1. Update actual progress later in
+**My PMC**. **Import Existing Progress** accepts the same validated package
+as Settings and keeps the imported profile values. Setup can be closed and
+resumed. An initialized database or existing preferences protect an earlier
+installation from automatic setup.
+
+To preview the wizard without using your regular progress or preferences,
+run `python main.py --pmc-sandbox --onboarding`. The standard
+`--pmc-sandbox` launch still opens My PMC directly. Each CLI Sandbox session
+uses a fresh temporary profile and discards it on exit.
+
 ## In-Game Companion
 
 On Windows, run Tarkov in **Borderless**. Pin quests in Quests, select
@@ -135,8 +192,9 @@ quest to its predicted availability, subject to any availability override.
 PvP and PvE have separate histories.
 
 Progress, pinned quests, objectives and all preferences use temporary SQLite and
-INI files, including the Companion window. The app reuses its normal catalog
-caches. Close all app windows to discard the temporary profile on normal exit.
+INI files, including the Companion window. The app uses legacy installation
+catalog snapshots as read-only seeds when available. Close all app windows to
+discard the temporary profile and its own cache on normal exit.
 Launching the command again starts a blank profile. Run `python main.py` to open
 your regular profile.
 
@@ -318,12 +376,18 @@ reward application and ending routes during actual PvP and PvE runs.
 
 The [audit summary](audit/pmc_full_progression_audit.md) preserves the findings
 and the historical before/after comparison. Generate the current per-quest
-results and event traces from the local quest catalogs and supplemental
-requirements in `cache/`. Open Quests in each mode to cache its catalog and run
-`python -m app.services.pmc_enriched` if the supplemental snapshot is missing.
+results and event traces from a directory containing `tasks_regular.json`,
+`tasks_pve.json` and `pmc_requirements.json`. Pass the directory explicitly.
+For example, on Windows, **Download PMC Catalogs** in each mode can populate the
+AppData cache. The audit commands read those snapshots and write reports to a
+separate output directory. Use the same commands with a pinned snapshot
+directory for repeatable comparisons.
 
 ```powershell
-python -m tools.audit_pmc_full_progression --output "$env:TEMP/TarkovWikiLite-pmc-audit"
+$catalogs = Join-Path $env:LOCALAPPDATA 'TarkovWikiLite/cache'
+$report = Join-Path $env:TEMP 'TarkovWikiLite-pmc-audit'
+python -m tools.audit_pmc_full_progression --cache-dir "$catalogs" --output "$report"
+python -m tools.audit_pmc_catalog --mode regular --cache-dir "$catalogs" --output "$report"
 ```
 
 The generated JSON is optional audit output. The desktop app uses the rules in
@@ -346,3 +410,18 @@ It does not read game memory, inspect game processes, modify game files, automat
 Quest progress is entered manually by the user.
 
 Escape from Tarkov is a property of Battlestate Games. Third-party data and images remain subject to their respective licenses.
+
+## My PMC catalogs
+
+On an installation without catalog data, open **My PMC** and select **Download
+PMC Catalogs**. Confirm the download for the selected mode, then repeat in the
+other mode if needed. Downloaded data remains available offline. Without the
+supplement, recorded progress stays available and My PMC marks automatic
+availability estimates that need verification.
+
+A release can include a validated offline catalog bundle under
+`app/resources/pmc_catalogs/`. Release maintainers can run
+`python -m tools.prepare_pmc_catalog_bundle --help` to prepare the bundle from
+reviewed local snapshots. Include only snapshots cleared for redistribution.
+See the [release audit](docs/V1_0_RELEASE_AUDIT.md) for the inputs, provenance
+and remaining release checks.

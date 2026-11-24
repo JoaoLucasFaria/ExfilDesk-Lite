@@ -18,7 +18,7 @@ from app.models.pmc_trader_levels import LOYALTY_TRADERS
 from app.models.quest_status import (
     ACTIVE, COMPLETE, COMPLETED, FAILED, TRACKED_REQUIREMENT_STATUSES, status_matches,
 )
-from app.services.pmc_enriched import CACHE_FILE, load_requirements
+from app.services.pmc_enriched import load_requirements
 from app.services.traders import get_trader_name
 from tools.audit_pmc_counters import MODES, ROOT, inventory, load_catalog
 from tools.pmc_progression_simulator import (
@@ -314,19 +314,21 @@ def audit_mode(tasks, supplemental, mode, *, plan=DEFAULT_PLAN, policies=POLICIE
     }
 
 
-def build_report(*, plan=DEFAULT_PLAN, max_events=1400, reference=None):
-    supplemental = load_requirements()
-    modes = {mode: audit_mode(load_catalog(mode), supplemental, mode, plan=plan,
+def build_report(*, plan=DEFAULT_PLAN, max_events=1400, reference=None, cache_dir=ROOT / 'cache'):
+    supplement = cache_dir / 'pmc_requirements.json'
+    supplemental = load_requirements(supplement)
+    modes = {mode: audit_mode(load_catalog(mode, cache_dir), supplemental, mode, plan=plan,
                               max_events=max_events, reference=reference) for mode in MODES}
     by_mode = {mode: {row['id']: row for row in data['quests']} for mode, data in modes.items()}
     pvp, pve = (by_mode[mode] for mode in MODES)
     shared = pvp.keys() & pve.keys()
-    inputs = [ROOT / 'cache' / f'tasks_{mode}.json' for mode in MODES]
-    inputs.extend((CACHE_FILE, ROOT / 'app' / 'models' / 'pmc_group_counters.json'))
+    inputs = {f'cache/tasks_{mode}.json': cache_dir / f'tasks_{mode}.json' for mode in MODES}
+    inputs['cache/pmc_requirements.json'] = supplement
+    inputs['app/models/pmc_group_counters.json'] = ROOT / 'app' / 'models' / 'pmc_group_counters.json'
     return {
         'scope': 'Bounded simulation of the production evaluator, with no player storage access.',
-        'inputSha256': {path.relative_to(ROOT).as_posix(): sha256(path.read_bytes()).hexdigest()
-                        for path in inputs if path.is_file()},
+        'inputSha256': {name: sha256(path.read_bytes()).hexdigest()
+                        for name, path in inputs.items() if path.is_file()},
         'initialProfile': {'level': 1, 'tourStage': 0, 'traderLevels': dict.fromkeys(LOYALTY_TRADERS, 0) | INITIAL_LEVELS},
         'plan': [asdict(step) for step in plan],
         'policies': [asdict(policy) for policy in POLICIES],
@@ -546,6 +548,7 @@ def write_report(report, output=ROOT / 'audit'):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--cache-dir', type=Path, default=ROOT / 'cache', help='read-only input snapshot directory')
     parser.add_argument('--plan', type=Path, help='JSON list of controlled checkpoints')
     parser.add_argument('--max-events', default=1400, type=int, help='event limit for each scenario')
     parser.add_argument('--output', type=Path, default=ROOT / 'audit', help='report directory')
@@ -553,7 +556,11 @@ def main():
     plan = DEFAULT_PLAN
     if args.plan:
         plan = tuple(Checkpoint(**step) for step in json.loads(args.plan.read_text(encoding='utf-8')))
-    write_report(build_report(plan=plan, max_events=args.max_events), args.output)
+    try:
+        report = build_report(plan=plan, max_events=args.max_events, cache_dir=args.cache_dir)
+    except (FileNotFoundError, ValueError) as error:
+        parser.error(f'Could not load audit inputs from {args.cache_dir}. {error}')
+    write_report(report, args.output)
 
 
 if __name__ == '__main__':

@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MODES = ("regular", "pve")
 
 
-def load_catalog(mode):
-    path = ROOT / "cache" / f"tasks_{mode}.json"
+def load_catalog(mode, cache_dir=ROOT / "cache"):
+    path = cache_dir / f"tasks_{mode}.json"
     return json.loads(path.read_text(encoding="utf-8"))
 
 
