@@ -4,7 +4,9 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from app.models.pmc_item_inventory import ItemInventory, MAX_ITEM_COUNT
 from app.models.quest_status import COMPLETED, NOT_STARTED, STATUS_LABELS
+from app.services.item_recipe_catalog import _valid_id
 
 
 class ProgressManager:
@@ -79,6 +81,16 @@ class ProgressManager:
                         station_id TEXT NOT NULL,
                         level INTEGER NOT NULL CHECK(level >= 0),
                         PRIMARY KEY (mode, station_id)
+                    )
+                """)
+                connection.execute(f"""
+                    CREATE TABLE IF NOT EXISTS pmc_item_inventory (
+                        mode TEXT NOT NULL CHECK(mode IN ('regular', 'pve')),
+                        item_id TEXT NOT NULL,
+                        owned INTEGER NOT NULL CHECK(typeof(owned) = 'integer'
+                                                     AND owned BETWEEN 0 AND {MAX_ITEM_COUNT}),
+                        fir INTEGER CHECK(fir IS NULL OR (typeof(fir) = 'integer' AND fir BETWEEN 0 AND owned)),
+                        PRIMARY KEY (mode, item_id)
                     )
                 """)
 
@@ -252,6 +264,19 @@ class ProgressManager:
             for objective_id, progress in rows
         }
 
+    def get_all_quest_objective_progress(self, mode: str) -> dict[str, dict[str, int]]:
+        """Read recorded objective counts for one mode in a single query."""
+        if mode not in self.VALID_MODES:
+            raise ValueError("Invalid game mode.")
+        with closing(self._connect()) as connection:
+            rows = connection.execute("""
+                SELECT quest_id, objective_id, progress FROM objective_progress WHERE mode = ?
+            """, (mode,))
+            result = {}
+            for quest_id, objective_id, value in rows:
+                result.setdefault(quest_id, {})[objective_id] = int(value)
+        return result
+
     def get_hideout_levels(self, mode: str) -> dict[str, int]:
         """Read only the reported station levels for this game mode."""
         if mode not in self.VALID_MODES:
@@ -295,3 +320,32 @@ class ProgressManager:
                 VALUES (?, ?, 0)
                 ON CONFLICT(mode, station_id) DO NOTHING
             """, ((mode, station_id) for station_id in station_ids))
+
+    def get_item_inventory(self, mode: str) -> dict[str, ItemInventory]:
+        """Read recorded counts in one mode. Missing rows have unknown quantities."""
+        if mode not in self.VALID_MODES:
+            raise ValueError("Invalid game mode.")
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT item_id, owned, fir FROM pmc_item_inventory WHERE mode = ?", (mode,)
+            )
+            return {item_id: ItemInventory(owned, fir) for item_id, owned, fir in rows}
+
+    def set_item_inventory(self, mode: str, item_id: str, counts: ItemInventory | None) -> None:
+        """Set both counters atomically, or remove the record when counts is None."""
+        if mode not in self.VALID_MODES:
+            raise ValueError("Invalid game mode.")
+        if not _valid_id(item_id):
+            raise ValueError("Invalid item ID.")
+        if counts is not None and not isinstance(counts, ItemInventory):
+            raise ValueError("Invalid item counts.")
+        with closing(self._connect()) as connection, connection:
+            if counts is None:
+                connection.execute("DELETE FROM pmc_item_inventory WHERE mode = ? AND item_id = ?",
+                                   (mode, item_id.lower()))
+            else:
+                connection.execute("""
+                    INSERT INTO pmc_item_inventory (mode, item_id, owned, fir)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT (mode, item_id) DO UPDATE SET owned = excluded.owned, fir = excluded.fir
+                """, (mode, item_id.lower(), counts.owned, counts.fir))

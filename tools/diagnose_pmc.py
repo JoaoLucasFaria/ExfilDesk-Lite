@@ -8,7 +8,7 @@ from pathlib import Path
 from app.services.pmc_enriched import load_requirements
 from app.models.pmc_availability import evaluate_quests
 from app.services.cache_manager import CacheManager
-from app.services.progress_manager import ProgressManager
+from tools.pmc_profile_safety import completed_quest_ids
 
 
 def main():
@@ -32,21 +32,23 @@ def main():
         type=int,
         required=True,
     )
+    parser.add_argument("--snapshot", type=Path, help="Standalone profile database copy. Default: blank progress.")
 
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parents[1]
 
     cache = CacheManager(root / "cache")
-    progress = ProgressManager(root / "data" / "progress.db")
-
     tasks = cache.load_tasks(args.mode)
 
     if not tasks:
         print("Quest cache unavailable. Open Quests first.")
         return
 
-    completed = progress.get_completed_quest_ids(args.mode)
+    try:
+        completed = completed_quest_ids(args.mode, args.snapshot)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
 
     enriched = load_requirements()
 
@@ -74,6 +76,7 @@ def main():
     print(f"Mode: {args.mode}")
     print(f"Faction: {args.faction}")
     print(f"Level: {args.level}")
+    print("Progress: supplied snapshot" if args.snapshot else "Progress: blank profile")
     print(f"Quests evaluated: {len(evaluations)}")
 
     for state in (

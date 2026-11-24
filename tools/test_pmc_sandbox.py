@@ -26,6 +26,7 @@ def exercise_sandbox():
     from PySide6.QtWidgets import QApplication, QLabel
 
     import main
+    from app.models.pmc_item_inventory import ItemInventory
     from app.models.quest_status import ACTIVE, COMPLETED, FAILED, NOT_STARTED
     from app.services.progress_manager import ProgressManager, sqlite3
     from app.ui import companion_window, main_window, my_pmc_page
@@ -46,6 +47,8 @@ def exercise_sandbox():
         {"id": opener, "name": "Acquaintance", "trader": "Jaeger"},
         {
             "id": gated, "name": "First Aid", "trader": "Jaeger",
+            "objectives": [{"id": "give-medical", "type": "giveItem", "items": [ITEM],
+                            "count": 3, "foundInRaid": True}],
             "otherRequirements": [{
                 "type": "globalVariable", "variableId": "6a43a01ccc83aceedd35f09c",
                 "compareMethod": ">=", "value": 1,
@@ -78,6 +81,7 @@ def exercise_sandbox():
         progress = ProgressManager(database)
         progress.set_hideout_level("regular", WORKBENCH, 2)
         progress.set_completed("regular", opener, True)
+        progress.set_item_inventory("regular", ITEM, ItemInventory(99, 50))
         preferences.parent.mkdir()
         preferences.write_text("[pmc]\nregular\\level=42\n", encoding="utf-8")
         original = {p: p.read_bytes() for p in (database, preferences)}
@@ -269,6 +273,60 @@ def exercise_sandbox():
                     assert "SANDBOX" in companion.windowTitle()
                     assert any("Acquaintance" in label.text()
                                for label in companion.scroll.widget().findChildren(QLabel))
+                    window.progress.set_quest_status("regular", gated, ACTIVE)
+                    window.open_page("my_pmc")
+                    needed = pmc.needed_items
+                    pmc.sections.setCurrentWidget(needed)
+                    QApplication.processEvents()
+                    assert needed._selected_id == ITEM
+                    assert window.progress.get_item_inventory("regular") == {}
+                    assert "Remaining Unknown" in needed.details.toPlainText()
+                    needed.editor.owned.plus.click()
+                    needed.editor.fir.plus.click()
+                    assert window.progress.get_item_inventory("regular") == {ITEM: ItemInventory(1, 1)}
+                    companion._save_objective_progress("regular", gated, "give-medical", 1)
+                    QApplication.processEvents()
+                    assert "Remaining 2" in needed.details.toPlainText()
+                    window._save_objective_progress("regular", gated, "give-medical", 2)
+                    QApplication.processEvents()
+                    assert "Remaining 1" in needed.details.toPlainText()
+                    assert "Workbench" in needed.details.toPlainText()
+                    pmc.sections.setCurrentWidget(hideout)
+                    station(WORKBENCH)
+                    hideout.complete_button.click()
+                    pmc.sections.setCurrentWidget(needed)
+                    QApplication.processEvents()
+                    assert "Workbench" not in needed.details.toPlainText()
+                    assert window.progress.get_item_inventory("regular") == {ITEM: ItemInventory(1, 1)}
+                    pmc.sections.setCurrentIndex(0)
+                    QApplication.processEvents()
+                    overview = pmc.needed_overview
+                    assert overview.selected_id == ITEM and set(overview.preview) == {1, 2}
+                    preview_button, preview_counts = overview.preview[1][2][0]
+                    assert not preview_button.icon().isNull()
+                    assert "Need 1" in preview_counts.text() and "Owned 1" in preview_counts.text()
+                    assert "Missing 0" in preview_counts.text()
+                    overview.editor.owned.plus.click()
+                    assert window.progress.get_item_inventory("regular") == {ITEM: ItemInventory(2, 1)}
+                    overview.editor.owned.minus.click()
+                    overview.open_button.click()
+                    QApplication.processEvents()
+                    assert pmc.sections.currentWidget() is needed and needed._selected_id == ITEM
+                    assert needed.editor.owned.spin.value() == 1
+                    pmc.sections.setCurrentIndex(0)
+                    overview.list_button.click()
+                    QApplication.processEvents()
+                    assert needed.need_filter.currentText() == "P1 & P2"
+                    assert needed.sections[3].isHidden() and needed.sections[4].isHidden()
+                    needed.need_filter.setCurrentText("All Needs")
+                    window.mode.setCurrentIndex(window.mode.findData("pve"))
+                    QApplication.processEvents()
+                    assert needed.editor.owned.spin.text() == "Not recorded"
+                    needed.editor.owned.plus.click()
+                    assert window.progress.get_item_inventory("pve") == {ITEM: ItemInventory(1, None)}
+                    window.mode.setCurrentIndex(window.mode.findData("regular"))
+                    QApplication.processEvents()
+                    assert needed.editor.fir.spin.value() == 1
                     companion.close()
                     assert companion.settings.contains("companion/geometry")
                     assert all(path.read_bytes() == content for path, content in original.items())
@@ -288,6 +346,7 @@ def exercise_sandbox():
             patch.object(companion_window, "QSettings", GuardedSettings),
             patch.object(my_pmc_page, "load_requirements", return_value={row["id"]: {} for row in rows}),
             patch.object(main_window.TarkovApi, "get_json"),
+            patch.object(main_window.ItemThumbnails, "_download", side_effect=lambda url, callback: callback(None)),
             patch.object(sqlite3, "connect", side_effect=guarded_connect),
             patch.object(main, "TarkovWikiLite", side_effect=create_window),
         ):
@@ -301,4 +360,7 @@ def exercise_sandbox():
 
 if __name__ == "__main__" and sys.argv[1:] == ["--exercise-sandbox"]:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    exercise_sandbox()
+    from tools.pmc_profile_safety import isolated_sqlite
+
+    with isolated_sqlite():
+        exercise_sandbox()

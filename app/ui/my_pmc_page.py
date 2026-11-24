@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
 )
 
 from app.models.pmc_availability import evaluate_quests, QuestEvaluation
+from app.models.pmc_hideout import HideoutPlanner
+from app.models.pmc_needed_items import NeededItemsProfile, calculate_needed_items
 from app.models.pmc_progression import (
     estimated_unlock_depth, immediate_prerequisites,
 )
@@ -33,6 +35,8 @@ from app.models.pmc_visibility import (
 )
 from app.models.quest import name_of
 from app.ui.my_pmc_hideout_page import MyPMCHideoutPage
+from app.ui.my_pmc_needed_items_page import MyPMCNeededItemsPage
+from app.ui.pmc_needed_items_overview import NeededItemsOverview
 from app.services.pmc_enriched import load_requirements
 from app.services.traders import get_trader_name
 
@@ -47,10 +51,11 @@ TAB_NAMES = ("Available", "Upcoming", "Active", "Completed", "Failed")
 
 
 class MyPMCPage(QWidget):
-    """Five-section PMC progress workspace sharing the global game mode."""
+    """PMC progress workspace sharing the global game mode."""
 
     def __init__(self, progress, cache, global_mode_combo, on_progress_changed=None, *,
-                 settings: QSettings, hideout_catalog=None, hideout_item_names=None):
+                 settings: QSettings, hideout_catalog=None, hideout_item_names=None,
+                 needed_item_names=None, item_thumbnails=None, needed_short_names=None):
         super().__init__()
         self.progress = progress
         self.cache = cache
@@ -60,6 +65,13 @@ class MyPMCPage(QWidget):
         self.hideout = MyPMCHideoutPage(
             progress, hideout_catalog, hideout_item_names or (lambda ids: {}), quest_name=self._display_name,
         )
+        self._needed_tasks = []
+        self._needed_enriched = {}
+        self._needed_item_names = needed_item_names or dict
+        self.needed_items = MyPMCNeededItemsPage(
+            progress, self._build_needed_report, hideout_catalog, item_thumbnails, needed_short_names,
+        )
+        self.hideout.levels_changed.connect(self.invalidate_needed_items)
         self.tasks_by_id = {}
         self._quest_statuses = {}
         self._completed_ids = set()
@@ -124,6 +136,7 @@ class MyPMCPage(QWidget):
         self.sections.addTab(self._build_tasks(), "Tasks")
         self.sections.addTab(self._build_story(), "Story Quests")
         self.sections.addTab(self.hideout, "Hideout")
+        self.sections.addTab(self.needed_items, "Needed Items")
         self.sections.addTab(self._build_goals(), "Goals")
         root.addWidget(self.sections, 1)
         self.sections.currentChanged.connect(self._refresh_hideout)
@@ -239,30 +252,12 @@ class MyPMCPage(QWidget):
         next_body.addWidget(go_tasks)
         layout.addWidget(next_panel)
 
-        priority_panel, priority_body = self._panel("ITEM PRIORITIES — PLANNED")
-        line = QHBoxLayout()
-        for priority, label in (
-            ("P1", "Need Now"), ("P2", "Coming Soon"),
-            ("P3", "Plan Ahead"), ("P4", "Low Priority"),
-        ):
-            box = QFrame()
-            box.setStyleSheet(
-                "QFrame {background:#152025; border:1px solid #34494b; border-radius:6px;}"
-            )
-            inner = QVBoxLayout(box)
-            inner.setContentsMargins(7, 8, 7, 8)
-            first = QLabel(priority)
-            first.setStyleSheet("font-weight:bold;color:#bdd393;border:none;")
-            second = QLabel(label)
-            second.setStyleSheet("font-size:11px;color:#a4b0b2;border:none;")
-            inner.addWidget(first)
-            inner.addWidget(second)
-            line.addWidget(box, 1)
-        priority_body.addLayout(line)
-        priority_body.addWidget(self._muted(
-            "Item needs from Tasks, Hideout and Goals will be consolidated here in v0.8. "
-            "No placeholder item quantities are treated as real requirements."
-        ))
+        priority_panel, priority_body = self._panel("NEEDED ITEMS")
+        self.needed_overview = NeededItemsOverview(
+            self.needed_items, self._open_needed_item, self._open_needed_priorities,
+        )
+        self.needed_items.overview = self.needed_overview
+        priority_body.addWidget(self.needed_overview, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(priority_panel)
         layout.addStretch()
         return self._scroll_widget(container)
@@ -498,6 +493,45 @@ class MyPMCPage(QWidget):
         if self.sections.currentWidget() is self.hideout:
             self.hideout.show_profile(self._mode(), self._configured_traders(), self.level_spin.value())
 
+    def _open_needed_item(self, item_id):
+        self.sections.setCurrentWidget(self.needed_items)
+        self.needed_items.open_item(item_id)
+
+    def _open_needed_priorities(self):
+        self.sections.setCurrentWidget(self.needed_items)
+        self.needed_items.open_priorities()
+
+    def invalidate_needed_items(self, mode):
+        if mode == self._mode():
+            self.needed_items.invalidate()
+
+    def _build_needed_report(self):
+        mode = self._mode()
+        profile = NeededItemsProfile.from_progress(
+            self.progress, mode, level=self.level_spin.value(), faction=self.faction_combo.currentText(),
+            trader_levels=self._configured_traders(), story_flags=self._story_flags(),
+            tour_stage=self._tour_stage() if self.settings.contains(f"pmc/{mode}/tour_stage") else None,
+            level_recorded=self.settings.contains(f"pmc/{mode}/level"),
+        )
+        catalog = self.hideout.catalog
+        stations = catalog.stations(mode) if catalog is not None else []
+        names = self._needed_item_names()
+        report = calculate_needed_items(
+            profile, self._needed_tasks, hideout=HideoutPlanner(stations) if stations else None,
+            item_names=names, enriched_by_id=self._needed_enriched,
+            hideout_evidence=catalog.metadata(mode).get("source") if stations else None,
+        )
+        notices = []
+        if not self._needed_tasks:
+            notices.append("Quest cache unavailable. Open Quests to download it.")
+        elif not self._needed_enriched:
+            notices.append("Supplemental quest requirements are unavailable.")
+        if not stations:
+            state = catalog.status(mode) if catalog is not None else "empty"
+            notices.append("Loading Hideout catalog…" if state in {"loading", "refreshing"}
+                           else "Hideout catalog unavailable for this mode.")
+        return report, names, notices
+
     def _build_goals(self):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -697,6 +731,9 @@ class MyPMCPage(QWidget):
         self._refresh_hideout()
         mode = self._mode()
         tasks = self.cache.load_tasks(mode) or []
+        self._needed_tasks = tasks
+        self._needed_enriched = {}
+        self.needed_items.invalidate(mode)
         if not tasks:
             self._show_empty("Quest cache unavailable. Open Quests to download it.")
             return
@@ -708,6 +745,7 @@ class MyPMCPage(QWidget):
         if not enriched:
             self._show_empty("Supplemental cache missing. Run: python -m app.services.pmc_enriched")
             return
+        self._needed_enriched = enriched
         try:
             statuses = self.progress.get_quest_statuses(mode)
             evaluations = evaluate_quests(

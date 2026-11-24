@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from html import escape
 import sqlite3
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSplitter, QStyle, QTextBrowser,
     QVBoxLayout, QWidget,
@@ -37,6 +37,8 @@ def _duration(seconds):
 
 
 class MyPMCHideoutPage(QWidget):
+    levels_changed = Signal(str)
+
     def __init__(self, progress, catalog, item_names, quest_name=None):
         super().__init__()
         self.progress = progress
@@ -441,6 +443,7 @@ class MyPMCHideoutPage(QWidget):
             return
         self._reload()
         self.message.setText("Unbuilt stations initialized.")
+        self.levels_changed.emit(mode)
 
     def _complete_upgrade(self):
         mode, station_id = self.mode, self._selected()
@@ -480,3 +483,4 @@ class MyPMCHideoutPage(QWidget):
             return
         self._reload()
         self.message.setText("Station level saved.")
+        self.levels_changed.emit(self.mode)

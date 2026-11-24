@@ -13,6 +13,8 @@ class UpgradeReadiness:
 
     blocked: tuple[str, ...]
     verify: tuple[str, ...]
+    station_blockers: tuple[tuple[str, int], ...] = ()
+    other_blockers: tuple[str, ...] = ()
 
     @property
     def status(self) -> str:
@@ -125,6 +127,7 @@ class HideoutPlanner:
         """Evaluate recorded gates and surface data or profile values still to verify."""
         other = upgrade.get("other", {})
         blocked = []
+        station_blockers = []
         verify = list(upgrade.get("verify", ()))
         for material in upgrade["items"]:
             if material.get("found_in_raid") is None or material.get("attributes_to_verify"):
@@ -151,7 +154,9 @@ class HideoutPlanner:
                 verify.append(f"Verify {name} level {level} (current level unrecorded or invalid)")
             elif current < level:
                 blocked.append(f"Requires {name} level {level} (recorded level {current})")
+                station_blockers.append((station_id, level))
 
+        station_warning_count = len(blocked)
         trader_requirements = other.get("trader", [])
         if isinstance(trader_requirements, list):
             trader_requirements = [
@@ -198,4 +203,6 @@ class HideoutPlanner:
             elif not status_matches(quest_statuses.get(edge.quest_id, NOT_STARTED), edge.statuses):
                 blocked.append(f"Quest {edge.quest_id} requires {' or '.join(sorted(edge.statuses))}")
 
-        return UpgradeReadiness(tuple(dict.fromkeys(blocked)), tuple(dict.fromkeys(verify)))
+        return UpgradeReadiness(tuple(dict.fromkeys(blocked)), tuple(dict.fromkeys(verify)),
+                                tuple(dict.fromkeys(station_blockers)),
+                                tuple(dict.fromkeys(blocked[station_warning_count:])))

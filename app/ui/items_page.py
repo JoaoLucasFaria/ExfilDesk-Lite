@@ -66,12 +66,13 @@ class ItemsPage(QWidget):
         initial_mode: str = "regular",
         open_quest: Callable[[str, str], None] | None = None,
         parent: QWidget | None = None,
-        *, hideout_catalog: ItemHideoutRequirements | None = None,
+        *, hideout_catalog: ItemHideoutRequirements | None = None, item_thumbnails=None,
     ) -> None:
         super().__init__(parent)
 
         self.api = api
         self.cache = cache
+        self.thumbnails = item_thumbnails
         self.browser = ItemBrowser(
             api,
             cache_path=Path(__file__).resolve().parents[2]
@@ -1252,6 +1253,8 @@ class ItemsPage(QWidget):
                 self._image_cache.move_to_end(url)
                 while len(self._image_cache) > IMAGE_CACHE_SIZE:
                     self._image_cache.popitem(last=False)
+                if self.thumbnails is not None:
+                    self.thumbnails.remember_item(item_id, pixmap)
                 self.image_label.setPixmap(pixmap)
             finally:
                 reply.deleteLater()

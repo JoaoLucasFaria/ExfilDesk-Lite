@@ -22,6 +22,7 @@ from app.models.guide_catalog import get_quest_guide
 from app.services.guide_images import GuideImageCache
 from app.ui.guide_viewer import GuideDialog
 from app.services.item_hideout_requirements import ItemHideoutRequirements
+from app.services.item_thumbnails import ItemThumbnails
 from app.ui.items_page import ItemsPage
 from app.ui.my_pmc_page import MyPMCPage
 
@@ -200,12 +201,14 @@ class TarkovWikiLite(QMainWindow):
         self.stack.addWidget(self._create_home_page())
         self.stack.addWidget(self._create_quests_page())
 
+        item_thumbnails = ItemThumbnails(CACHE_DIR / "item_thumbnails", self.api.network, self)
         self.items_page = ItemsPage(
             api=self.api,
             cache=self.cache,
             initial_mode=self.mode.currentData(),
             open_quest=self.open_quest_from_items,
             hideout_catalog=ItemHideoutRequirements(self.api, CACHE_DIR),
+            item_thumbnails=item_thumbnails,
         )
         self.stack.addWidget(self.items_page)
 
@@ -224,6 +227,9 @@ class TarkovWikiLite(QMainWindow):
               on_progress_changed=self._refresh_progress_views,
               hideout_catalog=self.items_page.hideout_requirements,
               hideout_item_names=self._hideout_item_names,
+              needed_item_names=self._needed_item_names,
+              needed_short_names=self._needed_item_short_names,
+              item_thumbnails=item_thumbnails,
           )
         self.stack.addWidget(self.pmc_page)
 
@@ -331,6 +337,7 @@ class TarkovWikiLite(QMainWindow):
                 mode,
                 settings=self.settings,
             )
+            self.companion_window.objective_progress_changed.connect(self.pmc_page.invalidate_needed_items)
             if self.is_sandbox:
                 self.companion_window.setWindowTitle("Tarkov Wiki Lite - Companion [SANDBOX]")
 
@@ -1188,6 +1195,7 @@ class TarkovWikiLite(QMainWindow):
             )
 
         self.set_tasks(tasks)
+        self.pmc_page.refresh()
 
 
     def show_error(self, message: str) -> None:
@@ -1327,6 +1335,21 @@ class TarkovWikiLite(QMainWindow):
         if missing and index is not None:
             names.update({row["id"]: row["name"] for row in index.items if row["id"] in missing})
         return names
+
+    def _needed_item_names(self) -> dict[str, str]:
+        """Take names from the existing item lookup and compact Items index."""
+        index = self.items_page.browser.index
+        names = {row["id"]: row["name"] for row in index.items} if index is not None else {}
+        names.update(self.item_catalog.names)
+        return names
+
+    def _needed_item_short_names(self) -> dict[str, str]:
+        index = self.items_page.browser.index
+        return {row["id"]: row["shortName"] for row in index.items} if index is not None else {}
+
+    def _save_objective_progress(self, mode, quest_id, objective_id, value):
+        self.progress.set_objective_progress(mode, quest_id, objective_id, value)
+        self.pmc_page.invalidate_needed_items(mode)
 
     def _refresh_progress_views(self) -> None:
         self.refresh_home_pins()
@@ -1549,7 +1572,7 @@ class TarkovWikiLite(QMainWindow):
                     counter.valueChanged.connect(
                         lambda value, m=mode, q=quest_id,
                         o=objective_id:
-                        self.progress.set_objective_progress(
+                        self._save_objective_progress(
                             m, q, o, value
                         )
                     )
@@ -1571,7 +1594,7 @@ class TarkovWikiLite(QMainWindow):
                     checkbox.toggled.connect(
                         lambda checked, m=mode, q=quest_id,
                         o=objective_id:
-                        self.progress.set_objective_progress(
+                        self._save_objective_progress(
                             m, q, o, int(checked)
                         )
                     )

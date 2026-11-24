@@ -15,7 +15,7 @@ from app.models.quest_status import (
     TRACKED_REQUIREMENT_STATUSES, status_matches,
 )
 from app.models.pmc_trader_levels import evaluate_trader_gates, evaluate_issuer_access
-from app.models.pmc_story_gates import story_blockers, resolved_initial_dialogue, evaluate_tour_gate
+from app.models.pmc_story_gates import TOUR_GATES_BY_QUEST, story_blockers, resolved_initial_dialogue, evaluate_tour_gate
 from app.models.pmc_requirement_catalog import collect_trader_requirements, UNRESOLVED_START_REQUIREMENTS
 from app.models.pmc_group_gates import (
     count_group_completions, evaluate_other_gates, verified_producer_factions,
@@ -37,6 +37,10 @@ class QuestEvaluation:
     satisfied_alternatives: tuple[str, ...] = ()
     uncertainties: tuple[str, ...] = ()
     recorded_status: str = NOT_STARTED
+    non_prerequisite_blockers: tuple[str, ...] = ()
+    incompatible: bool = False
+    pending_pmc_level: int | None = None
+    pending_tour_stage: int | None = None
 
 
 def _status_blocker(edge: Requirement, recorded: str) -> str:
@@ -129,6 +133,7 @@ def evaluate_quests(
                 state = recorded_status if recorded_status != NOT_STARTED else 'faction_locked'
                 results[qid] = QuestEvaluation(
                     qid, name, state, (f'Requires {required_faction}',), recorded_status=recorded_status,
+                    incompatible=True,
                 )
                 continue
             if required_faction not in {'USEC', 'BEAR', 'ANY', 'ANY LOCATION', 'ALL', ''}:
@@ -148,6 +153,8 @@ def evaluate_quests(
         elif minimum > level:
             blockers.append(f'Requires level {int(minimum)}; current level {level}')
 
+        pending_pmc_level = minimum if type(minimum) is int and minimum > level else None
+        level_blockers = tuple(blockers) if pending_pmc_level is None else ()
         and_requirements, alternative_edges, parse_errors = read_prerequisite_groups(task, enriched)
         alternatives = tuple(edge.quest_id for edge in alternative_edges)
         unknown.extend(parse_errors)
@@ -206,6 +213,7 @@ def evaluate_quests(
             if any(edge.quest_id not in known for edge in alternative_edges):
                 unknown.append('An alternate prerequisite is missing from this mode')
 
+        prerequisite_blockers = len(blockers)
         if quest_statuses is None:
             conflicts, conflict_errors = read_failed_by(enriched, task)
             conflict_matches = {rid: COMPLETED for rid in conflicts if rid in completed}
@@ -238,6 +246,7 @@ def evaluate_quests(
         # schema. Apply only independently verified quest-ID relationships.
         blockers.extend(story_blockers(qid, story_flags))
         tour_blockers, tour_unknown = evaluate_tour_gate(qid, tour_stage)
+        pending_tour_stage = TOUR_GATES_BY_QUEST[qid][0] if tour_blockers else None
         blockers.extend(tour_blockers)
         unknown.extend(tour_unknown)
 
@@ -315,5 +324,12 @@ def evaluate_quests(
             satisfied_alternatives=satisfied_alternatives,
             uncertainties=tuple(dict.fromkeys(unknown)),
             recorded_status=recorded_status,
+            non_prerequisite_blockers=tuple(dict.fromkeys(
+                (*level_blockers, *(reason for reason in blockers[prerequisite_blockers:]
+                                    if reason not in tour_blockers))
+            )),
+            incompatible=bool(conflict_matches),
+            pending_pmc_level=pending_pmc_level,
+            pending_tour_stage=pending_tour_stage,
         )
     return results

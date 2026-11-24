@@ -165,6 +165,8 @@ class ResponsiveGuidePreview(ZoomView):
 class CompanionWindow(QWidget):
     """Display pinned quests in a separate desktop window."""
 
+    objective_progress_changed = Signal(str)
+
     def __init__(
         self,
         progress: ProgressManager,
@@ -523,7 +525,7 @@ class CompanionWindow(QWidget):
                         m=self.mode,
                         q=quest_id,
                         o=objective_id:
-                            self.progress.set_objective_progress(
+                            self._save_objective_progress(
                                 m, q, o, value
                             )
                     )
@@ -541,7 +543,7 @@ class CompanionWindow(QWidget):
                         m=self.mode,
                         q=quest_id,
                         o=objective_id:
-                            self.progress.set_objective_progress(
+                            self._save_objective_progress(
                                 m, q, o, int(checked)
                             )
                     )
@@ -550,6 +552,10 @@ class CompanionWindow(QWidget):
 
         parent_layout.addWidget(card)
 
+
+    def _save_objective_progress(self, mode, quest_id, objective_id, value):
+        self.progress.set_objective_progress(mode, quest_id, objective_id, value)
+        self.objective_progress_changed.emit(mode)
 
     def open_quest_gallery(self, task: dict, images: list) -> None:
         """Open all quest images without leaving Companion."""

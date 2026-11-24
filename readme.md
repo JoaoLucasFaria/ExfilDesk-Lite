@@ -50,6 +50,18 @@ completed quests, pins and objective progress are preserved. The migration
 requires SQLite 3.35 or later. Older app releases that query the previous
 database schema directly require a pre-upgrade backup.
 
+Run automated tests with SQLite confined to a fresh temporary directory.
+
+```powershell
+python -m tools.run_isolated_tests discover -s tools -p "test_pmc_*.py" -q
+python -m tools.run_isolated_tests discover -s tools -q
+```
+
+The PMC diagnostic commands use blank progress by default. Give either
+`tools.diagnose_pmc` or `tools.diagnose_pmc_special` a standalone offline
+database copy with `--snapshot` to include saved quest completions. Schema
+initialization runs only on a temporary copy of that input.
+
 ## My PMC Hideout Planner
 
 Open **My PMC > Hideout** and select a station by its icon or name. Drag the
@@ -87,6 +99,69 @@ local cache on demand. Station images are fetched from the catalog's published
 asset links as needed and stored only as 64 px thumbnails under
 `cache/hideout_icons/`. The app uses a Qt placeholder for unavailable images.
 The thumbnail files are local and stay out of the distribution.
+
+## My PMC Needed Items
+
+Open **My PMC > Needed Items**. Search by item name or ID and filter by source,
+FIR, known shortages, or needs that require verification. Each item has one card
+in its highest verified priority. The card shows that priority's quantity and
+the total known need. The resizable details pane splits quantities by priority
+and shows **Missing Now** separately from **Missing Total**. Expand an origin
+for its restrictions, alternatives, or pending gates. My PMC **Overview**
+previews P1 and P2 and shares the same counters.
+
+- **P1 — Keep Now** means a confirmed remaining delivery from an Active quest
+  or a next Hideout upgrade whose known prerequisites are met.
+- **P2 — Keep Soon** means a quest available to accept or a need with one
+  verified prerequisite milestone.
+- **P3 — Future Needs** means two or three verified prerequisite milestones.
+- **P4 — Long-Term Needs** means four or more verified prerequisite milestones.
+
+Quest distance counts distinct pending quest milestones along a verified
+route. Mandatory branches are combined, and an OR gate uses the smallest
+verified route discoverable for its alternatives. Recorded progress removes
+already satisfied conditions. Forecasts count pending completions and leave
+unrecorded Active-only or Failed-only gates for verification. Known PMC and
+Tour thresholds can also contribute to the distance when recorded. Hideout distance
+counts distinct published station upgrades, including dependencies on other stations. A single
+measurable profile change can count as a gate when the existing planner
+verifies that it satisfies the outstanding profile requirements. The two
+distances express prerequisites and carry no estimate of play time.
+
+Incomplete routes, unverified remaining quantities, item alternatives and
+exclusive paths stay in the collapsed **Needs Verification** section or in
+the conditional details of a ranked item. Use the verification reason filter
+to focus on a specific blocker. Objective context and reusable equipment have
+separate sections. Currency Requirements lists each currency separately,
+with links to its quest and construction sources. The known totals include
+verified consumable sources. FIR is a subset of that total.
+
+Use the **− / +** buttons or type a count and press Enter. **Owned** includes
+all units. **Found in Raid** records the subset with FIR status. Record zero
+explicitly to confirm an empty count. **Clear counts** returns the item to
+**Not recorded**. Lowering Owned adjusts a higher FIR count and shows a message.
+Use the **Recorded Counts** filter to edit saved counts for items whose needs
+have all been completed.
+
+Counts are manual and independent in PvP and PvE. Use
+`python main.py --pmc-sandbox` to try changes with a temporary profile. The
+tab shares the Items thumbnail cache and shows placeholders offline for items
+without cached images.
+
+The [item priority audit](audit/pmc_item_priority_audit.md) documents the
+synthetic profiles, coverage, and the replay of the Corrugated hose totals.
+
+### Known limitations
+
+- Some requirements remain conditional or lack sufficient evidence for a
+  priority. Those sources stay visible in the item details.
+- P4 measures progression distance only and gives no basis for deciding
+  whether an item is safe to sell.
+- Priorities and quantities still need broader validation through live raids
+  and progression in the game.
+- Owned and Found in Raid counts are recorded manually per game mode.
+- SQLite schema upgrades can change the database file hash while preserving
+  the recorded progress.
 
 ## My PMC progression audit
 
