@@ -44,12 +44,8 @@ def decode_item_pixmap(
         ):
             return None, "Image dimensions exceed safety limits"
 
-        reader.setScaledSize(
-            source.scaled(
-                QSize(target_size, target_size),
-                Qt.AspectRatioMode.KeepAspectRatio,
-            )
-        )
+        if max(width, height) > target_size:
+            reader.setScaledSize(source.scaled(QSize(target_size, target_size), Qt.AspectRatioMode.KeepAspectRatio))
         decoded = reader.read()
         if not decoded.isNull():
             return QPixmap.fromImage(decoded), None

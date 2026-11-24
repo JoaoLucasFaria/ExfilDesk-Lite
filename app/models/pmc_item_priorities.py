@@ -1,10 +1,11 @@
 """Classify individual item sources using verified progression routes."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.models.pmc_needed_items import CONSUMABLE_KINDS, ConsumableTotals, ItemNeed, consumable_totals
 from app.models.pmc_item_verification import VERIFICATION_LABELS, VerificationDiagnostics
+from app.models.pmc_main_goals import tracked_goal_hand_ins
 from app.models.pmc_special_rules import read_prerequisite_groups
 from app.models.pmc_trader_levels import configured_levels, trader_name
 from app.models.quest_status import ACTIVE, COMPLETE, COMPLETED, NOT_STARTED, status_matches
@@ -20,6 +21,8 @@ class PrioritizedNeed:
     reason: str
     distance: int | None = None
     verification: tuple[str, ...] = ()
+    base_priority: int | None = None
+    tracked_goals: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,10 @@ class ItemPriority:
     @property
     def verification_reasons(self):
         return frozenset(code for source in self.sources for code in source.verification)
+
+    @property
+    def tracked_goals(self):
+        return tuple(dict.fromkeys(name for source in self.sources for name in source.tracked_goals))
 
 
 @dataclass(frozen=True)
@@ -268,15 +275,49 @@ def _classify(need, report, quest_distances, hideout_distances, diagnostics):
             else _from_distance(need, distance, "Hideout prerequisite"))
 
 
-def prioritize_item_needs(report, *, project_profile_gates=True):
+def _goal_priority(entry, demands):
+    if not demands:
+        return entry
+    need = entry.need
+    key = (need.source.source_id, need.objective_id, need.item_id)
+    if (need.source.source_type != "quest" or need.kind != "handover"
+            or set(need.conditions) - {"quest_unlock_unverified"} or need.uncertainty or need.choices):
+        return entry
+    matched = [(name, item) for name, item in demands.get(key, ())
+               if item.required == need.required and item.found_in_raid is need.found_in_raid]
+    if not matched:
+        return entry
+    delivered = matched[0][1].recorded_delivered
+    remaining = need.remaining if delivered is None else need.required - delivered
+    if remaining is None:
+        return entry
+    if remaining == 0:
+        return None
+    if remaining != need.remaining:
+        entry = replace(entry, need=replace(need, remaining=remaining))
+    if entry.priority in (1, 2):
+        return entry
+    goals = tuple(dict.fromkeys(name for name, _ in matched))
+    return replace(entry, priority=2, base_priority=entry.priority, tracked_goals=goals,
+                   reason="P2 — Tracked Goal: " + ", ".join(goals))
+
+
+def prioritize_item_needs(report, *, project_profile_gates=True, goal_selection=None):
     """Return per-source priorities, then aggregate verified consumables per item."""
     quest_distances = _quest_routes(report, project_profile_gates=project_profile_gates)
     hideout_distances, readiness = _hideout_routes(report, quest_distances)
     diagnostics = VerificationDiagnostics(report, readiness)
     empty = consumable_totals(())
+    goal_demands = defaultdict(list)
+    for name, item in tracked_goal_hand_ins(report, goal_selection):
+        goal_demands[item.quest_id, item.objective_id, item.item_id].append((name, item))
     result = {}
     for item_id, needs in report.by_item.items():
-        sources = tuple(_classify(need, report, quest_distances, hideout_distances, diagnostics) for need in needs)
+        sources = tuple(source for need in needs if (source := _goal_priority(
+            _classify(need, report, quest_distances, hideout_distances, diagnostics), goal_demands,
+        )) is not None)
+        if not sources:
+            continue
         buckets = defaultdict(list)
         for source in sources:
             if source.priority is not None:
@@ -284,7 +325,8 @@ def prioritize_item_needs(report, *, project_profile_gates=True):
         priority = min(buckets, default=None)
         result[item_id] = ItemPriority(
             item_id, sources, priority,
-            min(source.distance for source in sources if source.priority == priority) if priority else None,
+            min((source.distance for source in sources if source.priority == priority
+                 and source.distance is not None), default=None),
             tuple(consumable_totals(buckets[p]) if p in buckets else empty for p in PRIORITIES),
             consumable_totals(need for bucket in buckets.values() for need in bucket) if priority else empty,
         )

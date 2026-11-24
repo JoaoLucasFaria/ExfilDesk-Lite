@@ -15,7 +15,7 @@ PRIORITY_NAMES = {
 }
 DESCRIPTIONS = {
     1: "Active deliveries and your next ready upgrades.",
-    2: "Available quests and needs one verified milestone away.",
+    2: "Available quests, needs one milestone away, and required items for tracked goals.",
     3: "Needs two or three verified milestones away.",
     4: "Needs four or more verified milestones away.",
     None: "Conditional or unconfirmed consumable requirements.",

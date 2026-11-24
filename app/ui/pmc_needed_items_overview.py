@@ -85,13 +85,16 @@ class NeededItemsOverview(QWidget):
                 if row is not None:
                     first = first or row.item_id
                     button.setText(row.short_name)
-                    button.setToolTip(row.name)
+                    goal_names = row.plan.tracked_goals if rank == 2 else ()
+                    button.setToolTip(row.name + ("\nTracked Goal: " + ", ".join(goal_names) if goal_names else ""))
                     counts = self.needed.inventory_for(row.item_id)
                     totals = row.plan.for_priority(rank)
                     need = totals.remaining.exact
                     result = item_shortage(counts, totals)
                     owned = f"{counts.owned:,}" if counts else "—"
                     text = f"Need {need:,}   ·   Owned {owned}"
+                    if goal_names:
+                        text += "   ·   Tracked Goal"
                     if result.state == "exact":
                         text += "   ·   Missing " + shortage_text(result)
                     label.setText(text)

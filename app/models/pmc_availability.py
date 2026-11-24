@@ -41,6 +41,8 @@ class QuestEvaluation:
     incompatible: bool = False
     pending_pmc_level: int | None = None
     pending_tour_stage: int | None = None
+    predicted_state: str = 'potentially_available'
+    has_known_blockers: bool = False
 
 
 def _status_blocker(edge: Requirement, recorded: str) -> str:
@@ -116,10 +118,6 @@ def evaluate_quests(
             enriched = {}
 
         recorded_status = statuses.get(qid, NOT_STARTED)
-        if recorded_status == COMPLETED:
-            results[qid] = QuestEvaluation(qid, name, COMPLETED, recorded_status=COMPLETED)
-            continue
-
         required_faction = task.get('factionName')
         if isinstance(required_faction, dict):
             required_faction = required_faction.get('name')
@@ -133,7 +131,7 @@ def evaluate_quests(
                 state = recorded_status if recorded_status != NOT_STARTED else 'faction_locked'
                 results[qid] = QuestEvaluation(
                     qid, name, state, (f'Requires {required_faction}',), recorded_status=recorded_status,
-                    incompatible=True,
+                    incompatible=True, predicted_state='faction_locked', has_known_blockers=True,
                 )
                 continue
             if required_faction not in {'USEC', 'BEAR', 'ANY', 'ANY LOCATION', 'ALL', ''}:
@@ -302,16 +300,15 @@ def evaluate_quests(
 
         # A completed rival branch may make the quest impossible, not merely
         # upcoming, so don't let a level gate hide that explicit uncertainty.
-        if recorded_status in (ACTIVE, FAILED):
-            state = recorded_status
-        elif conflict_matches:
-            state = 'needs_review'
+        if conflict_matches:
+            predicted_state = 'needs_review'
         elif blockers or missing:
-            state = 'upcoming'
+            predicted_state = 'upcoming'
         elif unknown:
-            state = 'needs_review'
+            predicted_state = 'needs_review'
         else:
-            state = 'potentially_available'
+            predicted_state = 'potentially_available'
+        state = predicted_state if recorded_status == NOT_STARTED else recorded_status
 
         results[qid] = QuestEvaluation(
             quest_id=qid,
@@ -331,5 +328,7 @@ def evaluate_quests(
             incompatible=bool(conflict_matches),
             pending_pmc_level=pending_pmc_level,
             pending_tour_stage=pending_tour_stage,
+            predicted_state=predicted_state,
+            has_known_blockers=bool(blockers or missing or conflict_matches),
         )
     return results

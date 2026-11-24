@@ -112,8 +112,8 @@ previews P1 and P2 and shares the same counters.
 
 - **P1 — Keep Now** means a confirmed remaining delivery from an Active quest
   or a next Hideout upgrade whose known prerequisites are met.
-- **P2 — Keep Soon** means a quest available to accept or a need with one
-  verified prerequisite milestone.
+- **P2 — Keep Soon** covers available quests, needs one verified milestone
+  away, and verified future deliveries for tracked Main Goals.
 - **P3 — Future Needs** means two or three verified prerequisite milestones.
 - **P4 — Long-Term Needs** means four or more verified prerequisite milestones.
 
@@ -162,6 +162,62 @@ synthetic profiles, coverage, and the replay of the Corrugated hose totals.
 - Owned and Found in Raid counts are recorded manually per game mode.
 - SQLite schema upgrades can change the database file hash while preserving
   the recorded progress.
+
+## My PMC Main Goals
+
+Open **My PMC → Main Goals** and use **Track Goal** on any of the three cards.
+Overview displays only the goals tracked in the active game mode. Select a
+card or its Overview link to see progress, prerequisites, hand-ins and
+source notes. A linked quest action opens the existing My PMC Tasks details
+for the current mode.
+
+- **Bigger Pockets** follows Ragman's five quests through Old Patterns. Select
+  **Expanded pockets obtained** to confirm the upgrade, or **Not recorded**
+  to clear that observation. Old Patterns Completed with unconfirmed pockets
+  shows **Verify**.
+- **Kappa Container** uses Collector Completed as the finish condition. The
+  expandable FIR gallery distinguishes recorded deliveries from Owned and FIR
+  counts. Click a card to open the image and item details. Enter Fence
+  reputation as shown in the game, or use **Clear** to remove it.
+- **Escape Tarkov** shows the ten documented chapters and four endings.
+  **Desired ending** records your target. Use **Confirm ending** to record
+  the outcome of the current campaign, and **Clear achieved ending** when
+  starting a new campaign or after a profile reset.
+
+Tracking and manual observations are saved in SQLite separately for PvP and
+PvE. Local catalogs supply quest and hand-in details offline. With no catalog,
+unavailable detail stays unknown and recorded outcomes still apply. Progress
+uses verified counts, with disputed requirements shown for review. See the
+[requirements audit](audit/pmc_main_goals_audit.md) and
+[evaluator audit](audit/pmc_main_goals_evaluation.md) for coverage.
+
+Tracking Kappa or Bigger Pockets can raise an identified Collector or Old
+Patterns delivery to P2. An active delivery retains its P1 rules. Open the item
+details to see the tracked goal, the future delivery, and any conditions that
+still need verification. Escape Tarkov's branching story costs remain
+conditional until a route's mandatory item requirements can be verified.
+
+Collector uses the shared Items thumbnail cache. The lightbox requests one
+larger image on demand and keeps a bounded local cache. Offline it can show
+the cached image or a thumbnail at its available size. Images are fetched at
+runtime and are subject to the game assets' rights. [Tarkov.dev API](https://tarkov.dev/api)
+
+**My PMC → Tasks** shows recorded quest status and predicted availability in
+the selected quest's details. Use **Mark Active**, **Mark Completed**,
+**Mark Failed**, or **Reset Status** as applicable. Recording Active or
+Completed against a known incompatible condition asks for confirmation.
+**Task Tracking** contains the availability overrides. **Open in Quests**
+opens the same quest and mode to edit individual objectives. Tasks previews
+saved counts and cached quest text. Complete descriptions depend on the local
+quest catalog and may be unavailable.
+
+Kappa requirements still under review include competing level thresholds,
+Postman Pat - Part 2, the PvE Chemical gate, and the Mechanic counter for
+Shooter Born in Heaven. Most Escape Tarkov chapter and ending-route gates
+need more evidence. Confirm expanded pockets, Fence reputation and achieved
+endings from the game. A tracked goal's P2 flags a future delivery to plan
+for. Immediate turn-ins follow the usual P1 rules. Verify uncertain unlocks,
+reward application and ending routes during actual PvP and PvE runs.
 
 ## My PMC progression audit
 

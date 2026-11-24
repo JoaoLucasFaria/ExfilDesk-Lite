@@ -2,6 +2,7 @@
 
 import sqlite3
 from contextlib import closing
+from math import isfinite
 from pathlib import Path
 
 from app.models.pmc_item_inventory import ItemInventory, MAX_ITEM_COUNT
@@ -91,6 +92,22 @@ class ProgressManager:
                                                      AND owned BETWEEN 0 AND {MAX_ITEM_COUNT}),
                         fir INTEGER CHECK(fir IS NULL OR (typeof(fir) = 'integer' AND fir BETWEEN 0 AND owned)),
                         PRIMARY KEY (mode, item_id)
+                    )
+                """)
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS pmc_tracked_goals (
+                        mode TEXT NOT NULL CHECK(mode IN ('regular', 'pve')),
+                        goal_id TEXT NOT NULL,
+                        PRIMARY KEY (mode, goal_id)
+                    )
+                """)
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS pmc_goal_observations (
+                        mode TEXT PRIMARY KEY NOT NULL CHECK(mode IN ('regular', 'pve')),
+                        expanded_pockets INTEGER CHECK(expanded_pockets IN (0, 1)),
+                        fence_reputation REAL,
+                        target_ending TEXT CHECK(target_ending IN ('survivor', 'savior', 'debtor', 'fallen')),
+                        achieved_ending TEXT CHECK(achieved_ending IN ('survivor', 'savior', 'debtor', 'fallen'))
                     )
                 """)
 
@@ -349,3 +366,66 @@ class ProgressManager:
                     VALUES (?, ?, ?, ?)
                     ON CONFLICT (mode, item_id) DO UPDATE SET owned = excluded.owned, fir = excluded.fir
                 """, (mode, item_id.lower(), counts.owned, counts.fir))
+
+    def get_main_goals_selection(self, mode: str):
+        """Read tracked goals and explicit observations from one mode."""
+        from app.models.pmc_main_goals import (
+            MAIN_GOAL_IDS, CampaignObservations, MainGoalsObservations, MainGoalsSelection,
+        )
+
+        if mode not in self.VALID_MODES:
+            raise ValueError("Invalid game mode.")
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN")
+            tracked = frozenset(goal_id for (goal_id,) in connection.execute(
+                "SELECT goal_id FROM pmc_tracked_goals WHERE mode = ?", (mode,),
+            ) if goal_id in MAIN_GOAL_IDS)
+            stored = connection.execute("""
+                SELECT expanded_pockets, fence_reputation, target_ending, achieved_ending
+                FROM pmc_goal_observations WHERE mode = ?
+            """, (mode,)).fetchone()
+        pockets, reputation, target, achieved = stored or (None, None, None, None)
+        return MainGoalsSelection(tracked, MainGoalsObservations(
+            mode, None if pockets is None else bool(pockets), reputation,
+            CampaignObservations(target_ending=target, achieved_ending=achieved),
+        ))
+
+    def set_main_goal_tracked(self, mode: str, goal_id: str, tracked: bool) -> None:
+        from app.models.pmc_main_goals import MAIN_GOAL_IDS
+
+        if mode not in self.VALID_MODES or goal_id not in MAIN_GOAL_IDS or type(tracked) is not bool:
+            raise ValueError("Invalid Main Goal selection.")
+        with closing(self._connect()) as connection, connection:
+            if tracked:
+                connection.execute("""
+                    INSERT INTO pmc_tracked_goals (mode, goal_id) VALUES (?, ?)
+                    ON CONFLICT(mode, goal_id) DO NOTHING
+                """, (mode, goal_id))
+            else:
+                connection.execute("DELETE FROM pmc_tracked_goals WHERE mode = ? AND goal_id = ?", (mode, goal_id))
+
+    def set_main_goal_observation(self, mode: str, field: str, value) -> None:
+        """Edit one manual fact, preserving all the other observations."""
+        from app.models.pmc_main_goals import ENDING_IDS
+
+        if mode not in self.VALID_MODES:
+            raise ValueError("Invalid game mode.")
+        if field == "expanded_pockets":
+            valid = value is None or type(value) is bool
+        elif field == "fence_reputation":
+            valid = value is None or (type(value) in (int, float) and isfinite(value))
+        elif field in ("target_ending", "achieved_ending"):
+            valid = value is None or value in ENDING_IDS
+        else:
+            raise ValueError("Unknown Main Goal observation.")
+        if not valid:
+            raise ValueError("Invalid Main Goal observation.")
+        # The column name is selected above from the fixed schema.
+        with closing(self._connect()) as connection, connection:
+            if value is None:
+                connection.execute(f"UPDATE pmc_goal_observations SET {field} = NULL WHERE mode = ?", (mode,))
+            else:
+                connection.execute(f"""
+                    INSERT INTO pmc_goal_observations (mode, {field}) VALUES (?, ?)
+                    ON CONFLICT(mode) DO UPDATE SET {field} = excluded.{field}
+                """, (mode, value))

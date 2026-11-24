@@ -18,6 +18,7 @@ from app.services.cache_manager import CacheManager
 from app.services.progress_manager import ProgressManager
 from app.ui.companion_window import CompanionWindow
 from app.services.item_catalog import ItemCatalog
+from app.models.quest_status import STATUS_LABELS
 from app.models.guide_catalog import get_quest_guide
 from app.services.guide_images import GuideImageCache
 from app.ui.guide_viewer import GuideDialog
@@ -941,6 +942,8 @@ class TarkovWikiLite(QMainWindow):
 
         actions.addWidget(self.pin_button)
         actions.addWidget(self.completed_button)
+        self.quest_recorded_status = QLabel()
+        actions.addWidget(self.quest_recorded_status)
 
         details_layout.addLayout(actions)
 
@@ -1280,6 +1283,10 @@ class TarkovWikiLite(QMainWindow):
         else:
             state = {"pinned": False, "completed": False}
     
+        self.quest_recorded_status.setText(
+            f"Recorded Status | {STATUS_LABELS[state['status']]}" if valid else ""
+        )
+
         # Block signals while updating the interface
         for button, checked in (
             (self.pin_button, state["pinned"]),
@@ -1352,6 +1359,7 @@ class TarkovWikiLite(QMainWindow):
         self.pmc_page.invalidate_needed_items(mode)
 
     def _refresh_progress_views(self) -> None:
+        self.pmc_page.refresh()
         self.refresh_home_pins()
         self.update_quest_actions()
         companion = getattr(self, "companion_window", None)
@@ -1382,7 +1390,6 @@ class TarkovWikiLite(QMainWindow):
         )
 
         self._refresh_progress_views()
-        self.pmc_page.refresh()
     
 
     def render_dependencies_html(self, task: dict) -> str:

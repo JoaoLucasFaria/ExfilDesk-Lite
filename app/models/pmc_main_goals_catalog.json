@@ -1,0 +1,91 @@
+{
+  "audited_on": "2026-11-24",
+  "sources": {
+    "audit": "audit/pmc_main_goals_audit.md",
+    "quests": "Same-mode quest catalog and My PMC evaluator",
+    "profile": "Same-mode recorded My PMC progress",
+    "manual": "Same-mode player observation",
+    "collector": "https://tarkov.aquapado.com/guide/en/quest/collector/",
+    "regular": "https://tarkovtracker.org/api/tarkov/tasks-core?gameMode=regular",
+    "pve": "https://tarkovtracker.org/api/tarkov/tasks-core?gameMode=pve",
+    "pockets": "https://store.steampowered.com/app/4090980",
+    "chapters": "https://szepiz.github.io/tarkov-quest-data/api/maps.json",
+    "endings": "https://tarkov.aquapado.com/guide/en/story/the-ticket/"
+  },
+  "bigger_pockets": {
+    "name": "Bigger Pockets",
+    "description": "Obtain expanded PMC pockets.",
+    "quests": {
+      "6663149cfd5ca9577902e037": "The Invisible Hand",
+      "6663149f1d3ec95634095e75": "Circulate",
+      "666314a1920800278d0f6746": "Special Offer",
+      "666314a31cd52e3d040a2e76": "Combat Proven",
+      "666314a50aa5c7436c00908a": "Old Patterns"
+    },
+    "turn_in": {
+      "quest_id": "666314a50aa5c7436c00908a",
+      "item_id": "59faff1d86f7746c51718c9c",
+      "description": "Hand over the item: Physical Bitcoin",
+      "count": 15,
+      "found_in_raid": false
+    }
+  },
+  "kappa_container": {
+    "name": "Kappa Container",
+    "description": "Earn Fence's Secure container Kappa reward through Collector.",
+    "quest_id": "5c51aac186f77432ea65c552",
+    "fence_reputation": 3.0,
+    "loyalty": {
+      "Prapor": 4,
+      "Therapist": 4,
+      "Skier": 4,
+      "Peacekeeper": 4,
+      "Mechanic": 4,
+      "Ragman": 4,
+      "Jaeger": 4
+    },
+    "audited_hand_ins": 44,
+    "level_candidates": [40, 42],
+    "shared_quests": {
+      "5c0bde0986f77479cf22c2f8": "Shooter Born in Heaven",
+      "5ae4497b86f7744cf402ed00": "Sew it Good - Part 2",
+      "5bc480a686f7741af0342e29": "The Tarkov Shooter - Part 4"
+    },
+    "regular_quests": {
+      "597a0e5786f77426d66c0636": "Chemical - Part 3"
+    },
+    "pve_chemical": {
+      "quest_id": "597a0f5686f774273b74f676",
+      "name": "Chemical - Part 4",
+      "accepted_statuses": ["complete", "failed"],
+      "detail": "TarkovTracker 1.187 accepts Completed or Failed. The local PvE catalog instead lists Chemical - Part 3 Completed."
+    },
+    "postman_pat": {
+      "quest_id": "596760e186f7741e11214d58",
+      "name": "Postman Pat - Part 2",
+      "detail": "The local catalog requires this quest. TarkovTracker 1.187 omits it in both modes."
+    }
+  },
+  "escape_tarkov": {
+    "name": "Escape Tarkov",
+    "description": "Complete The Ticket and reach one of the campaign endings.",
+    "chapters": [
+      {"id": "tour", "name": "Tour", "quest_id": "68cbd33676fe74b1e80bfd91"},
+      {"id": "falling-skies", "name": "Falling Skies", "quest_id": "68cbcdc4c964ab83cc0c928e", "requires": "tour"},
+      {"id": "the-ticket", "name": "The Ticket", "quest_id": "68da33fe00868edcb6025ac4", "requires": "falling-skies"},
+      {"id": "batya", "name": "Batya", "quest_id": "68da36cf7cff54fc6109874a"},
+      {"id": "the-unheard", "name": "The Unheard", "quest_id": "6900927ab7d28358f80b9421"},
+      {"id": "blue-fire", "name": "Blue Fire", "quest_id": "68e784b7fa3f1fa3770094ba"},
+      {"id": "they-are-already-here", "name": "They Are Already Here", "quest_id": "6903d779fdfc4078740a4bd0"},
+      {"id": "accidental-witness", "name": "Accidental Witness", "quest_id": "69052e18e680c2d3e3034d3a"},
+      {"id": "the-labyrinth", "name": "The Labyrinth", "quest_id": "68e3a35002661eb2d30ce387"},
+      {"id": "boreas", "name": "Boreas", "quest_id": "69d38381cea4b428690ea1d9"}
+    ],
+    "endings": [
+      {"id": "survivor", "name": "Survivor", "kerman_offer": "refused", "detail": "Confirm the Prapor Terminal route and the terms shown in game."},
+      {"id": "savior", "name": "Savior", "kerman_offer": "accepted", "detail": "Confirm the full evidence route, Fence assignments and BTR standing in game."},
+      {"id": "debtor", "name": "Debtor", "kerman_offer": "accepted", "detail": "Confirm the partial evidence branch and Lightkeeper access in game."},
+      {"id": "fallen", "name": "Fallen", "kerman_offer": "accepted", "detail": "Confirm the evidence refusal or fallback and the Prapor Terminal route in game."}
+    ]
+  }
+}

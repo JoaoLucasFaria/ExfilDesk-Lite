@@ -14,7 +14,7 @@ from app.models.pmc_item_inventory import item_shortage
 from app.models.pmc_item_currency import CURRENCY_CODES
 from app.models.pmc_item_priorities import ItemPriority, PRIORITIES, prioritize_item_needs
 from app.models.pmc_item_verification import CONTEXT_REASONS, VERIFICATION_LABELS, primary_reason
-from app.models.pmc_needed_items import CONSUMABLE_KINDS
+from app.models.pmc_needed_items import CONSUMABLE_KINDS, consumable_totals
 from app.ui.pmc_item_counts import ItemCountsEditor
 from app.ui.pmc_priority_grid import CurrencySection, PRIORITY_NAMES, PrioritySection
 
@@ -275,6 +275,7 @@ class MyPMCNeededItemsPage(QWidget):
         try:
             report, names, notices = self.build_report()
             inventory = self.progress.get_item_inventory(self.mode)
+            goals = self.progress.get_main_goals_selection(self.mode)
         except (sqlite3.Error, OSError, ValueError):
             self._report = None
             self.rows = {}
@@ -285,7 +286,7 @@ class MyPMCNeededItemsPage(QWidget):
             self._report = report
             self.inventory = inventory
             self._info = " ".join(notices)
-            plans = prioritize_item_needs(report)
+            plans = prioritize_item_needs(report, goal_selection=goals)
             short_names = self.short_names()
             self.rows = {}
             for item_id in plans.keys() | inventory.keys():
@@ -304,7 +305,8 @@ class MyPMCNeededItemsPage(QWidget):
         shortage = item_shortage(counts, plan.for_priority(rank)) if rank and plan else None
         missing = bool(shortage and shortage.state == "exact" and shortage.units)
         fir = plan.for_priority(plan.priority).remaining_fir.minimum if plan and plan.priority else row.fir_required
-        return (not missing, not fir, plan.distance if plan and plan.distance is not None else 999,
+        goal_preview = bool(overview and rank == 2 and plan.tracked_goals)
+        return (not goal_preview, not missing, not fir, plan.distance if plan and plan.distance is not None else 999,
                 row.name.casefold(), row.item_id)
 
     def _change_filter(self, *_):
@@ -451,7 +453,10 @@ class MyPMCNeededItemsPage(QWidget):
             label = PRIORITY_NAMES[row.section] if row.section in CONTEXT_REASONS else PRIORITY_NAMES[plan.priority]
             code = CURRENCY_CODES.get(row.item_id, "")
             self.priority_title.setText(f"{label} · {code}" if code else label)
-            self.priority_reason.setText(first.reason)
+            reason = first.reason
+            if plan.tracked_goals and plan.priority == 2:
+                reason = "P2 — Tracked Goal: " + ", ".join(plan.tracked_goals)
+            self.priority_reason.setText(reason)
         if row:
             self.detail_icon.setPixmap(self.item_icon(row.item_id).pixmap(QSize(48, 48)))
         self._render_details(row)
@@ -478,6 +483,14 @@ class MyPMCNeededItemsPage(QWidget):
             verified = plan.priority is not None
             counts = self.inventory_for(row.item_id)
             now, soon, future, long_term = plan.totals
+            tracked = tuple(source for source in plan.sources if source.tracked_goals)
+            if tracked:
+                def horizon(rank):
+                    return consumable_totals(source.need for source in plan.sources
+                                             if (source.base_priority if source.tracked_goals else source.priority) == rank)
+
+                soon, future, long_term = (horizon(rank) for rank in (2, 3, 4))
+            goal_later = consumable_totals(source.need for source in tracked if source.base_priority is None)
             neutral = [source.need for source in plan.sources
                        if source.priority is None and source.need.kind in CONSUMABLE_KINDS]
             conditional_now = any(need.is_current for need in neutral)
@@ -487,7 +500,9 @@ class MyPMCNeededItemsPage(QWidget):
                 ("Needed Now", _amount(now) if verified and not (conditional_now and not now.remaining.exact)
                  else "Verify" if conditional_now else "—"),
                 ("Needed Soon", _amount(soon) if verified else "—"),
-                ("Needed Later", _amount(future) + " P3 · " + _amount(long_term) + " P4" if verified else "—"),
+                ("Needed Later", (_amount(future) + " P3 · " + _amount(long_term) + " P4"
+                                 + (f" · {_amount(goal_later)} goal-only" if goal_later.remaining.minimum else ""))
+                 if verified else "—"),
                 ("Total Known Need", _amount(plan.known) if verified else "Verify" if neutral else "—"),
                 ("Missing Now", missing_now), ("Missing Total", missing_total),
             )
@@ -495,6 +510,8 @@ class MyPMCNeededItemsPage(QWidget):
             if neutral:
                 entries.append("<p>Conditional sources are separate from the known totals.</p>")
             def source_group(entry):
+                if entry.tracked_goals:
+                    return "Tracked Goals · Future"
                 if entry.priority == 1:
                     return "Active Quests" if entry.need.source.source_type == "quest" else "Ready Upgrades"
                 if entry.priority == 2:
@@ -508,7 +525,7 @@ class MyPMCNeededItemsPage(QWidget):
             grouped = {}
             for index, entry in enumerate(plan.sources):
                 grouped.setdefault(source_group(entry), []).append(self._source_line(entry, index))
-            for title in ("Active Quests", "Ready Upgrades", "Needed Soon", "Future Needs",
+            for title in ("Active Quests", "Ready Upgrades", "Needed Soon", "Tracked Goals · Future", "Future Needs",
                           "Conditional / Verify", "Objective Context", "Reusable Equipment"):
                 lines = grouped.get(title, ())
                 if lines:
@@ -533,6 +550,8 @@ class MyPMCNeededItemsPage(QWidget):
         if need.found_in_raid is True:
             quantity += " FIR"
         label = (" · Reusable" if kind.endswith(" · Reusable") else "")
+        if entry.tracked_goals:
+            label += " · " + escape(entry.reason)
         if entry.priority in (3, 4):
             label += f" · P{entry.priority}"
         line = f'<p style="margin-top:3px;margin-bottom:4px"><b>{escape(name)}</b> · {state}{quantity}{label}'

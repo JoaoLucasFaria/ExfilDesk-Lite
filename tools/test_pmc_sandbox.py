@@ -23,10 +23,12 @@ def exercise_sandbox():
     from unittest.mock import patch
 
     from PySide6.QtCore import QSettings, QTimer
-    from PySide6.QtWidgets import QApplication, QLabel
+    from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QTreeWidgetItemIterator
 
     import main
     from app.models.pmc_item_inventory import ItemInventory
+    from app.models.pmc_main_goals import GoalState, MainGoalsEvaluator, MainGoalsObservations
+    from app.models.pmc_needed_items import NeededItemsProfile
     from app.models.quest_status import ACTIVE, COMPLETED, FAILED, NOT_STARTED
     from app.services.progress_manager import ProgressManager, sqlite3
     from app.ui import companion_window, main_window, my_pmc_page
@@ -37,7 +39,10 @@ def exercise_sandbox():
     gated = "5d25e46e86f77409453bce7c"
     chemical = "597a0f5686f774273b74f676"
     big_customer = "597a171586f77405ba6887d3"
+    old_patterns = "666314a50aa5c7436c00908a"
+    collector = "5c51aac186f77432ea65c552"
     rows = [
+        {"id": collector, "name": "Collector", "trader": "Fence"},
         {"id": chemical, "name": "Chemical - Part 4", "trader": "Skier"},
         {
             "id": big_customer, "name": "Big Customer", "trader": "Prapor",
@@ -45,6 +50,10 @@ def exercise_sandbox():
             "failConditions": [{"type": "taskStatus", "task": chemical, "status": ["complete"]}],
         },
         {"id": opener, "name": "Acquaintance", "trader": "Jaeger"},
+        {"id": old_patterns, "name": "Old Patterns", "trader": "Ragman",
+         "description": "Published Ragman description.",
+         "objectives": [{"id": "bitcoin", "description": "Hand over Physical Bitcoin.", "type": "giveItem",
+                         "items": ["59faff1d86f7746c51718c9c"], "count": 15, "foundInRaid": False}]},
         {
             "id": gated, "name": "First Aid", "trader": "Jaeger",
             "objectives": [{"id": "give-medical", "type": "giveItem", "items": [ITEM],
@@ -63,7 +72,7 @@ def exercise_sandbox():
         cache = production / "cache"
         cache.mkdir()
         for mode in ("regular", "pve"):
-            (cache / f"tasks_{mode}.json").write_text(json.dumps(rows), encoding="utf-8")
+            (cache / f"tasks_{mode}.json").write_text(json.dumps(rows if mode == "regular" else rows[1:]), encoding="utf-8")
         class FixtureApi:
             def get_json(self, url, callback):
                 if url.endswith("_en"):
@@ -133,16 +142,33 @@ def exercise_sandbox():
                         pmc._focus_quest(qid)
                         button = pmc.status_buttons[status]
                         assert button.isEnabled()
-                        button.click()
+                        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+                            button.click()
                         assert window.progress.get_state("regular", qid)["status"] == status
+                        assert button.isHidden()
                         assert pmc.tabs.currentWidget() is pmc._tables[pmc._lane(pmc.evaluations[qid])]
 
                     pmc._focus_quest(gated)
                     pmc.force_available_button.click()
                     assert pmc._lane(pmc.evaluations[gated]) == "Available"
                     assert window.progress.get_quest_statuses("regular") == {}
+                    assert pmc.task_tracking_controls.isHidden()
+                    assert not pmc.status_buttons[ACTIVE].isHidden()
+                    assert "Blocked" in pmc.quest_status_summary.text()
+                    with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel) as confirm:
+                        pmc.status_buttons[ACTIVE].click()
+                        confirm.assert_called_once()
+                    assert window.progress.get_quest_statuses("regular") == {}
                     mark(gated, ACTIVE)
                     assert pmc._lane(pmc.evaluations[gated]) == "Active"
+                    assert "differs" in pmc.quest_status_summary.text()
+                    reopened = ProgressManager(root / "data" / "progress.db")
+                    assert reopened.get_state("regular", gated)["status"] == ACTIVE
+                    assert reopened.get_state("pve", gated)["status"] == NOT_STARTED
+                    pmc.open_quests_button.click()
+                    assert window.quest_recorded_status.text() == "Recorded Status | Active"
+                    assert not window.completed_button.isChecked()
+                    window.open_page("my_pmc")
                     mark(gated, NOT_STARTED)
                     assert pmc._lane(pmc.evaluations[gated]) == "Available"
                     pmc.force_unavailable_button.click()
@@ -175,9 +201,29 @@ def exercise_sandbox():
                     assert pmc._lane(pmc.evaluations[gated]) == "Upcoming"
                     mark(opener, COMPLETED)
                     assert pmc._lane(pmc.evaluations[gated]) == "Available"
+                    window._save_objective_progress("regular", gated, "give-medical", 2)
+                    pmc._focus_quest(gated)
+                    assert "Recorded progress: 2" in pmc.details.toPlainText()
+                    assert pmc.details.isReadOnly()
                     mark(gated, COMPLETED)
                     assert pmc._lane(pmc.evaluations[gated]) == "Completed"
+                    assert pmc.count_labels["completed"].text() == "2"
+                    assert not any(need.objective_id == "give-medical"
+                                   for need in pmc._build_needed_report()[0].for_item(ITEM).sources)
+                    pmc.open_quests_button.click()
+                    assert window.completed_button.isChecked()
+                    assert window.quest_recorded_status.text() == "Recorded Status | Completed"
+                    reopened = ProgressManager(root / "data" / "progress.db")
+                    assert reopened.get_state("regular", gated)["status"] == COMPLETED
+                    assert reopened.get_state("pve", gated)["status"] == NOT_STARTED
+                    window.open_page("my_pmc")
+                    mark(gated, ACTIVE)
+                    assert window.progress.get_quest_objective_progress("regular", gated) == {"give-medical": 2}
+                    assert any(need.objective_id == "give-medical"
+                               for need in pmc._build_needed_report()[0].for_item(ITEM).sources)
                     mark(gated, NOT_STARTED)
+                    assert window.progress.get_quest_objective_progress("regular", gated) == {"give-medical": 2}
+                    window._save_objective_progress("regular", gated, "give-medical", 0)
                     assert pmc._lane(pmc.evaluations[gated]) == "Available"
                     window.mode.setCurrentIndex(window.mode.findData("pve"))
                     assert not pmc.boreas_c1_checkbox.isChecked()
@@ -258,6 +304,7 @@ def exercise_sandbox():
                     window.open_pinned_quest(opener)
                     assert window.get_selected_quest()["id"] == opener
                     assert window.completed_button.isChecked()
+                    assert pmc._lane(pmc.evaluations[opener]) == "Completed"
                     window.completed_button.click()
                     assert window.progress.get_state("regular", opener)["status"] == NOT_STARTED
                     assert pmc._lane(pmc.evaluations[gated]) == "Upcoming"
@@ -280,7 +327,7 @@ def exercise_sandbox():
                     QApplication.processEvents()
                     assert needed._selected_id == ITEM
                     assert window.progress.get_item_inventory("regular") == {}
-                    assert "Remaining Unknown" in needed.details.toPlainText()
+                    assert "Remaining 3" in needed.details.toPlainText()
                     needed.editor.owned.plus.click()
                     needed.editor.fir.plus.click()
                     assert window.progress.get_item_inventory("regular") == {ITEM: ItemInventory(1, 1)}
@@ -327,6 +374,50 @@ def exercise_sandbox():
                     window.mode.setCurrentIndex(window.mode.findData("regular"))
                     QApplication.processEvents()
                     assert needed.editor.fir.spin.value() == 1
+                    mark(collector, COMPLETED)
+                    pmc.sections.setCurrentWidget(pmc.main_goals)
+                    assert pmc.main_goals.goals["kappa_container"].state == GoalState.COMPLETED
+                    sandbox_db = roots[-1] / "data" / "progress.db"
+                    sandbox_before = sandbox_db.read_bytes()
+                    for mode, kappa_state in (("regular", GoalState.COMPLETED), ("pve", GoalState.UNKNOWN)):
+                        profile = NeededItemsProfile.from_progress(window.progress, mode)
+                        observations = MainGoalsObservations(mode, expanded_pockets=True if mode == "pve" else None)
+                        goals = {goal.id: goal for goal in MainGoalsEvaluator(mode, rows if mode == "regular" else rows[1:]).evaluate(
+                            profile, observations=observations, inventory=window.progress.get_item_inventory(mode),
+                        )}
+                        assert goals["kappa_container"].state == kappa_state
+                        assert (goals["bigger_pockets"].state == GoalState.COMPLETED) == (mode == "pve")
+                    assert sandbox_db.read_bytes() == sandbox_before
+                    assert not any("main_goals" in key for key in window.settings.allKeys())
+                    pmc.sections.setCurrentWidget(pmc.main_goals)
+                    goals_tab = pmc.main_goals
+                    goals_tab.cards["bigger_pockets"].title.click()
+                    goals_tab.cards["bigger_pockets"].track.click()
+                    goals_tab.pocket_choice.setCurrentIndex(1)
+                    assert goals_tab.detail_state.text() == "Completed"
+                    assert window.progress.get_main_goals_selection("regular").tracked == {"bigger_pockets"}
+                    assert window.progress.get_main_goals_selection("regular").observations.expanded_pockets is True
+                    window.mode.setCurrentIndex(window.mode.findData("pve"))
+                    assert not goals_tab.cards["bigger_pockets"].track.isChecked()
+                    assert goals_tab.pocket_choice.currentText() == "Not recorded"
+                    assert window.progress.get_main_goals_selection("pve").tracked == frozenset()
+                    window.mode.setCurrentIndex(window.mode.findData("regular"))
+                    assert goals_tab.cards["bigger_pockets"].track.isChecked()
+                    assert goals_tab.detail_state.text() == "Completed"
+                    iterator = QTreeWidgetItemIterator(goals_tab.detail)
+                    while iterator.value() and iterator.value().text(0) != "Open quest details":
+                        iterator += 1
+                    assert iterator.value() is not None
+                    before_preview = sandbox_db.read_bytes()
+                    goals_tab._open_tree_quest(iterator.value(), 0)
+                    assert pmc._selected_quest_id == old_patterns
+                    assert "Published Ragman description." in pmc.details.toPlainText()
+                    pmc.open_quests_button.click()
+                    assert window.stack.currentIndex() == window.page_ids["quests"]
+                    assert window.get_selected_quest()["id"] == old_patterns
+                    assert window.mode.currentData() == "regular"
+                    assert sandbox_db.read_bytes() == before_preview
+                    assert not any("main_goals" in key for key in window.settings.allKeys())
                     companion.close()
                     assert companion.settings.contains("companion/geometry")
                     assert all(path.read_bytes() == content for path, content in original.items())

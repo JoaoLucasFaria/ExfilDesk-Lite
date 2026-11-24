@@ -20,6 +20,10 @@ class ThumbnailCache(QObject):
     updated = Signal(str)
     settled = Signal(str)
     max_pending = None
+    image_size = THUMBNAIL_SIZE
+    max_download_bytes = MAX_DOWNLOAD_BYTES
+    max_cached_image_bytes = MAX_THUMBNAIL_BYTES
+    max_cached_images = MAX_THUMBNAILS
 
     def __init__(self, cache_dir: Path, network=None, parent=None, *, normalize):
         super().__init__(parent)
@@ -55,16 +59,15 @@ class ThumbnailCache(QObject):
     def _thumbnail_path(self, url):
         return self.cache_dir / (sha256(url.encode("utf-8")).hexdigest() + ".png")
 
-    @staticmethod
-    def _read_thumbnail(path):
+    def _read_thumbnail(self, path):
         try:
-            if path.stat().st_size > MAX_THUMBNAIL_BYTES:
+            if path.stat().st_size > self.max_cached_image_bytes:
                 return None
         except OSError:
             return None
         reader = QImageReader(str(path))
         size = reader.size()
-        if not size.isValid() or max(size.width(), size.height()) > THUMBNAIL_SIZE:
+        if not size.isValid() or max(size.width(), size.height()) > self.image_size:
             return None
         image = reader.read()
         return None if image.isNull() else QPixmap.fromImage(image)
@@ -72,13 +75,13 @@ class ThumbnailCache(QObject):
     def _remember(self, url, pixmap):
         self._icons[url] = QIcon(pixmap)
         self._icons.move_to_end(url)
-        if len(self._icons) > MAX_THUMBNAILS:
+        if len(self._icons) > self.max_cached_images:
             self._icons.popitem(last=False)
 
     def _received(self, url, path, data):
         self._pending.discard(url)
         if data:
-            pixmap, _ = decode_item_pixmap(data, THUMBNAIL_SIZE)
+            pixmap, _ = decode_item_pixmap(data, self.image_size)
             if pixmap is not None:
                 self._remember(url, pixmap)
                 self._write_thumbnail(path, pixmap)
@@ -98,7 +101,7 @@ class ThumbnailCache(QObject):
                 else:
                     writer.cancelWriting()
             files = sorted(self.cache_dir.glob("*.png"), key=lambda file: file.stat().st_mtime)
-            for old in files[:-MAX_THUMBNAILS]:
+            for old in files[:-self.max_cached_images]:
                 old.unlink(missing_ok=True)
         except OSError:
             pass
@@ -111,7 +114,8 @@ class ThumbnailCache(QObject):
         request.setRawHeader(b"User-Agent", b"TarkovWikiLite/0.3")
         request.setRawHeader(b"Accept", b"image/png, image/webp")
         reply = self.network.get(request)
-        reply.setReadBufferSize(MAX_DOWNLOAD_BYTES + 1)
+        limit = self.max_download_bytes
+        reply.setReadBufferSize(limit + 1)
         data = bytearray()
         oversized = False
 
@@ -119,8 +123,8 @@ class ThumbnailCache(QObject):
             nonlocal oversized
             if oversized or not reply.isOpen():
                 return
-            data.extend(bytes(reply.read(MAX_DOWNLOAD_BYTES + 1 - len(data))))
-            if len(data) > MAX_DOWNLOAD_BYTES:
+            data.extend(bytes(reply.read(limit + 1 - len(data))))
+            if len(data) > limit:
                 oversized = True
                 reply.abort()
 
