@@ -192,6 +192,7 @@ class CompanionWindow(QWidget):
         *,
         settings: QSettings,
         image_cache: GuideImageCache | None = None,
+        guide_lookup=None,
     ) -> None:
         super().__init__()
 
@@ -200,6 +201,7 @@ class CompanionWindow(QWidget):
         self.geometry_restored = False
 
         self.progress = progress
+        self._guide_lookup = guide_lookup or lookup_quest_guide
         self.cache = cache
         self.mode = mode
 
@@ -396,7 +398,7 @@ class CompanionWindow(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
-        guide = lookup_quest_guide(task)
+        guide = self._guide_lookup(task)
         images = guide.images
 
         if images:

@@ -123,7 +123,7 @@ class OverlayTests(TestCase):
         cached = window.guide_images.cache_dir / (sha256(images[0]["url"].encode()).hexdigest() + ".img")
         cached.write_bytes(path.read_bytes())
         with (
-            patch("app.ui.companion_overlay.lookup_quest_guide",
+            patch.object(overlay, "_guide_lookup",
                   side_effect=lambda task: QuestGuide(tuple(images) if task["id"] == "one" else ())),
             patch.object(window.guide_images.network, "get", side_effect=AssertionError("offline access")),
         ):

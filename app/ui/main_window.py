@@ -28,7 +28,7 @@ from app.ui.companion_window import CompanionWindow
 from app.ui.companion_overlay import CompanionOverlay
 from app.services.item_catalog import ItemCatalog
 from app.models.quest_status import STATUS_LABELS
-from app.models.guide_catalog import lookup_quest_guide
+from app.models.guide_catalog import GuideCatalog
 from app.services.guide_images import GuideImageCache
 from app.ui.guide_viewer import GuideDialog
 from app.services.item_hideout_requirements import ItemHideoutRequirements
@@ -147,6 +147,10 @@ class TarkovWikiLite(QMainWindow):
             str(paths.preferences), QSettings.Format.IniFormat, self,
         )
         self.settings.setFallbacksEnabled(False)
+        self.guide_catalog = GuideCatalog(
+            paths.profile / "guide_catalogs",
+            external=self.settings.value("guides/external_folder", "", str),
+        )
         setup_allowed = not self.is_sandbox or onboarding_preview
         self.progress = ProgressManager(
             paths.database,
@@ -280,6 +284,8 @@ class TarkovWikiLite(QMainWindow):
         self.settings_page = SettingsPage(
             self.companion_preferences, self.mode, transfer, self._reload_transferred_progress,
             lambda: self._clear_item_cache(item_thumbnails),
+            guide_catalog=self.guide_catalog, guide_settings=self.settings,
+            on_guides_changed=self._refresh_guide_references,
         )
         self.page_ids["settings"] = self.stack.addWidget(self.settings_page)
         if self._onboarding_pending:
@@ -417,6 +423,7 @@ class TarkovWikiLite(QMainWindow):
             if not hasattr(self, "overlay_window"):
                 self.overlay_window = CompanionOverlay(
                     self.progress, self.cache, self.guide_images, self.companion_preferences,
+                    guide_lookup=self.guide_catalog.lookup,
                 )
                 self.overlay_window.preferences_changed.connect(self.settings_page.reflect_overlay_changes)
                 self.mode.currentIndexChanged.connect(self._update_overlay_mode)
@@ -435,6 +442,7 @@ class TarkovWikiLite(QMainWindow):
                 self.cache,
                 mode,
                 settings=self.settings, image_cache=self.guide_images,
+                guide_lookup=self.guide_catalog.lookup,
             )
             self.companion_window.objective_progress_changed.connect(self.pmc_page.invalidate_needed_items)
             if self.is_sandbox:
@@ -792,7 +800,7 @@ class TarkovWikiLite(QMainWindow):
                 QLabel("No trackable objectives available.")
             )
 
-        guide = lookup_quest_guide(task)
+        guide = self.guide_catalog.lookup(task)
         if guide.images:
             guide_button = QPushButton(
                 f"VIEW LOCATION GUIDE ({len(guide.images)} images)"
@@ -820,7 +828,7 @@ class TarkovWikiLite(QMainWindow):
     def open_home_quest_guide(self, task: dict) -> None:
         """Open a quest's image gallery directly from Home."""
 
-        guide = lookup_quest_guide(task)
+        guide = self.guide_catalog.lookup(task)
         if not guide.images:
             self.refresh_home_pins()
             return
@@ -1868,7 +1876,7 @@ class TarkovWikiLite(QMainWindow):
 
         task = self.filtered_tasks[row]
         self._quest_selection_by_mode[self.mode.currentData()] = str(task.get("id"))
-        self._show_guide_state(lookup_quest_guide(task))
+        self._show_guide_state(self.guide_catalog.lookup(task))
 
         # Update text, objectives and saved quest state
         self.refresh_selected_reward_details()
@@ -1923,6 +1931,15 @@ class TarkovWikiLite(QMainWindow):
 
         self.details.setHtml("".join(parts))
 
+    def _refresh_guide_references(self):
+        task = self.get_selected_quest()
+        self._show_guide_state(self.guide_catalog.lookup(task) if task else None)
+        self.refresh_home_pins()
+        for name in ("companion_window", "overlay_window"):
+            window = getattr(self, name, None)
+            if window is not None and window.isVisible():
+                window.refresh()
+
     def _show_guide_state(self, guide):
         self.guide_button.setEnabled(bool(guide and guide.images))
         message = guide.message if guide else ""
@@ -1937,7 +1954,7 @@ class TarkovWikiLite(QMainWindow):
         if task is None:
             return
 
-        guide = lookup_quest_guide(task)
+        guide = self.guide_catalog.lookup(task)
         self._show_guide_state(guide)
         if not guide.images:
             return

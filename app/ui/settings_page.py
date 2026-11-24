@@ -42,7 +42,8 @@ def request_progress_replacement(parent, transfer, label, report, directory="", 
 
 
 class SettingsPage(QWidget):
-    def __init__(self, preferences, mode, transfer, on_progress_replaced, clear_cache):
+    def __init__(self, preferences, mode, transfer, on_progress_replaced, clear_cache, *,
+                 guide_catalog=None, guide_settings=None, on_guides_changed=None):
         super().__init__()
         self.preferences = preferences
         self.transfer = transfer
@@ -118,6 +119,11 @@ class SettingsPage(QWidget):
         actions.addWidget(self.save_button)
         companion_layout.addLayout(actions)
 
+        if guide_catalog is not None:
+            self.guide_catalog = guide_catalog
+            self.guide_settings = guide_settings
+            self.on_guides_changed = on_guides_changed
+            self._add_guide_references(sections)
         self._add_data_management(sections)
         self._add_maintenance(sections)
         self._add_pmc_management(sections)
@@ -135,6 +141,79 @@ class SettingsPage(QWidget):
         label.setWordWrap(True)
         label.setStyleSheet("color: #a3b2b3;")
         return label
+
+    def _add_guide_references(self, sections):
+        group = QGroupBox("Guide References")
+        layout = QVBoxLayout(group)
+        self.guide_source = self._note("")
+        self.guide_source.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.guide_source)
+        for label, action in (
+            ("Import Guide Folder", self._import_guides),
+            ("Use External Folder", self._choose_external_guides),
+            ("Clear External Folder", lambda: self._set_external_guides("")),
+        ):
+            button = QPushButton(label)
+            button.clicked.connect(action)
+            layout.addWidget(button)
+        self.guide_message = self._note("")
+        self.guide_message.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.guide_message)
+        self._show_guide_source()
+        sections.addWidget(group)
+
+    def _show_guide_source(self):
+        label, _ = self.guide_catalog.source()
+        self.guide_source.setText(f"Active source: {label}")
+
+    def _choose_external_guides(self):
+        folder = QFileDialog.getExistingDirectory(self, "Select External Guide Folder")
+        if folder:
+            self._set_external_guides(folder)
+
+    def _set_external_guides(self, folder):
+        key = "guides/external_folder"
+        if folder:
+            self.guide_settings.setValue(key, folder)
+        else:
+            self.guide_settings.remove(key)
+        self.guide_settings.sync()
+        status = self.guide_settings.status()
+        if status != type(status).NoError:
+            self.guide_message.setText("Could not save the external folder preference.")
+            return
+        self.guide_catalog.external = folder
+        self.guide_message.clear()
+        self._show_guide_source()
+        self.on_guides_changed()
+
+    def _import_guides(self):
+        folder = QFileDialog.getExistingDirectory(self, "Import Guide Folder")
+        if not folder:
+            return
+        try:
+            result = self.guide_catalog.scan(folder)
+            summary = f"{len(result.entries)} valid, {result.rejected} rejected."
+            if not result.entries:
+                self.guide_message.setText(f"{summary} Existing references were kept.")
+                return
+            if self.guide_catalog.personal is not None:
+                answer = QMessageBox.question(
+                    self, "Replace Imported Guide Catalog",
+                    f"{summary} Replace the current imported catalog with the valid guides?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    self.guide_message.setText(f"{summary} Import canceled.")
+                    return
+            self.guide_catalog.import_personal(result)
+        except (OSError, ValueError, RuntimeError) as error:
+            self.guide_message.setText(f"Import failed. Existing references were kept. {error}")
+            return
+        self.guide_message.setText(f"{summary} Valid guides imported.")
+        self._show_guide_source()
+        self.on_guides_changed()
 
     def _add_maintenance(self, sections):
         group = QGroupBox("Maintenance")

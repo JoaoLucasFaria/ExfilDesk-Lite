@@ -92,7 +92,7 @@ class OverlayTab(QPushButton):
 class CompanionOverlay(QWidget):
     preferences_changed = Signal(dict)
 
-    def __init__(self, progress, cache, image_cache, preferences):
+    def __init__(self, progress, cache, image_cache, preferences, *, guide_lookup=None):
         flags = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
                  | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
         super().__init__(None, flags)
@@ -108,6 +108,7 @@ class CompanionOverlay(QWidget):
         """)
         self.progress, self.cache, self.image_cache = progress, cache, image_cache
         self.preferences = preferences
+        self._guide_lookup = guide_lookup or lookup_quest_guide
         self.expanded_quests = set()
         self._drag_base = None
         self.mode = None
@@ -370,7 +371,7 @@ class CompanionOverlay(QWidget):
             ]
             for description in descriptions or ["Objective text unavailable."]:
                 details_layout.addWidget(self._label(description))
-            guide = lookup_quest_guide(task)
+            guide = self._guide_lookup(task)
             images = guide.images
             if images:
                 image_button = QPushButton("Reference images")

@@ -6,7 +6,7 @@ import sqlite3
 import sys
 from contextlib import nullcontext
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -20,10 +20,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--pmc-sandbox", action="store_true")
     parser.add_argument("--onboarding", action="store_true")
+    parser.add_argument("--sandbox-profile-dir", type=Path)
     parser.add_argument("--legacy-profile", type=Path)
     args, qt_args = parser.parse_known_args(sys.argv[1:] if argv is None else argv)
     sandbox = args.pmc_sandbox
-    profile = TemporaryDirectory(prefix="tarkov-wiki-lite-sandbox-") if sandbox else nullcontext()
+    sandbox_profile = args.sandbox_profile_dir
+    if sandbox_profile is not None:
+        if not sandbox or args.legacy_profile is not None:
+            parser.error("--sandbox-profile-dir requires --pmc-sandbox without --legacy-profile")
+        sandbox_profile = sandbox_profile.resolve()
+        temporary_root = Path(gettempdir()).resolve()
+        if sandbox_profile == temporary_root or not sandbox_profile.is_relative_to(temporary_root):
+            parser.error("--sandbox-profile-dir must be a dedicated directory below the system temp directory")
+        profile = nullcontext(sandbox_profile)
+    elif sandbox:
+        profile = TemporaryDirectory(prefix="tarkov-wiki-lite-sandbox-")
+    else:
+        profile = nullcontext()
     with profile as directory:
         app = QApplication([sys.argv[0], *qt_args])
         options = {"sandbox_root": Path(directory) if directory is not None else None}
