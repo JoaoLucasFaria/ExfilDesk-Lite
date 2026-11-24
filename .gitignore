@@ -12,7 +12,8 @@ __pycache__/
 # Application cache
 cache/
 
-# Local data, with two curated guides distributed by the app
+# Local data. Keep new key guides ignored pending review.
+# See docs/V1_0_REPOSITORY_POLICY.md for the read-only inventory.
 data/
 !/data/
 /data/*
@@ -38,7 +39,10 @@ config/preferences.ini.lock
 # Local backups
 /backups/
 /backup_pmc_tests/
-*backup*.py
+/main_backup.py
+/main_window_backup.py
+/app/ui/main_window_backup.py
+/app/ui/main_window_backup_guides.py
 
 # Logs and temporary files
 *.log
@@ -54,6 +58,7 @@ htmlcov/
 /test-results/
 /audit/.pmc_full_baseline/
 /audit/pmc_full_progression_audit.json
+/audit/pmc_counter_coverage.json
 
 # Credentials and environment variables
 .env
@@ -63,3 +68,7 @@ htmlcov/
 # Editor settings
 .vscode/
 .idea/
+
+# Local Windows packaging artifacts
+/dist/
+/build/
