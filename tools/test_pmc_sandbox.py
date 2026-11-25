@@ -300,7 +300,8 @@ def exercise_sandbox():
                     window.progress.set_pinned("regular", opener, True)
                     window.progress.set_objective_progress("regular", opener, "test-objective", 1)
                     window.open_page("home")
-                    assert window.home_card_buttons[opener][1] == "[DONE]"
+                    assert opener not in window.home_card_buttons
+                    assert window.progress.get_state("regular", opener)["pinned"]
                     window.open_pinned_quest(opener)
                     assert window.get_selected_quest()["id"] == opener
                     assert window.completed_button.isChecked()
@@ -318,7 +319,7 @@ def exercise_sandbox():
                     assert companion.settings is window.settings
                     assert companion.progress is window.progress
                     assert "SANDBOX" in companion.windowTitle()
-                    assert any("Acquaintance" in label.text()
+                    assert not any("Acquaintance" in label.text()
                                for label in companion.scroll.widget().findChildren(QLabel))
                     window.progress.set_quest_status("regular", gated, ACTIVE)
                     window.open_page("my_pmc")

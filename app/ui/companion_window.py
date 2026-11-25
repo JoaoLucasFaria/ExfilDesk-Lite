@@ -27,10 +27,11 @@ from app.services.progress_manager import ProgressManager
 from PySide6.QtCore import QSettings, QByteArray
 from app.models.guide_catalog import lookup_quest_guide
 from app.services.guide_images import GuideImageCache
+from app.ui.quest_completion_button import QuestCompletionButton
 from app.ui.guide_viewer import GuideDialog, ZoomView
 
 def pinned_tasks(progress, cache, mode):
-    pinned = progress.get_pinned_quests(mode)
+    pinned = progress.get_pinned_quests(mode, include_completed=False)
     if not pinned:
         return []
     indexed = {
@@ -194,6 +195,7 @@ class CompanionWindow(QWidget):
         settings: QSettings,
         image_cache: GuideImageCache | None = None,
         guide_lookup=None,
+        on_quest_completed=None,
     ) -> None:
         super().__init__()
 
@@ -202,6 +204,7 @@ class CompanionWindow(QWidget):
         self.geometry_restored = False
 
         self.progress = progress
+        self._on_quest_completed = on_quest_completed or self.refresh
         self._guide_lookup = guide_lookup or lookup_quest_guide
         self.cache = cache
         self.mode = mode
@@ -325,9 +328,11 @@ class CompanionWindow(QWidget):
         )
 
         # Replace the previous content
+        scroll_position = self.scroll.verticalScrollBar().value()
         old_widget = self.scroll.takeWidget()
 
         if old_widget is not None:
+            old_widget.hide()
             old_widget.deleteLater()
 
         container = QWidget()
@@ -361,6 +366,7 @@ class CompanionWindow(QWidget):
 
         layout.addStretch()
         self.scroll.setWidget(container)
+        self.scroll.verticalScrollBar().setValue(scroll_position)
 
     def closeEvent(self, event) -> None:
         """Save window geometry when the companion closes."""
@@ -471,15 +477,6 @@ class CompanionWindow(QWidget):
             message.setWordWrap(True)
             layout.addWidget(message)
 
-        state = self.progress.get_state(
-            self.mode, quest_id
-        )
-
-        if state["completed"]:
-            done = QLabel("QUEST COMPLETED")
-            done.setStyleSheet("color: #a8cb8a;")
-            layout.addWidget(done)
-
         for objective in quest_objectives(task):
             description = objective.get("description")
             objective_id = str(objective.get("id") or "")
@@ -553,6 +550,8 @@ class CompanionWindow(QWidget):
 
                 layout.addWidget(checkbox)
 
+        complete = QuestCompletionButton(self.progress, card_mode, quest_id, self._on_quest_completed)
+        layout.addWidget(complete, alignment=Qt.AlignmentFlag.AlignLeft)
         parent_layout.addWidget(card)
 
 

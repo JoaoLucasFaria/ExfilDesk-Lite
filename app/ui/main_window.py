@@ -435,6 +435,7 @@ class TarkovWikiLite(QMainWindow):
                 self.overlay_window = CompanionOverlay(
                     self.progress, self.cache, self.guide_images, self.companion_preferences,
                     guide_lookup=self.guide_catalog.lookup,
+                    on_quest_completed=self._refresh_progress_views,
                 )
                 if self.is_sandbox:
                     self.overlay_window.setWindowTitle(f"{OVERLAY_TITLE} [SANDBOX]")
@@ -455,6 +456,7 @@ class TarkovWikiLite(QMainWindow):
                 mode,
                 settings=self.settings, image_cache=self.guide_images,
                 guide_lookup=self.guide_catalog.lookup,
+                on_quest_completed=self._refresh_progress_views,
             )
             self.companion_window.objective_progress_changed.connect(self.pmc_page.invalidate_needed_items)
             if self.is_sandbox:
@@ -588,7 +590,7 @@ class TarkovWikiLite(QMainWindow):
                     window.set_mode(mode)
 
         mode_label = "PvP" if mode == "regular" else "PvE"
-        pinned_ids = self.progress.get_pinned_quests(mode)
+        pinned_ids = self.progress.get_pinned_quests(mode, include_completed=False)
 
         self.home_pins_info.setText(
             f"{len(pinned_ids)} pinned quests - {mode_label}"
@@ -631,8 +633,6 @@ class TarkovWikiLite(QMainWindow):
                 if task else f"Quest {quest_id[:8]}"
             )
 
-            state = self.progress.get_state(mode, quest_id)
-            prefix = "[DONE]" if state["completed"] else "[PIN]"
             summary = (
                 self.get_quest_progress_summary(task, mode)
                 if task else "Quest data unavailable"
@@ -661,7 +661,7 @@ class TarkovWikiLite(QMainWindow):
             )
 
             self.home_card_buttons[quest_id] = (
-                button, prefix, quest_name, summary
+                button, quest_name, summary
             )
 
             button.clicked.connect(
@@ -672,7 +672,7 @@ class TarkovWikiLite(QMainWindow):
             card_layout.addWidget(button)
 
             details = self.build_home_quest_details(
-                task, quest_id, mode, completed=state["completed"]
+                task, quest_id, mode
             )
 
             card_layout.addWidget(details)
@@ -698,17 +698,17 @@ class TarkovWikiLite(QMainWindow):
             expanded = quest_id == self.home_expanded_quest_id
             panel.setVisible(expanded)
 
-            button, prefix, name, summary = (
+            button, name, summary = (
                 self.home_card_buttons[quest_id]
             )
 
             arrow = "▼" if expanded else "▶"
             button.setText(
-                f"{arrow}  {prefix}  {name}\n{summary}"
+                f"{arrow}  [PIN]  {name}\n{summary}"
             )
 
     def build_home_quest_details(
-        self, task: dict | None, quest_id: str, mode: str, *, completed: bool
+        self, task: dict | None, quest_id: str, mode: str
     ) -> QWidget:
         """Create readable quest details inside Home."""
 
@@ -721,10 +721,9 @@ class TarkovWikiLite(QMainWindow):
         unpin = QPushButton("Unpin")
         unpin.clicked.connect(lambda: self._set_quest_pin(mode, quest_id, False))
         actions.addWidget(unpin)
-        if not completed:
-            complete = QPushButton("Mark Completed")
-            complete.clicked.connect(lambda: self._set_quest_completion(mode, quest_id, True))
-            actions.addWidget(complete)
+        complete = QPushButton("Mark Completed")
+        complete.clicked.connect(lambda: self._set_quest_completion(mode, quest_id, True))
+        actions.addWidget(complete)
         actions.addStretch()
         layout.addLayout(actions)
 
@@ -942,6 +941,11 @@ class TarkovWikiLite(QMainWindow):
         companion.clicked.connect(self.open_companion_mode)
         actions.addWidget(companion)
         layout.addLayout(actions)
+
+        slogan = QLabel("Your lightweight companion, from raid to exfil.")
+        slogan.setWordWrap(True)
+        slogan.setStyleSheet("color: #a3b2b3;")
+        layout.addWidget(slogan)
 
         self.home_setup_hint = QLabel()
         self.home_setup_hint.setWordWrap(True)

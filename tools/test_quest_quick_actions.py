@@ -5,10 +5,14 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QCursor
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from app.models.quest_status import ACTIVE, COMPLETED, NOT_STARTED
 from app.ui.main_window import TarkovWikiLite
+from app.ui.quest_completion_button import QuestCompletionButton
 
 
 FIRST = "1" * 24
@@ -85,34 +89,38 @@ class QuestQuickActionTests(TestCase):
         self.assertEqual(self.pmc.search.text(), "First")
         self.assertEqual(self.window.progress.get_objective_progress("regular", FIRST, OBJECTIVE), 2)
 
-    def test_home_completion_moves_task_and_preserves_card_objectives_and_reversal(self):
+    def test_home_completion_hides_pin_and_preserves_objectives_and_reversal(self):
         self.pmc.task_pin_button.click()
         self.window.open_page("home")
         self.window.open_companion_mode()
         self.window.home_card_buttons[FIRST][0].click()
         self.home_action("Mark Completed").click()
-        self.assertEqual(self.window.home_expanded_quest_id, FIRST)
-        self.assertFalse(self.window.home_card_panels[FIRST].isHidden())
-        self.assertIn("[DONE]", self.window.home_card_buttons[FIRST][0].text())
-        self.assertNotIn("Mark Completed", [
-            button.text() for button in self.window.home_card_panels[FIRST].findChildren(QPushButton)
-        ])
+        self.assertIsNone(self.window.home_expanded_quest_id)
+        self.assertNotIn(FIRST, self.window.home_card_panels)
+        self.assertEqual(self.window.home_pins_info.text(), "0 pinned quests - PvP")
+        self.assertTrue(self.window.pin_button.isChecked())
         self.assertEqual(self.pmc._tables["Active"].rowCount(), 0)
         self.assertEqual(self.pmc._tables["Completed"].item(0, 0).text(), "First Quest")
-        self.assertIn("QUEST COMPLETED", self.companion_text())
+        self.assertNotIn("First Quest", self.companion_text())
         self.assertEqual(self.window.completed_button.text(), "Mark Incomplete")
 
         reopened = self.open_window()
         reopened.open_page("home")
         self.assertEqual(reopened.progress.get_state("regular", FIRST)["status"], COMPLETED)
+        self.assertTrue(reopened.progress.get_state("regular", FIRST)["pinned"])
+        self.assertNotIn(FIRST, reopened.home_card_panels)
+        reopened.open_page("quests")
+        reopened.quest_list.setCurrentRow(0)
+        reopened.completed_button.click()
         self.assertIn(FIRST, reopened.home_card_panels)
+        reopened.completed_button.click()
         self.assertEqual(reopened.progress.get_objective_progress("regular", FIRST, OBJECTIVE), 2)
 
         self.window.completed_button.click()
         self.assertEqual(self.window.progress.get_state("regular", FIRST)["status"], NOT_STARTED)
         self.assertEqual(self.pmc._tables["Completed"].rowCount(), 0)
         self.assertEqual(self.home_action("Mark Completed").text(), "Mark Completed")
-        self.assertNotIn("QUEST COMPLETED", self.companion_text())
+        self.assertIn("First Quest", self.companion_text())
         self.assertEqual(self.window.progress.get_objective_progress("regular", FIRST, OBJECTIVE), 2)
 
     def test_mode_switch_and_home_actions_leave_other_mode_pins_intact(self):
@@ -127,7 +135,6 @@ class QuestQuickActionTests(TestCase):
         self.assertIn("Second Quest", self.companion_text())
         self.window.home_card_buttons[FIRST][0].click()
         self.home_action("Mark Completed").click()
-        self.home_action("Unpin").click()
         self.assertEqual(set(self.window.home_card_panels), {SECOND})
         self.assertEqual(progress.get_state("pve", FIRST)["status"], COMPLETED)
         self.assertEqual(progress.get_state("regular", FIRST)["status"], ACTIVE)
@@ -152,3 +159,135 @@ class QuestQuickActionTests(TestCase):
         self.assertIn("No pinned quests", " ".join(
             label.text() for label in overlay.scroll.widget().findChildren(QLabel)
         ))
+
+    def open_display(self, display):
+        self.window.companion_preferences.save({"display_mode": display})
+        self.window.open_companion_mode()
+        if display == "overlay":
+            overlay = self.window.overlay_window
+            overlay.show_objectives()
+            title = next(button for button in overlay.scroll.widget().findChildren(QPushButton)
+                         if button.property("quest_id") == FIRST)
+            title.setChecked(True)
+            return overlay
+        return self.window.companion_window
+
+    def completion_button(self, display):
+        return display.scroll.widget().findChild(QuestCompletionButton)
+
+    def click_deliberately(self, button, clock):
+        clock.return_value += (self.app.doubleClickInterval() + 10) / 1000
+        button.click()
+
+    def assert_companion_completion(self, display):
+        self.pmc.task_pin_button.click()
+        companion = self.open_display(display)
+        button = self.completion_button(companion)
+        progress = self.window.progress
+        with patch("app.ui.quest_completion_button.monotonic", return_value=100) as clock:
+            with patch.object(progress, "complete_pinned_quest", wraps=progress.complete_pinned_quest) as save:
+                button.click()
+                self.assertEqual(button.text(), "Confirm Complete?")
+                QTest.mouseDClick(button, Qt.MouseButton.LeftButton)
+                button.click()
+                self.assertEqual(progress.get_state("regular", FIRST)["status"], ACTIVE)
+                save.assert_not_called()
+                self.click_deliberately(button, clock)
+                save.assert_called_once_with("regular", FIRST)
+                self.assertEqual(progress.get_state("regular", FIRST)["status"], COMPLETED)
+        self.assertTrue(progress.get_state("regular", FIRST)["pinned"])
+        self.assertIsNone(self.completion_button(companion))
+        self.assertNotIn(FIRST, self.window.home_card_panels)
+        self.assertEqual(self.pmc._tables["Completed"].item(0, 0).text(), "First Quest")
+        self.window.completed_button.click()
+        self.assertIn(FIRST, self.window.home_card_panels)
+        self.assertIsNotNone(self.completion_button(companion))
+        self.assertEqual(progress.get_objective_progress("regular", FIRST, OBJECTIVE), 2)
+
+    def test_second_screen_two_step_completion(self):
+        self.assert_companion_completion("window")
+
+    def test_overlay_two_step_completion(self):
+        self.assert_companion_completion("overlay")
+
+    def test_confirmation_timeout_and_card_collapse_in_both_displays(self):
+        self.pmc.task_pin_button.click()
+        with patch.object(QuestCompletionButton, "CONFIRM_TIMEOUT_MS", 20):
+            for display in ("window", "overlay"):
+                with self.subTest(display=display):
+                    companion = self.open_display(display)
+                    button = self.completion_button(companion)
+                    button.click()
+                    self.assertEqual(button.text(), "Confirm Complete?")
+                    timeout = QSignalSpy(button._timeout.timeout)
+                    self.assertTrue(timeout.wait(1000))
+                    self.assertEqual(button.text(), "Complete Task")
+                    button.click()
+                    if display == "overlay":
+                        title = next(b for b in companion.scroll.widget().findChildren(QPushButton)
+                                     if b.property("quest_id") == FIRST)
+                    else:
+                        title = next(b for b in companion.scroll.widget().findChildren(QPushButton)
+                                     if b.text().endswith("Hide"))
+                    title.click()
+                    self.assertFalse(button.isVisible())
+                    self.assertEqual(button.text(), "Complete Task")
+                    title.click()
+                    button.click()
+                    companion.close()
+                    reopened = self.open_display(display)
+                    self.assertEqual(self.completion_button(reopened).text(), "Complete Task")
+        self.assertEqual(self.window.progress.get_state("regular", FIRST)["status"], ACTIVE)
+
+    def test_overlay_auto_hide_mode_change_refresh_and_external_completion_cancel(self):
+        self.pmc.task_pin_button.click()
+        self.window.progress.set_pinned("pve", FIRST, True)
+        overlay = self.open_display("overlay")
+        button = self.completion_button(overlay)
+        button.click()
+        overlay._outside = True
+        with patch.object(QCursor, "pos", return_value=overlay.geometry().bottomRight() + QPoint(100, 100)):
+            overlay._collapse_on_leave()
+        self.assertEqual(overlay.state, "collapsed")
+        self.assertEqual(button.text(), "Complete Task")
+
+        overlay = self.open_display("overlay")
+        button = self.completion_button(overlay)
+        button.click()
+        self.window.mode.setCurrentIndex(self.window.mode.findData("pve"))
+        self.assertEqual(self.completion_button(overlay).text(), "Complete Task")
+        self.window.mode.setCurrentIndex(self.window.mode.findData("regular"))
+
+        overlay = self.open_display("overlay")
+        button = self.completion_button(overlay)
+        button.click()
+        overlay.refresh()
+        self.assertEqual(self.completion_button(overlay).text(), "Complete Task")
+        self.completion_button(overlay).click()
+        self.window.completed_button.click()
+        self.assertIsNone(self.completion_button(overlay))
+        self.assertEqual(self.window.progress.get_state("pve", FIRST)["status"], NOT_STARTED)
+        self.window.pin_button.click()
+        self.window.completed_button.click()
+        self.assertNotIn(FIRST, self.window.home_card_panels)
+        self.assertIsNone(self.completion_button(overlay))
+
+    def test_mypmc_status_updates_both_active_lists(self):
+        self.pmc.task_pin_button.click()
+        companion = self.open_display("window")
+        self.pmc.status_buttons[COMPLETED].click()
+        self.assertNotIn(FIRST, self.window.home_card_panels)
+        self.assertIsNone(self.completion_button(companion))
+        self.pmc.status_buttons[NOT_STARTED].click()
+        self.assertIn(FIRST, self.window.home_card_panels)
+        self.assertIsNotNone(self.completion_button(companion))
+
+    def test_stale_completion_rejects_unpinned_and_already_completed_rows(self):
+        progress = self.window.progress
+        self.assertFalse(progress.complete_pinned_quest("regular", FIRST))
+        self.assertEqual(progress.get_state("regular", FIRST)["status"], ACTIVE)
+        progress.set_pinned("regular", FIRST, True)
+        self.assertTrue(progress.complete_pinned_quest("regular", FIRST))
+        self.assertFalse(progress.complete_pinned_quest("regular", FIRST))
+        self.assertEqual(progress.get_pinned_quests("regular"), [FIRST])
+        self.assertEqual(progress.get_pinned_quests("regular", include_completed=False), [])

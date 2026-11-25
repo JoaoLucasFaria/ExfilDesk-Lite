@@ -181,6 +181,16 @@ class ProgressManager:
                     WHERE mode = ? AND quest_id = ? AND status = ?
                 """, (NOT_STARTED, mode, quest_id, COMPLETED))
 
+    def complete_pinned_quest(self, mode: str, quest_id: str) -> bool:
+        """Complete a quest still on the active pin list, preserving its pin."""
+        self._validate(mode, quest_id)
+        with closing(self._connect()) as connection, connection:
+            changed = connection.execute("""
+                UPDATE quest_progress SET status = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE mode = ? AND quest_id = ? AND pinned = 1 AND status <> ?
+            """, (COMPLETED, mode, quest_id, COMPLETED))
+            return changed.rowcount == 1
+
     def set_pinned(self, mode: str, quest_id: str, pinned: bool) -> None:
         """Update the pin independently of the quest status."""
         self._validate(mode, quest_id)
@@ -213,8 +223,8 @@ class ProgressManager:
             """, (mode, NOT_STARTED)).fetchall()
         return dict(rows)
 
-    def get_pinned_quests(self, mode: str) -> list[str]:
-        """Return IDs of pinned quests."""
+    def get_pinned_quests(self, mode: str, *, include_completed: bool = True) -> list[str]:
+        """Return saved pins, optionally excluding completed quests from active lists."""
 
         if mode not in self.VALID_MODES:
             raise ValueError("Invalid game mode.")
@@ -223,9 +233,9 @@ class ProgressManager:
             rows = connection.execute("""
                 SELECT quest_id
                 FROM quest_progress
-                WHERE mode = ? AND pinned = 1
+                WHERE mode = ? AND pinned = 1 AND (? OR status <> ?)
                 ORDER BY updated_at DESC
-            """, (mode,)).fetchall()
+            """, (mode, include_completed, COMPLETED)).fetchall()
 
         return [row[0] for row in rows]
 

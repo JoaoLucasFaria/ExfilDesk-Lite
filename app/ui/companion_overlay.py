@@ -12,6 +12,7 @@ from app.models.guide_catalog import lookup_quest_guide
 from app.models.quest import name_of
 from app.services.companion_hotkey import CompanionHotkey
 from app.services.companion_preferences import OVERLAY_HEIGHT, RANGES
+from app.ui.quest_completion_button import QuestCompletionButton
 from app.ui.companion_window import pinned_tasks, quest_objectives
 from app.ui.guide_viewer import GuideGallery
 
@@ -93,7 +94,7 @@ class OverlayTab(QPushButton):
 class CompanionOverlay(QWidget):
     preferences_changed = Signal(dict)
 
-    def __init__(self, progress, cache, image_cache, preferences, *, guide_lookup=None):
+    def __init__(self, progress, cache, image_cache, preferences, *, guide_lookup=None, on_quest_completed=None):
         flags = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
                  | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
         super().__init__(None, flags)
@@ -108,6 +109,7 @@ class CompanionOverlay(QWidget):
             QPushButton:disabled { color: #aaa; }
         """)
         self.progress, self.cache, self.image_cache = progress, cache, image_cache
+        self._on_quest_completed = on_quest_completed or self.refresh
         self.preferences = preferences
         self._guide_lookup = guide_lookup or lookup_quest_guide
         self.expanded_quests = set()
@@ -380,6 +382,8 @@ class CompanionOverlay(QWidget):
                 details_layout.addWidget(image_button)
             else:
                 details_layout.addWidget(self._label(guide.message))
+            complete = QuestCompletionButton(self.progress, self.mode, quest_id, self._on_quest_completed)
+            details_layout.addWidget(complete, alignment=Qt.AlignmentFlag.AlignLeft)
             layout.addWidget(details)
             expanded = quest_id in self.expanded_quests
             title.setChecked(expanded)
@@ -387,6 +391,10 @@ class CompanionOverlay(QWidget):
             title.toggled.connect(lambda checked, key=quest_id, n=name, button=title, section=details:
                                   self._show_quest_details(checked, key, n, button, section))
         layout.addStretch()
+        old_content = self.scroll.takeWidget()
+        if old_content is not None:
+            old_content.hide()
+            old_content.deleteLater()
         self.scroll.setWidget(content)
         self.scroll.verticalScrollBar().setValue(scroll_position)
 
