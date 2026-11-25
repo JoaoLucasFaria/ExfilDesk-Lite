@@ -19,7 +19,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from app.models.guide_catalog import is_generic_image_description
 from app.services.guide_images import GuideImageCache
+
+
+def _image_text(image, field):
+    value = image.get(field)
+    return value.strip() if isinstance(value, str) else ""
 
 
 class ZoomView(QGraphicsView):
@@ -84,6 +90,7 @@ class GuideGallery(QWidget):
 
         self.title = QLabel()
         self.title.setAccessibleName(quest_name)
+        self.title.setWordWrap(True)
         self.title.setTextFormat(Qt.TextFormat.PlainText)
         self.title.setStyleSheet(
             "font-size: 19px; font-weight: bold;"
@@ -189,8 +196,19 @@ class GuideGallery(QWidget):
     def show_image(self):
         image = self.images[self.index]
 
-        self.title.setText(image["title"])
-        self.description.setText(image["description"])
+        kind = _image_text(image, "image_type").replace("_", " ").replace("-", " ").capitalize()
+        self.title.setText(_image_text(image, "title") or kind or "Reference image")
+        caption = _image_text(image, "description")
+        if is_generic_image_description(caption):
+            caption = ""
+        stage = _image_text(image, "stage")
+        objective = _image_text(image, "objective_id")
+        if not stage and " " in objective:
+            stage = objective
+        if stage == caption:
+            stage = ""
+        self.description.setText("\n".join(filter(None, (caption, stage))))
+        self.description.setVisible(bool(caption or stage))
 
         self.page_label.setText(
             f"{self.index + 1} / {len(self.images)}"

@@ -10,6 +10,7 @@ import json
 import re
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 GUIDES_DIRECTORY = Path(__file__).resolve().parents[2] / "data" / "key_guides"
 _SLUG = re.compile(r"[^a-z0-9]+")
@@ -51,6 +52,20 @@ def _valid_text(value: object, max_length: int = 250) -> bool:
     return isinstance(value, str) and bool(value.strip()) and len(value) <= max_length
 
 
+def is_provisional_key_guide(guide: dict) -> bool:
+    return guide.get("review_status") in ("draft_auto", "provisional", "unverified")
+
+
+def is_visual_reference_url(value: object) -> bool:
+    if not _valid_text(value, 2048) or any(char.isspace() for char in value):
+        return False
+    try:
+        url = urlsplit(value)
+        return url.scheme == "https" and bool(url.hostname) and url.username is None
+    except ValueError:
+        return False
+
+
 def _validate(data: object, item_name: str) -> dict | None:
     if not isinstance(data, dict):
         return None
@@ -62,28 +77,37 @@ def _validate(data: object, item_name: str) -> dict | None:
     if iid is not None and (not isinstance(iid, str) or not _ITEM_ID.fullmatch(iid)):
         return None
 
-    draft = data.get("review_status") == "draft_auto"
-    if not draft and data.get("review_status") not in (None, "curated"):
+    review = data.get("review_status")
+    if review not in (None, "curated", "draft_auto", "provisional", "unverified"):
         return None
-    source = data.get("source")
-    # Reviewed/curated records retain the original requirement: a wiki source.
-    # Drafts may have no wiki link in the API, but must not invent one.
-    if draft and source == "":
-        pass
-    elif not _valid_text(source, 1024) or not source.startswith(_WIKI_PREFIX):
-        return None
-    if not _valid_text(data.get("map"), 60):
-        return None
-    if not _valid_text(data.get("unlocks"), 400):
-        return None
-    if not _valid_text(data.get("lock_location"), 600):
-        return None
-    for field in ("behind_lock", "loot_sources", "fixed_spawns", "notes"):
-        value = data.get(field)
+    source = data.get("source", "")
+    provisional = is_provisional_key_guide(data)
+    if not (provisional and source == ""):
+        if not _valid_text(source, 1024) or not source.startswith(_WIKI_PREFIX):
+            return None
+
+    for field, limit in (
+        ("map", 60), ("unlocks", 400), ("lock_location", 600), ("where_to_use", 600),
+    ):
+        if field in data and not _valid_text(data[field], limit):
+            return None
+
+    for field in (
+        "behind_lock", "loot_sources", "fixed_spawns", "notes",
+        "relevance", "related_quests", "editorial_notes",
+    ):
+        value = data.get(field, [])
         if not isinstance(value, list) or len(value) > 30:
             return None
-        if not all(_valid_text(s, 350) for s in value):
+        if not all(_valid_text(entry, 350) for entry in value):
             return None
+
+    references = data.get("visual_references", [])
+    if not isinstance(references, list) or len(references) > 30:
+        return None
+    if not all(isinstance(ref, dict) and _valid_text(ref.get("title"), 160)
+               and is_visual_reference_url(ref.get("url")) for ref in references):
+        return None
     return data
 
 

@@ -4,7 +4,9 @@ from __future__ import annotations
 from html import escape
 from urllib.parse import urlparse
 
-from app.services.item_key_guides import get_key_guide, is_key_item
+from app.services.item_key_guides import (
+    get_key_guide, is_key_item, is_provisional_key_guide, is_visual_reference_url,
+)
 
 
 def key_details_html(item: dict) -> list[str]:
@@ -24,40 +26,48 @@ def key_details_html(item: dict) -> list[str]:
     def e(value: object) -> str:
         return escape(str(value), quote=True)
 
-    draft = guide.get("review_status") == "draft_auto"
+    draft = is_provisional_key_guide(guide)
     if draft:
         parts.append(
-            "<p><b>Provisional key guide — not yet reviewed.</b> "
-            "Based on catalog metadata and, where stated, hints in the item name. "
-            "Exact doors, contents and spawn locations are not verified.</p>"
+            "<p><b>Provisional key guide &mdash; not yet reviewed.</b> "
+            "Verify access, contents and location in-game.</p>"
         )
 
-    parts.append(f"<p><b>Map:</b> {e(guide['map'])}</p>")
-    parts.append(f"<p><b>Unlocks:</b> {e(guide['unlocks'])}</p>")
-    parts.append(f"<p><b>Lock location:</b> {e(guide['lock_location'])}</p>")
+    parts.append("<h4>Overview</h4>")
+    parts.append(f"<p><b>Map:</b> {e(guide.get('map') or 'Not documented')}</p>")
+    if guide.get("relevance"):
+        parts.append(f"<p><b>Relevance:</b> {e(', '.join(guide['relevance']))}</p>")
 
-    sections = (
-        ("Behind the lock (possible loot)", "behind_lock"),
-        ("Where to find — loot sources", "loot_sources"),
-        ("Where to find — documented fixed spawns", "fixed_spawns"),
-        ("Notes", "notes"),
-    )
-    for heading, key in sections:
-        entries = guide.get(key) or []
-        if not entries:
-            continue
-        parts.append(f"<h4>{e(heading)}</h4><ul>")
-        for entry in entries:
-            parts.append(f"<li>{e(entry)}</li>")
-        parts.append("</ul>")
+    where = guide.get("where_to_use")
+    location = guide.get("lock_location")
+    parts.append("<h4>Where to use</h4>")
+    parts.append(f"<p>{e(where or location or 'Not documented.')}</p>")
+    if where and location:
+        parts.append(f"<p><b>How to locate it:</b> {e(location)}</p>")
+    parts.append(f"<h4>What it unlocks</h4><p>{e(guide.get('unlocks') or 'Not documented.')}</p>")
 
-    if draft:
-        parts.append(
-            "<p><small>Possible loot, containers and fixed spawns have not been "
-            "documented for this key yet. Follow the wiki link if available; "
-            "do not treat name-based location hints as confirmed.</small></p>"
-        )
-    else:
+    for heading, entries in (
+        ("What is behind it", guide.get("behind_lock")),
+        ("Related quests", guide.get("related_quests")),
+        ("Where to find &mdash; loot sources", guide.get("loot_sources")),
+        ("Where to find &mdash; documented fixed spawns", guide.get("fixed_spawns")),
+        ("Notes", [*guide.get("notes", []), *guide.get("editorial_notes", [])]),
+    ):
+        if entries:
+            parts.append(f"<h4>{heading}</h4><ul>")
+            parts.extend(f"<li>{e(entry)}</li>" for entry in entries)
+            parts.append("</ul>")
+        elif heading in ("What is behind it", "Related quests"):
+            parts.append(f"<h4>{heading}</h4><p><small>Not documented.</small></p>")
+
+    references = guide.get("visual_references", [])
+    links = [
+        f'<li><a href="{e(ref["url"])}">{e(ref["title"])}</a></li>'
+        for ref in references if is_visual_reference_url(ref["url"])
+    ]
+    if links:
+        parts.extend(("<h4>Reference images</h4><ul>", *links, "</ul>"))
+    if not draft:
         parts.append(
             "<p><small>Community-documented information; loot is potential, "
             "not guaranteed. Game updates may change spawns and access.</small></p>"

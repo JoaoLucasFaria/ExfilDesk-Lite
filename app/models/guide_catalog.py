@@ -32,6 +32,24 @@ def _unique_keys(pairs):
     return result
 
 
+def image_order(image: dict) -> int | None:
+    """Read a positive editorial position, treating absent or invalid ranks as unordered."""
+    value = image.get("order")
+    return value if type(value) is int and value > 0 else None
+
+
+def is_generic_image_description(description: str) -> bool:
+    text = description.strip().casefold()
+    return text.rstrip(".") in {"image", "reference image", "visual reference", "quest image"} or text.startswith((
+        "wiki map or location guide for ",
+        "wiki map or overview showing locations relevant to ",
+        "wiki map or instructional reference associated with ",
+        "wiki location reference ",
+        "wiki location reference:",
+        "visual reference (",
+    ))
+
+
 def _parse_guide(raw, quest_id):
     data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_keys)
     if not isinstance(data, dict) or data.get("quest_id") != quest_id:
@@ -42,7 +60,7 @@ def _parse_guide(raw, quest_id):
     for image in images:
         if not isinstance(image, dict) or any(
             not isinstance(image.get(field), str) or not image[field].strip()
-            for field in ("title", "description", "url", "source")
+            for field in ("url", "source")
         ):
             raise ValueError("Invalid image entry.")
         url = urlsplit(image["url"])
@@ -52,6 +70,9 @@ def _parse_guide(raw, quest_id):
         if source.scheme not in ("https", "http") or not source.hostname:
             raise ValueError("Invalid image credit link.")
     if images:
+        positions = [image_order(image) for image in images]
+        if None not in positions and len(set(positions)) == len(images):
+            images = sorted(images, key=image_order)
         return QuestGuide(tuple(images))
     return QuestGuide(message="This guide has no image references yet.")
 
