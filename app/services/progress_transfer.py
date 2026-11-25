@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import QIODevice, QSaveFile
 
+from app.branding import APP_NAME
 from app.models.pmc_item_inventory import MAX_ITEM_COUNT
 from app.models.pmc_main_goals import ENDING_IDS, MAIN_GOAL_IDS
 from app.models.pmc_story_gates import BOREAS_C1_HANDOFF
@@ -271,7 +272,7 @@ class ProgressTransfer:
                 raise TransferError("The progress file exceeds the supported size.")
             envelope = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object)
             if not isinstance(envelope, dict) or envelope.get("format") != FORMAT:
-                raise TransferError("This file is not a Tarkov Wiki Lite progress package.")
+                raise TransferError(f"This file is not an {APP_NAME} progress package.")
             if type(envelope.get("version")) is not int or envelope["version"] != VERSION:
                 raise TransferError("This progress package version is not supported.")
             if set(envelope) != {"format", "version", "created_at", "sha256", "payload"}:

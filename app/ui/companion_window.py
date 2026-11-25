@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.branding import COMPANION_TITLE
 from app.models.quest import name_of
 from app.services.cache_manager import CacheManager
 from app.services.progress_manager import ProgressManager
@@ -226,7 +227,7 @@ class CompanionWindow(QWidget):
 
         self._restore_visibility_preferences()
 
-        self.setWindowTitle("Tarkov Wiki Lite - Companion")
+        self.setWindowTitle(COMPANION_TITLE)
         self.resize(420, 650)
         self.setMinimumSize(320, 350)
 

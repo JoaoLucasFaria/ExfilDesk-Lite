@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QSlider, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from app.branding import OVERLAY_TITLE
 from app.models.guide_catalog import lookup_quest_guide
 from app.models.quest import name_of
 from app.services.companion_hotkey import CompanionHotkey
@@ -98,7 +99,7 @@ class CompanionOverlay(QWidget):
         super().__init__(None, flags)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setWindowTitle("Tarkov Wiki Lite - In-Game Companion")
+        self.setWindowTitle(OVERLAY_TITLE)
         self.setStyleSheet("""
             QLabel, QPushButton, QScrollArea, QGraphicsView { color: white; }
             QScrollArea, QGraphicsView { border: none; background: transparent; }

@@ -1,5 +1,5 @@
 
-"""Application entry point for Tarkov Wiki Lite."""
+"""Application entry point for ExfilDesk · LITE."""
 
 import argparse
 import sqlite3
@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory, gettempdir
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from app.branding import APP_NAME
 from app.services.profile_storage import ProfileConflict, ProfileError
 from app.ui.main_window import TarkovWikiLite
 
@@ -39,6 +40,7 @@ def main(argv: list[str] | None = None) -> int:
         profile = nullcontext()
     with profile as directory:
         app = QApplication([sys.argv[0], *qt_args])
+        app.setApplicationDisplayName(APP_NAME)
         options = {"sandbox_root": Path(directory) if directory is not None else None}
         if sandbox and args.onboarding:
             options["onboarding_preview"] = True

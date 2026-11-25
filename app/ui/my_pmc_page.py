@@ -740,6 +740,10 @@ class MyPMCPage(QWidget):
         else:
             self._global_mode_changed()
 
+    def profile_identity(self) -> tuple[str, str, int]:
+        """Return the normalized identity displayed for the active mode."""
+        return self.name_edit.text().strip(), self.faction_combo.currentText(), self.level_spin.value()
+
     def reload_progress_profile(self):
         self._profile_settings.reload()
         mode = self._mode()

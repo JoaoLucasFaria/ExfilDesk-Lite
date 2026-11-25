@@ -8,9 +8,9 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from PySide6.QtCore import QPoint, QRect, QSettings
-from PySide6.QtWidgets import QApplication, QFrame, QMessageBox
+from PySide6.QtWidgets import QApplication, QFrame, QMessageBox, QPushButton
 
-from app.models.quest_status import COMPLETED
+from app.models.quest_status import ACTIVE, COMPLETED
 from app.services.pmc_onboarding import onboarding_state
 from app.services.pmc_profile_settings import profile_snapshot
 from app.services.progress_manager import ProgressManager
@@ -49,6 +49,37 @@ class OnboardingTests(TestCase):
         self.assertIs(window.stack.currentWidget(), window.onboarding_page)
         self.assertEqual(onboarding_state(window.progress, window.settings), (True, None))
         return window.onboarding_page
+
+    def test_home_summary_follows_recorded_profile_and_game_mode(self):
+        window = self.open_window(sandbox_root=self.root / "sandbox")
+        window.pmc_page.faction_combo.setCurrentText("BEAR")
+        window.pmc_page.level_spin.setValue(24)
+        window.progress.set_quest_status("regular", "active-quest", ACTIVE)
+        window.progress.set_quest_status("regular", "completed-quest", COMPLETED)
+        window.progress.set_quest_status("pve", "pve-quest", COMPLETED)
+
+        window.open_page("home")
+        window.resize(window.minimumSize())
+        window.show()
+        self.app.processEvents()
+        viewport = window.home_page.viewport()
+        for button in window.home_page.findChildren(QPushButton):
+            if button.isVisible():
+                self.assertTrue(viewport.rect().contains(button.mapTo(viewport, button.rect().bottomRight())))
+        self.assertEqual(window.windowTitle(), "ExfilDesk · LITE [SANDBOX]")
+        self.assertIn("PvP  ·  BEAR  ·  Level 24", window.home_pmc_identity.text())
+        self.assertIn("1 active", window.home_pmc_progress.text())
+        self.assertIn("1 completed", window.home_pmc_progress.text())
+
+        window.mode.setCurrentIndex(window.mode.findData("pve"))
+        self.assertIn("PvE  ·  USEC  ·  Level 1", window.home_pmc_identity.text())
+        self.assertIn("0 active", window.home_pmc_progress.text())
+        self.assertIn("1 completed", window.home_pmc_progress.text())
+
+        open_pmc = next(button for button in window.home_page.findChildren(QPushButton)
+                        if button.text() == "Open My PMC")
+        open_pmc.click()
+        self.assertIs(window.stack.currentWidget(), window.pmc_page)
 
     def test_layout_centers_wide_and_keeps_fields_and_actions_accessible(self):
         window = self.open_window()

@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import QLockFile, QSettings, QStandardPaths
 
+from app.branding import APP_NAME
 from app.services.progress_manager import ProgressManager
 
 
@@ -214,7 +215,7 @@ class ProfileSession:
         self.lock.setStaleLockTime(0)
         if not self.lock.tryLock(0):
             if self.lock.error() == QLockFile.LockError.LockFailedError:
-                raise ProfileError(f'Tarkov Wiki Lite already has this profile open.\n\n{root}')
+                raise ProfileError(f'{APP_NAME} already has this profile open.\n\n{root}')
             raise ProfileError(f'Could not lock the profile directory.\n\n{root}')
         try:
             self.paths = prepare_profile(root, legacy, accept_conflict=accept_conflict)

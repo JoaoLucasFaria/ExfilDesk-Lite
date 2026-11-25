@@ -1,4 +1,4 @@
-"""Tarkov Wiki Lite — primeira versão.
+"""ExfilDesk · LITE — primeira versão.
 
 Interface em PySide6, sem navegador embutido.
 Consulta dados de missões pela API JSON do tarkov.dev e usa cache no HD.
@@ -7,11 +7,13 @@ Consulta dados de missões pela API JSON do tarkov.dev e usa cache no HD.
 from __future__ import annotations
 
 from asyncio import tasks
+from collections import Counter
 import html
 import json
 import sqlite3
 import sys
 from pathlib import Path
+from app.branding import APP_NAME, COMPANION_TITLE, OVERLAY_TITLE
 from app.services.traders import get_trader_name
 from urllib.parse import urlparse
 from app.services.tarkov_api import TarkovApi
@@ -27,7 +29,7 @@ from app.services.companion_preferences import CompanionPreferences
 from app.ui.companion_window import CompanionWindow
 from app.ui.companion_overlay import CompanionOverlay
 from app.services.item_catalog import ItemCatalog
-from app.models.quest_status import STATUS_LABELS
+from app.models.quest_status import ACTIVE, COMPLETED, STATUS_LABELS
 from app.models.guide_catalog import GuideCatalog
 from app.services.guide_images import GuideImageCache
 from app.ui.guide_viewer import GuideDialog
@@ -98,7 +100,7 @@ def esc(value: object) -> str:
 
 class TarkovWikiLite(QMainWindow):
 
-    """Main window for Tarkov Wiki Lite."""
+    """Main window for ExfilDesk · LITE."""
     
     def __init__(self, *, sandbox_root: Path | None = None, onboarding_preview=False,
                  legacy_root=None, accept_legacy_conflict=False) -> None:
@@ -119,7 +121,7 @@ class TarkovWikiLite(QMainWindow):
             )
             paths = self.profile_session.paths
         seed_catalogs(Path(legacy_root) / "cache" if legacy_root else CACHE_DIR, paths.cache)
-        title = "Tarkov Wiki Lite - v0.2"
+        title = APP_NAME
         self.setWindowTitle(f"{title} [SANDBOX]" if self.is_sandbox else title)
         self.resize(1120, 720)
         self.setMinimumSize(850, 550)
@@ -191,12 +193,12 @@ class TarkovWikiLite(QMainWindow):
         sidebar_layout.setContentsMargins(15, 22, 15, 16)
         sidebar_layout.setSpacing(8)
 
-        logo = QLabel("TARKOV\nWIKI LITE")
+        logo = QLabel(APP_NAME)
         logo.setStyleSheet("""
             color: #bdd393;
-            font-size: 21px;
+            font-size: 20px;
             font-weight: bold;
-            padding-bottom: 25px;
+            padding-bottom: 12px;
         """)
         sidebar_layout.addWidget(logo)
         if self.is_sandbox:
@@ -229,12 +231,6 @@ class TarkovWikiLite(QMainWindow):
 
         sidebar_layout.addStretch()
 
-        version = QLabel("v0.2  |  TARKOV COMPANION")
-        version.setStyleSheet(
-            "color: #788b91; font-size: 10px;"
-        )
-        sidebar_layout.addWidget(version)
-
         root_layout.addWidget(sidebar)
 
         # Page container
@@ -249,7 +245,8 @@ class TarkovWikiLite(QMainWindow):
             "my_pmc": 4,
         }
 
-        self.stack.addWidget(self._create_home_page())
+        self.home_page = self._create_home_page()
+        self.stack.addWidget(self.home_page)
         self.stack.addWidget(self._create_quests_page())
 
         item_thumbnails = ItemThumbnails(paths.cache / "item_thumbnails", self.api.network, self)
@@ -287,6 +284,7 @@ class TarkovWikiLite(QMainWindow):
               download_catalogs=self._download_pmc_catalogs,
           )
         self.stack.addWidget(self.pmc_page)
+        self.mode.currentIndexChanged.connect(self._refresh_home_pmc)
         transfer = ProgressTransfer(self.progress, self.settings, paths.backups)
         self.settings_page = SettingsPage(
             self.companion_preferences, self.mode, transfer, self._reload_transferred_progress,
@@ -339,20 +337,24 @@ class TarkovWikiLite(QMainWindow):
                 font-weight: bold;
             }
 
-            QPushButton#HomeCard {
-                background-color: #25342f;
-                border: 1px solid #3d5045;
-                border-radius: 10px;
-                padding: 24px;
-                text-align: left;
-                color: #dce9d1;
-                font-size: 15px;
+            QFrame#HomeOverview {
+                background-color: #1b252b;
+                border: 1px solid #344148;
+                border-radius: 8px;
+            }
+
+            QFrame#HomeOverview QLabel {
+                background-color: transparent;
+            }
+
+            QPushButton#HomeCompanion {
+                background-color: #344d3b;
+                border: 1px solid #607f62;
                 font-weight: bold;
             }
 
-            QPushButton#HomeCard:hover {
-                background-color: #344d3b;
-                border: 1px solid #91ad82;
+            QPushButton#HomeCompanion:hover {
+                background-color: #405b47;
             }
 
             QLineEdit, QComboBox, QPushButton {
@@ -433,6 +435,8 @@ class TarkovWikiLite(QMainWindow):
                     self.progress, self.cache, self.guide_images, self.companion_preferences,
                     guide_lookup=self.guide_catalog.lookup,
                 )
+                if self.is_sandbox:
+                    self.overlay_window.setWindowTitle(f"{OVERLAY_TITLE} [SANDBOX]")
                 self.overlay_window.preferences_changed.connect(self.settings_page.reflect_overlay_changes)
                 self.mode.currentIndexChanged.connect(self._update_overlay_mode)
             message = self.overlay_window.open_overlay(mode, self.companion_preferences.overlay_options(), self.screen())
@@ -454,7 +458,7 @@ class TarkovWikiLite(QMainWindow):
             )
             self.companion_window.objective_progress_changed.connect(self.pmc_page.invalidate_needed_items)
             if self.is_sandbox:
-                self.companion_window.setWindowTitle("Tarkov Wiki Lite - Companion [SANDBOX]")
+                self.companion_window.setWindowTitle(f"{COMPANION_TITLE} [SANDBOX]")
         else:
             self.companion_window.set_mode(mode)
 
@@ -885,59 +889,79 @@ class TarkovWikiLite(QMainWindow):
 
 
 
-    def _create_home_page(self) -> QWidget:
-        """Create a scrollable Home with pinned quests first."""
+    def _refresh_home_pmc(self) -> None:
+        if self.stack.currentWidget() is not self.home_page:
+            return
+        mode = self.mode.currentData()
+        name, faction, level = self.pmc_page.profile_identity()
+        identity = f"{name}  ·  " if name else ""
+        self.home_pmc_identity.setText(
+            f"{identity}{self.mode.currentText()}  ·  {faction}  ·  Level {level}"
+        )
+        counts = Counter(self.progress.get_quest_statuses(mode).values())
+        self.home_pmc_progress.setText(
+            f"Recorded quests  ·  {counts[ACTIVE]} active  ·  {counts[COMPLETED]} completed"
+        )
 
+    def _create_home_page(self) -> QWidget:
+        """Show the active PMC profile and keep pinned quests within reach."""
         self.home_expanded_quest_id = None
         self.home_card_panels = {}
         self.home_card_buttons = {}
 
         page = QScrollArea()
         page.setWidgetResizable(True)
-        page.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
-        page.setStyleSheet("QScrollArea { border: none; }")
+        page.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        page.setFrameShape(QFrame.Shape.NoFrame)
 
         content = QWidget()
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(32, 28, 32, 28)
-        layout.setSpacing(14)
-        layout.setSizeConstraint(
-            QLayout.SizeConstraint.SetMinimumSize
-        )
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(10)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
 
-        title = QLabel("WELCOME BACK, PMC.")
-        title.setStyleSheet("""
-            font-size: 28px;
-            font-weight: bold;
-            color: #e1e9d5;
-        """)
-        layout.addWidget(title)
+        actions = QHBoxLayout()
+        title = QLabel(APP_NAME)
+        title.setWordWrap(True)
+        title.setStyleSheet("font-size: 25px; font-weight: bold; color: #dce9d1;")
+        actions.addWidget(title)
+        actions.addStretch()
+        companion = QPushButton("Open Companion")
+        companion.setObjectName("HomeCompanion")
+        companion.clicked.connect(self.open_companion_mode)
+        actions.addWidget(companion)
+        layout.addLayout(actions)
 
-        subtitle = QLabel(
-            "Your lightweight companion for Escape from Tarkov."
-        )
-        subtitle.setStyleSheet(
-            "font-size: 13px; color: #9babad;"
-        )
-        layout.addWidget(subtitle)
         self.home_setup_hint = QLabel()
         self.home_setup_hint.setWordWrap(True)
         self.home_setup_hint.setStyleSheet("color: #a3b2b3;")
         self.home_setup_hint.hide()
         layout.addWidget(self.home_setup_hint)
 
-        companion_button = QPushButton(
-            "OPEN COMPANION MODE"
-        )
-        companion_button.setMinimumHeight(46)
-        companion_button.clicked.connect(
-            self.open_companion_mode
-        )
-        layout.addWidget(companion_button)
+        overview = QFrame()
+        overview.setObjectName("HomeOverview")
+        overview_layout = QHBoxLayout(overview)
+        overview_layout.setContentsMargins(14, 10, 14, 10)
+        details = QVBoxLayout()
+        details.setSpacing(4)
+        summary_title = QLabel("My PMC")
+        summary_title.setStyleSheet("color: #bdd393; font-weight: bold;")
+        details.addWidget(summary_title)
+        self.home_pmc_identity = QLabel()
+        self.home_pmc_identity.setTextFormat(Qt.TextFormat.PlainText)
+        self.home_pmc_identity.setWordWrap(True)
+        details.addWidget(self.home_pmc_identity)
+        self.home_pmc_progress = QLabel()
+        self.home_pmc_progress.setWordWrap(True)
+        self.home_pmc_progress.setStyleSheet("color: #a3b2b3; font-size: 12px;")
+        details.addWidget(self.home_pmc_progress)
+        overview_layout.addLayout(details, 1)
+        open_pmc = QPushButton("Open My PMC")
+        open_pmc.clicked.connect(lambda: self.open_page("my_pmc"))
+        overview_layout.addWidget(open_pmc)
+        layout.addWidget(overview)
 
-        pinned_title = QLabel("PINNED QUESTS")
+        pinned_title = QLabel("Pinned quests")
         pinned_title.setStyleSheet("""
             color: #bdd393;
             font-size: 15px;
@@ -967,43 +991,6 @@ class TarkovWikiLite(QMainWindow):
         )
 
         layout.addWidget(self.home_pins_container)
-
-        quick_title = QLabel("QUICK ACCESS")
-        quick_title.setStyleSheet("""
-            color: #bdd393;
-            font-size: 13px;
-            font-weight: bold;
-            margin-top: 18px;
-        """)
-        layout.addWidget(quick_title)
-
-        cards = QHBoxLayout()
-        cards.setSpacing(12)
-
-        for text, page_id in [
-            ("QUESTS\nObjectives & Rewards", "quests"),
-            ("ITEMS\nCrafts & Loot", "items"),
-            ("FLEA MARKET\nItem Prices", "flea"),
-        ]:
-            button = QPushButton(text)
-            button.setObjectName("HomeCard")
-            button.setMinimumHeight(100)
-            button.clicked.connect(
-                lambda checked=False, target=page_id:
-                    self.open_page(target)
-            )
-            cards.addWidget(button)
-
-        layout.addLayout(cards)
-
-        description = QLabel(
-            "All quest tracking is manual. "
-            "This app does not access the game."
-        )
-        description.setStyleSheet(
-            "color: #82989d; font-size: 12px;"
-        )
-        layout.addWidget(description)
 
         layout.addStretch()
         page.setWidget(content)
@@ -1220,6 +1207,7 @@ class TarkovWikiLite(QMainWindow):
             self.load_tasks()
 
         if page_id == "home":
+            self._refresh_home_pmc()
             self.refresh_home_pins()
 
         # Start item browsing only when Items is opened.
@@ -1589,6 +1577,7 @@ class TarkovWikiLite(QMainWindow):
 
     def _refresh_progress_views(self) -> None:
         self.pmc_page.refresh()
+        self._refresh_home_pmc()
         self.refresh_home_pins()
         self.update_quest_actions()
         companion = getattr(self, "companion_window", None)
