@@ -5,9 +5,9 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QTimerEvent
 from PySide6.QtGui import QCursor
-from PySide6.QtTest import QSignalSpy, QTest
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from app.models.quest_status import ACTIVE, COMPLETED, NOT_STARTED
@@ -50,8 +50,19 @@ class QuestQuickActionTests(TestCase):
 
     def open_window(self):
         window = TarkovWikiLite(sandbox_root=self.profile)
-        self.addCleanup(window.close)
+        self.addCleanup(self.close_window, window)
         return window
+
+    @staticmethod
+    def close_window(window):
+        companion = getattr(window, "companion_window", None)
+        if companion is not None:
+            companion.close()
+        window.close()
+        for widget in (companion, getattr(window, "overlay_window", None), window):
+            if widget is not None:
+                widget.deleteLater()
+                QCoreApplication.sendPostedEvents(widget, QEvent.Type.DeferredDelete)
 
     def home_action(self, text, quest_id=FIRST):
         panel = self.window.home_card_panels[quest_id]
@@ -212,31 +223,49 @@ class QuestQuickActionTests(TestCase):
 
     def test_confirmation_timeout_and_card_collapse_in_both_displays(self):
         self.pmc.task_pin_button.click()
-        with patch.object(QuestCompletionButton, "CONFIRM_TIMEOUT_MS", 20):
-            for display in ("window", "overlay"):
-                with self.subTest(display=display):
-                    companion = self.open_display(display)
-                    button = self.completion_button(companion)
-                    button.click()
-                    self.assertEqual(button.text(), "Confirm Complete?")
-                    timeout = QSignalSpy(button._timeout.timeout)
-                    self.assertTrue(timeout.wait(1000))
-                    self.assertEqual(button.text(), "Complete Task")
-                    button.click()
-                    if display == "overlay":
-                        title = next(b for b in companion.scroll.widget().findChildren(QPushButton)
-                                     if b.property("quest_id") == FIRST)
-                    else:
-                        title = next(b for b in companion.scroll.widget().findChildren(QPushButton)
-                                     if b.text().endswith("Hide"))
-                    title.click()
-                    self.assertFalse(button.isVisible())
-                    self.assertEqual(button.text(), "Complete Task")
-                    title.click()
-                    button.click()
-                    companion.close()
-                    reopened = self.open_display(display)
-                    self.assertEqual(self.completion_button(reopened).text(), "Complete Task")
+        for display in ("window", "overlay"):
+            with self.subTest(display=display), patch(
+                "app.ui.quest_completion_button.monotonic", return_value=100,
+            ) as clock:
+                companion = self.open_display(display)
+                button = self.completion_button(companion)
+                button.click()
+                self.assertEqual(button.text(), "Confirm Complete?")
+                timer = button._timeout
+                self.assertTrue(timer.isActive())
+                self.assertTrue(timer.isSingleShot())
+                self.assertEqual(timer.interval(), 6000)
+
+                # Deliver the armed timer's Qt event without spinning a nested event loop.
+                clock.return_value += 6
+                QCoreApplication.sendEvent(timer, QTimerEvent(timer.timerId()))
+                self.assertFalse(timer.isActive())
+                self.assertEqual(button.text(), "Complete Task")
+
+                # A late click must still cancel if the event loop has not delivered the timeout.
+                button.click()
+                clock.return_value += 6
+                button.click()
+                self.assertFalse(timer.isActive())
+                self.assertEqual(button.text(), "Complete Task")
+
+                button.click()
+                if display == "overlay":
+                    title = next(b for b in companion.scroll.widget().findChildren(QPushButton)
+                                 if b.property("quest_id") == FIRST)
+                else:
+                    title = next(b for b in companion.scroll.widget().findChildren(QPushButton)
+                                 if b.text().endswith("Hide"))
+                title.click()
+                self.assertFalse(button.isVisible())
+                self.assertFalse(timer.isActive())
+                self.assertEqual(button.text(), "Complete Task")
+                title.click()
+                button.click()
+                companion.close()
+                self.assertFalse(timer.isActive())
+                reopened = self.open_display(display)
+                self.assertEqual(self.completion_button(reopened).text(), "Complete Task")
         self.assertEqual(self.window.progress.get_state("regular", FIRST)["status"], ACTIVE)
 
     def test_overlay_auto_hide_mode_change_refresh_and_external_completion_cancel(self):
