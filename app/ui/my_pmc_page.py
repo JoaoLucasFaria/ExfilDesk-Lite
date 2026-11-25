@@ -15,7 +15,7 @@ from PySide6.QtCore import Qt, QSettings, QSignalBlocker
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
-    QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTableWidget,
+    QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStyle, QTableWidget,
     QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -394,6 +394,8 @@ class MyPMCPage(QWidget):
         panel_layout.setContentsMargins(7, 0, 0, 0)
         panel_layout.setSpacing(8)
         self.details = QTextBrowser()
+        self.details.setMinimumHeight(72)
+        self.details.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self.details.setAccessibleName("Read-only quest preview")
         self.details.setOpenLinks(False)
         self.details.setHtml("<p>Select a quest to see its requirements.</p>")
@@ -422,6 +424,10 @@ class MyPMCPage(QWidget):
         self.quest_status_summary = self._muted("")
         status_layout.addWidget(self.quest_status_summary)
         status_controls = QGridLayout()
+        status_controls.setSpacing(8)
+        for column in range(2):
+            status_controls.setColumnMinimumWidth(column, 120)
+            status_controls.setColumnStretch(column, 1)
         self.status_buttons = {}
         for index, (status, label) in enumerate((
             (ACTIVE, "Mark Active"), (COMPLETED, "Mark Completed"),
@@ -431,18 +437,33 @@ class MyPMCPage(QWidget):
             button.setEnabled(False)
             button.clicked.connect(lambda checked=False, target=status: self._set_quest_status(target))
             self.status_buttons[status] = button
-            status_controls.addWidget(button, index // 2, index % 2)
-        status_layout.addLayout(status_controls)
+            if status != NOT_STARTED:
+                policy = button.sizePolicy()
+                policy.setRetainSizeWhenHidden(True)
+                button.setSizePolicy(policy)
+                status_controls.addWidget(button, index // 2, index % 2)
+
         self.task_pin_button = QPushButton("Pin Quest")
         self.task_pin_button.clicked.connect(self._toggle_task_pin)
-        status_layout.addWidget(self.task_pin_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        status_controls.addWidget(self.task_pin_button, 1, 1)
+        status_layout.addLayout(status_controls)
+        status_layout.addWidget(self.status_buttons[NOT_STARTED])
         self.quest_status_panel.hide()
         panel_layout.addWidget(self.quest_status_panel)
         self.open_quests_button = QPushButton("Open in Quests")
         self.open_quests_button.setEnabled(False)
         self.open_quests_button.clicked.connect(self._open_in_quests)
         panel_layout.addWidget(self.open_quests_button)
-        splitter.addWidget(panel)
+        details_scroll = QScrollArea()
+        details_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        details_scroll.setWidgetResizable(True)
+        details_scroll.setWidget(panel)
+        scrollbar_width = details_scroll.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
+        margins = panel_layout.contentsMargins()
+        details_scroll.setMinimumWidth(
+            status_controls.minimumSize().width() + margins.left() + margins.right() + scrollbar_width
+        )
+        splitter.addWidget(details_scroll)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
         splitter.setSizes([570, 360])
