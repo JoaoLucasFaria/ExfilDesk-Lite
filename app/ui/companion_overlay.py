@@ -350,7 +350,7 @@ class CompanionOverlay(QWidget):
         rows = pinned_tasks(self.progress, self.cache, self.mode)
         self.expanded_quests.intersection_update(quest_id for quest_id, _ in rows)
         if not rows:
-            layout.addWidget(self._label("No pinned quests. Pin a quest in Quests to see it here."))
+            layout.addWidget(self._label("No pinned quests. Pin a quest in Quests or My PMC Tasks."))
         for quest_id, task in rows:
             if task is None:
                 layout.addWidget(self._label(f"Quest {quest_id[:8]} - cached data unavailable."))

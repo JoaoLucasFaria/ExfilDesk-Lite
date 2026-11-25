@@ -63,12 +63,13 @@ class MyPMCPage(QWidget):
     def __init__(self, progress, cache, global_mode_combo, on_progress_changed=None, *,
                  settings: QSettings, hideout_catalog=None, hideout_item_names=None,
                  needed_item_names=None, item_thumbnails=None, needed_short_names=None,
-                 initialize_profile=True, download_catalogs=None):
+                 initialize_profile=True, download_catalogs=None, on_pin_changed=None):
         super().__init__()
         self.progress = progress
         self.cache = cache
         self.global_mode_combo = global_mode_combo
         self.on_progress_changed = on_progress_changed
+        self.on_pin_changed = on_pin_changed
         self.download_catalogs = download_catalogs
         self.settings = settings
         self._profile_settings = PMCProfileSettings(progress, settings)
@@ -432,6 +433,9 @@ class MyPMCPage(QWidget):
             self.status_buttons[status] = button
             status_controls.addWidget(button, index // 2, index % 2)
         status_layout.addLayout(status_controls)
+        self.task_pin_button = QPushButton("Pin Quest")
+        self.task_pin_button.clicked.connect(self._toggle_task_pin)
+        status_layout.addWidget(self.task_pin_button, alignment=Qt.AlignmentFlag.AlignLeft)
         self.quest_status_panel.hide()
         panel_layout.addWidget(self.quest_status_panel)
         self.open_quests_button = QPushButton("Open in Quests")
@@ -1231,6 +1235,7 @@ class MyPMCPage(QWidget):
             bool(entry) and (qid in self._visible_ids or qid in self._hidden_ids)
         )
         self.quest_status_panel.setVisible(bool(entry))
+        self.refresh_task_pin()
         for status, button in self.status_buttons.items():
             available = bool(entry and entry.recorded_status != status)
             button.setEnabled(available)
@@ -1375,6 +1380,25 @@ class MyPMCPage(QWidget):
                 self, "Quests navigation unavailable",
                 "This app version does not expose open_quest_from_items().",
             )
+
+    def refresh_task_pin(self):
+        quest_id = self._selected_quest_id
+        available = quest_id in self.evaluations
+        pinned = available and self.progress.get_state(self._mode(), quest_id)["pinned"]
+        self.task_pin_button.setEnabled(available)
+        self.task_pin_button.setText("Unpin Quest" if pinned else "Pin Quest")
+
+    def _toggle_task_pin(self):
+        quest_id = self._selected_quest_id
+        if quest_id not in self.evaluations:
+            return
+        mode = self._mode()
+        pinned = self.progress.get_state(mode, quest_id)["pinned"]
+        self.progress.set_pinned(mode, quest_id, not pinned)
+        if self.on_pin_changed is None:
+            self.refresh_task_pin()
+        else:
+            self.on_pin_changed()
 
     def _set_quest_status(self, status):
         quest_id = self._selected_quest_id

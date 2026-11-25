@@ -339,7 +339,7 @@ class CompanionWindow(QWidget):
         if not pinned:
             empty = QLabel(
                 "No pinned quests.\n\n"
-                "Pin a quest in the Quests tab first."
+                "Pin a quest in Quests or My PMC Tasks."
             )
             empty.setWordWrap(True)
             layout.addWidget(empty)

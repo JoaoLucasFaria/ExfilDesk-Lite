@@ -275,6 +275,7 @@ class TarkovWikiLite(QMainWindow):
               global_mode_combo=self.mode,
               settings=self.settings,
               on_progress_changed=self._refresh_progress_views,
+              on_pin_changed=self._refresh_pin_views,
               hideout_catalog=self.items_page.hideout_requirements,
               hideout_item_names=self._hideout_item_names,
               needed_item_names=self._needed_item_names,
@@ -438,7 +439,6 @@ class TarkovWikiLite(QMainWindow):
                 if self.is_sandbox:
                     self.overlay_window.setWindowTitle(f"{OVERLAY_TITLE} [SANDBOX]")
                 self.overlay_window.preferences_changed.connect(self.settings_page.reflect_overlay_changes)
-                self.mode.currentIndexChanged.connect(self._update_overlay_mode)
             message = self.overlay_window.open_overlay(mode, self.companion_preferences.overlay_options(), self.screen())
             if message:
                 self.settings_page.message.setText(message)
@@ -468,10 +468,6 @@ class TarkovWikiLite(QMainWindow):
         if first_open or options != self._applied_companion_options:
             self._place_companion(companion, options, first_open)
             self._applied_companion_options = options
-
-    def _update_overlay_mode(self, *_):
-        if self.overlay_window.isVisible():
-            self.overlay_window.set_mode(self.mode.currentData())
 
     def closeEvent(self, event):
         overlay = getattr(self, "overlay_window", None)
@@ -582,12 +578,15 @@ class TarkovWikiLite(QMainWindow):
 
     def refresh_home_pins(self) -> None:
         """Show all pinned quests with expandable details."""
-        overlay = getattr(self, "overlay_window", None)
-        if overlay is not None and overlay.isVisible():
-            overlay.refresh()
-
-
         mode = self.mode.currentData()
+        for name in ("overlay_window", "companion_window"):
+            window = getattr(self, name, None)
+            if window is not None and window.isVisible():
+                if window.mode == mode:
+                    window.refresh()
+                else:
+                    window.set_mode(mode)
+
         mode_label = "PvP" if mode == "regular" else "PvE"
         pinned_ids = self.progress.get_pinned_quests(mode)
 
@@ -599,6 +598,7 @@ class TarkovWikiLite(QMainWindow):
             item = self.home_pins_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.hide()
                 widget.deleteLater()
 
         self.home_card_panels = {}
@@ -607,7 +607,7 @@ class TarkovWikiLite(QMainWindow):
         if not pinned_ids:
             self.home_expanded_quest_id = None
             empty = QLabel(
-                "No pinned quests yet. Open Quests and pin one!"
+                "No pinned quests yet. Pin one in Quests or My PMC Tasks."
             )
             empty.setWordWrap(True)
             empty.setStyleSheet("color: #82989d;")
@@ -672,7 +672,7 @@ class TarkovWikiLite(QMainWindow):
             card_layout.addWidget(button)
 
             details = self.build_home_quest_details(
-                task, quest_id, mode
+                task, quest_id, mode, completed=state["completed"]
             )
 
             card_layout.addWidget(details)
@@ -708,7 +708,7 @@ class TarkovWikiLite(QMainWindow):
             )
 
     def build_home_quest_details(
-        self, task: dict | None, quest_id: str, mode: str
+        self, task: dict | None, quest_id: str, mode: str, *, completed: bool
     ) -> QWidget:
         """Create readable quest details inside Home."""
 
@@ -716,6 +716,17 @@ class TarkovWikiLite(QMainWindow):
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(12, 8, 12, 12)
         layout.setSpacing(10)
+
+        actions = QHBoxLayout()
+        unpin = QPushButton("Unpin")
+        unpin.clicked.connect(lambda: self._set_quest_pin(mode, quest_id, False))
+        actions.addWidget(unpin)
+        if not completed:
+            complete = QPushButton("Mark Completed")
+            complete.clicked.connect(lambda: self._set_quest_completion(mode, quest_id, True))
+            actions.addWidget(complete)
+        actions.addStretch()
+        layout.addLayout(actions)
 
         if task is None:
             label = QLabel("Quest data unavailable in local cache.")
@@ -1315,6 +1326,7 @@ class TarkovWikiLite(QMainWindow):
 
         # Request fresh data if the cache is unavailable
         self.status.setText("Downloading quest data...")
+        self.refresh_home_pins()
 
         self.api.get_json(
             f"{BASE_URL}/{mode}/tasks",
@@ -1523,21 +1535,18 @@ class TarkovWikiLite(QMainWindow):
         mode = self.mode.currentData()
         quest_id = str(quest["id"])
     
-        self.progress.set_pinned(
-            mode, quest_id, checked
-        )
-    
-        self.pin_button.setText(
-            "Unpin Quest" if checked else "Pin Quest"
-        )
-    
-        self.status.setText(
-            "Quest pinned" if checked else "Quest unpinned"
-        )
+        self._set_quest_pin(mode, quest_id, checked)
 
+    def _set_quest_pin(self, mode: str, quest_id: str, pinned: bool) -> None:
+        self.progress.set_pinned(mode, quest_id, pinned)
+        self._refresh_pin_views()
+        self.status.setText("Quest pinned" if pinned else "Quest unpinned")
+
+    def _refresh_pin_views(self) -> None:
+        self.pmc_page.refresh_task_pin()
+        self.update_quest_actions()
         self.refresh_home_pins()
-    
-    
+
     def _hideout_item_names(self, item_ids: set[str]) -> dict[str, str]:
         """Reuse item identities already loaded by Quests and Items."""
         names = {item_id: self.item_catalog.names[item_id] for item_id in item_ids
@@ -1580,9 +1589,6 @@ class TarkovWikiLite(QMainWindow):
         self._refresh_home_pmc()
         self.refresh_home_pins()
         self.update_quest_actions()
-        companion = getattr(self, "companion_window", None)
-        if companion is not None and companion.isVisible():
-            companion.refresh()
 
     def on_completed_toggled(self, checked: bool) -> None:
         """Save the completion state of a quest."""
@@ -1595,20 +1601,12 @@ class TarkovWikiLite(QMainWindow):
         mode = self.mode.currentData()
         quest_id = str(quest["id"])
     
-        self.progress.set_completed(
-            mode, quest_id, checked
-        )
-    
-        self.completed_button.setText(
-            "Mark Incomplete" if checked else "Mark Completed"
-        )
-    
-        self.status.setText(
-            "Quest completed" if checked else "Quest marked incomplete"
-        )
+        self._set_quest_completion(mode, quest_id, checked)
 
+    def _set_quest_completion(self, mode: str, quest_id: str, completed: bool) -> None:
+        self.progress.set_completed(mode, quest_id, completed)
         self._refresh_progress_views()
-    
+        self.status.setText("Quest completed" if completed else "Quest marked incomplete")
 
     def render_dependencies_html(self, task: dict) -> str:
         """Render quest prerequisites and related future quests."""
@@ -1935,10 +1933,6 @@ class TarkovWikiLite(QMainWindow):
         task = self.get_selected_quest()
         self._show_guide_state(self.guide_catalog.lookup(task) if task else None)
         self.refresh_home_pins()
-        for name in ("companion_window", "overlay_window"):
-            window = getattr(self, name, None)
-            if window is not None and window.isVisible():
-                window.refresh()
 
     def _show_guide_state(self, guide):
         self.guide_button.setEnabled(bool(guide and guide.images))
