@@ -1,11 +1,11 @@
 {
   "item_name": "Dorm room 206 key",
   "map": "Customs",
-  "unlocks": "Room 206 in the two-story Dorms building, used in Operation Aquarius - Part 1.",
-  "lock_location": "Customs — two-story Dorms, second floor, door 206.",
+  "unlocks": "Room 206, where Therapist's water stockpile objective is located.",
+  "lock_location": "Look for 206 painted on the wall beside the white door with a metal grille. The reference shows a blue barrel beside the door.",
   "behind_lock": [
-    "Potential water-related loose loot, including bottled water, Aquamari, purified water and water filters.",
-    "Check between boxes and on or inside wooden crates."
+    "The water stockpile is beside the crates and blue drums. Enter the room to locate it for Therapist.",
+    "Possible loose spawns around the boxes and crates include bottled water, Aquamari, purified water and water filters. Availability varies by raid."
   ],
   "loot_sources": [
     "Jackets",
@@ -14,7 +14,29 @@
   ],
   "fixed_spawns": [],
   "notes": [
-    "Therapist’s Operation Aquarius - Part 1 requires access to the room."
+    "The local quest catalog uses Operation Aquarius for the mission historically titled Operation Aquarius - Part 1."
   ],
-  "source": "https://escapefromtarkov.fandom.com/wiki/Dorm_room_206_key"
+  "source": "https://escapefromtarkov.fandom.com/wiki/Dorm_room_206_key",
+  "where_to_use": "Customs, second floor of the two-story Dorms building.",
+  "relevance": [
+    "task",
+    "loot"
+  ],
+  "related_quests": [
+    "Operation Aquarius - Part 1"
+  ],
+  "visual_references": [
+    {
+      "title": "Two-story Dorms and room 206 on the floor plan",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:OP_Aquarius1_Customs.png"
+    },
+    {
+      "title": "Room 206 door and hallway",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:Rom_206_door.png"
+    }
+  ],
+  "editorial_notes": [
+    "Key sources and possible loot: EFT Wiki Dorm room 206 key. The stockpile location is documented on Operation Aquarius - Part 1.",
+    "The map bears @re3mr and Low Effort Saltbox credits. The EFT Toolset attribution lists Muhawi for the map and Maskaplovitch for the door screenshot, and reports CC BY-NC-SA."
+  ]
 }

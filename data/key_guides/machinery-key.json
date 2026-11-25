@@ -1,10 +1,10 @@
 {
   "item_name": "Machinery key",
   "map": "Customs",
-  "unlocks": "Driver-side door of the orange tanker truck at the construction site",
-  "lock_location": "Construction area, Customs — orange fuel tanker truck, driver's door.",
+  "unlocks": "The driver-side door of the gray tanker cab.",
+  "lock_location": "Look for the orange tank beside the unfinished concrete structure. The cab door is above the wooden pallet shown in the reference.",
   "behind_lock": [
-    "Quest-related truck cabin; no regular loot is documented when Background Check is not active."
+    "With Background Check active, look for the Bronze pocket watch on the cab floor between the pedals and driver's seat."
   ],
   "loot_sources": [
     "Jackets",
@@ -12,10 +12,30 @@
     "Scav pockets and bags"
   ],
   "fixed_spawns": [
-    "Customs: blue jackets in room 205 of the three-story Dorms (documented guaranteed spawn; subject to patches)."
+    "Check the blue jackets beside the wardrobe in room 205, on the second floor of three-story Dorms."
   ],
-  "notes": [
-    "Used for the Background Check task."
+  "notes": [],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Machinery_key",
+  "where_to_use": "Customs construction site, at the orange fuel tanker.",
+  "relevance": [
+    "task"
   ],
-  "source": "https://escapefromtarkov.fandom.com/wiki/Machinery_key"
+  "related_quests": [
+    "Background Check"
+  ],
+  "visual_references": [
+    {
+      "title": "Customs map with Dorms and the tanker marked",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:Checking_Map.png"
+    },
+    {
+      "title": "Driver-side door outlined in red",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:Machinery_Key_Door.png"
+    }
+  ],
+  "editorial_notes": [
+    "Room 205 is where you look for the key. The lock is on the tanker.",
+    "Quest and pickup context: EFT Wiki Background Check and Jacket (Machinery key). These references describe the location, and availability can vary by raid.",
+    "Visual references are links. The map bears @re3mr and Low Effort Saltbox credits; the EFT Toolset attribution lists Muhawi for both Wiki files and reports CC BY-NC-SA."
+  ]
 }

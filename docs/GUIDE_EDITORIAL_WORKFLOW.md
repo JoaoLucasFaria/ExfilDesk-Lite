@@ -15,6 +15,7 @@ The existing `url` (HTTPS) and `source` (HTTP or HTTPS) are required. Each image
 | `description` | Specific caption describing where to look or what to do. |
 | `objective_id` | Stable objective identifier if available. Existing free-text objective labels still work. |
 | `stage` | Optional player-facing step label for the gallery. |
+| `visual_review` | Use `verified` after inspecting the actual referenced image and checking its caption, or `pending` when inspection is outstanding. Older files may omit it. |
 | `image_type` | Optional category such as `location`, `map`, `overview`, `extract`, `route` or `item_spot`. |
 
 The viewer uses editorial order when every image has a valid, unique position.
@@ -55,7 +56,10 @@ Use `--directory` to audit a separate batch folder. With no `--output`, the tool
 prints JSON to stdout. Reports include issue counts and a queue keyed by filename,
 with the original one-based image index for quest rows. The audit flags known
 caption templates and order problems, missing key fields and provisional hints.
-It does not verify the underlying claims.
+The quest report includes `visual_review_by_guide` with separate counts for
+verified, pending and unrecorded images. Pending or invalid values get per-image
+findings even when a caption is present. These counts report editorial markers;
+the audit itself does not inspect images or verify claims.
 
 Start with a small batch of frequently used quest routes and the keys they
 require. Confirm the image order and the lock or location references together.

@@ -3,31 +3,43 @@
   "name": "Operation Aquarius",
   "images": [
     {
-      "title": "Inside Room 206",
-      "description": "Wiki location reference for: Locate the water stockpile hidden inside one of the dorm rooms on Customs.",
-      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/99/Inside-Room-206.png/revision/latest?cb=20180314234507",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Inside-Room-206.png",
-      "objective_id": "Locate the water stockpile hidden inside one of the dorm rooms on Customs"
-    },
-    {
-      "title": "OP Aquarius1 Customs",
-      "description": "Wiki location reference for: Locate the water stockpile hidden inside one of the dorm rooms on Customs.",
+      "title": "Two-story Dorms and room 206",
+      "description": "The red circle identifies the smaller Dorms building. The floor-plan inset boxes room 206 on the upper floor.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/92/OP_Aquarius1_Customs.png/revision/latest?cb=20220211210242",
       "source": "https://escapefromtarkov.fandom.com/wiki/File:OP_Aquarius1_Customs.png",
-      "objective_id": "Locate the water stockpile hidden inside one of the dorm rooms on Customs"
+      "objective_id": "Locate the water stockpile hidden inside one of the dorm rooms on Customs",
+      "order": 10,
+      "image_type": "map",
+      "visual_review": "verified"
     },
     {
-      "title": "Rom 206 door",
-      "description": "Wiki location reference for: Locate the water stockpile hidden inside one of the dorm rooms on Customs.",
+      "title": "Room 206 key icon",
+      "description": "Bring the Dorm room 206 key. Its inventory tile shows a blue-headed key labeled Dorm 206.",
+      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/5/5e/Key-206-Icon.png/revision/latest?cb=20220707185425",
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Key-206-Icon.png",
+      "order": 20,
+      "image_type": "item_icon",
+      "visual_review": "verified"
+    },
+    {
+      "title": "Room 206 door",
+      "description": "Look for 206 painted beside the reinforced white door. A blue barrel stands next to the doorway in this view.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/de/Rom_206_door.png/revision/latest?cb=20260416025126",
       "source": "https://escapefromtarkov.fandom.com/wiki/File:Rom_206_door.png",
-      "objective_id": "Locate the water stockpile hidden inside one of the dorm rooms on Customs"
+      "objective_id": "Locate the water stockpile hidden inside one of the dorm rooms on Customs",
+      "order": 30,
+      "image_type": "location",
+      "visual_review": "verified"
     },
     {
-      "title": "Key 206 Icon",
-      "description": "Item or equipment appearance reference: Key 206 Icon.",
-      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/5/5e/Key-206-Icon.png/revision/latest?cb=20220707185425",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Key-206-Icon.png"
+      "title": "Water stockpile",
+      "description": "The blue drums and wooden crates by the curtains identify the water stockpile. Loose loot around the crates varies by raid.",
+      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/99/Inside-Room-206.png/revision/latest?cb=20180314234507",
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Inside-Room-206.png",
+      "objective_id": "Locate the water stockpile hidden inside one of the dorm rooms on Customs",
+      "order": 40,
+      "image_type": "item_spot",
+      "visual_review": "verified"
     }
   ]
 }

@@ -103,3 +103,21 @@ class EditorialGuideTests(TestCase):
             for issue in ("provisional", "provisional_map", "missing_where_to_use",
                           "missing_behind_lock", "missing_visual_references"):
                 self.assertEqual(result["counts"][issue], 1)
+
+    def test_visual_review_is_independent_of_caption_quality(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / f"{QUEST_ID}.json"
+            path.write_text(quest_json([
+                dict(IMAGE, order=1, description="A blue barrel stands by the door.", visual_review="pending"),
+                dict(IMAGE, order=2, visual_review="verified"),
+                dict(IMAGE, order=3, description="Turn at the stairs."),
+                dict(IMAGE, order=4, description="Find the open door.", visual_review=["verified"]),
+            ]), encoding="utf-8")
+            report = audit(root, "quests")
+            self.assertEqual(report["visual_review_by_guide"][path.name], {
+                "invalid": 1, "pending": 1, "unrecorded": 1, "verified": 1,
+            })
+            self.assertEqual([(row["image"], row["issue"]) for row in report["findings"]], [
+                (1, "visual_review_pending"), (2, "missing_description"), (4, "visual_review_invalid"),
+            ])

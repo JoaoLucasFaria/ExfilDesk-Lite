@@ -3,34 +3,52 @@
   "name": "The Extortionist",
   "images": [
     {
-      "title": "Customs",
-      "description": "Wiki location reference: Customs.",
+      "title": "Messenger and cabin map",
+      "description": "The red circles mark the dead Scav behind the garages and the portable cabin near Warehouse 4.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/66/Customs.PNG/revision/latest?cb=20221204183402",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Customs.PNG"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Customs.PNG",
+      "order": 10,
+      "image_type": "map",
+      "visual_review": "verified"
     },
     {
-      "title": "The cabin that is opened by the unknown key",
-      "description": "Wiki location reference: The cabin that is opened by the unknown key.",
-      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/a/a6/The_cabin_that_is_opened_by_the_unknown_key.png/revision/latest?cb=20220820190601",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:The_cabin_that_is_opened_by_the_unknown_key.png"
-    },
-    {
-      "title": "Docs 0048 The Extortionist",
-      "description": "Wiki visual reference: Docs 0048 The Extortionist.",
-      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/c/c0/Docs_0048-The_Extortionist.png/revision/latest?cb=20220821162246",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Docs_0048-The_Extortionist.png"
-    },
-    {
-      "title": "The bush where the hidden body is",
-      "description": "Wiki visual reference: The bush where the hidden body is.",
+      "title": "Messenger behind the garages",
+      "description": "Look beneath the dense bush along the concrete wall. Part of the messenger is visible through the leaves.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/2f/The_bush_where_the_hidden_body_is.png/revision/latest?cb=20220706015222",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:The_bush_where_the_hidden_body_is.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:The_bush_where_the_hidden_body_is.png",
+      "order": 20,
+      "image_type": "item_spot",
+      "objective_id": "Locate the messenger's body on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Unknown key Icon",
-      "description": "Item or equipment appearance reference: Unknown key Icon.",
+      "title": "Unknown key icon",
+      "description": "The inventory tile shows a long silver key labeled Unknown.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/f/f9/Unknown-key-Icon.png/revision/latest?cb=20230115110626",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Unknown-key-Icon.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Unknown-key-Icon.png",
+      "order": 30,
+      "image_type": "item_icon",
+      "visual_review": "verified"
+    },
+    {
+      "title": "Crane-yard cabin door",
+      "description": "Unlock the door between the two barred windows. The corrugated cabin stands beside the crane tracks, with a pallet in front.",
+      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/a/a6/The_cabin_that_is_opened_by_the_unknown_key.png/revision/latest?cb=20220820190601",
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:The_cabin_that_is_opened_by_the_unknown_key.png",
+      "order": 40,
+      "image_type": "location",
+      "objective_id": "Locate the place where the messenger hid the cargo on Customs",
+      "visual_review": "verified"
+    },
+    {
+      "title": "Folder under the jacket",
+      "description": "Inside the cabin, check under the jacket on the floor. The red inset shows the pickup prompt for Secure Folder 0048.",
+      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/c/c0/Docs_0048-The_Extortionist.png/revision/latest?cb=20220821162246",
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Docs_0048-The_Extortionist.png",
+      "order": 50,
+      "image_type": "item_spot",
+      "objective_id": "Locate and obtain the hidden valuable cargo on Customs",
+      "visual_review": "verified"
     }
   ]
 }

@@ -1,11 +1,10 @@
 {
   "item_name": "Unknown key",
   "map": "Customs",
-  "unlocks": "Locked cabin at the crane yard, used to recover Secure Folder 0048 for The Extortionist.",
-  "lock_location": "Customs — the cabin at the crane yard, near the construction/industrial area.",
+  "unlocks": "The door of the portable cabin containing the Extortionist quest item.",
+  "lock_location": "Look for the corrugated cabin beside the forklift and crane. The door is on the long side, between the two windows in the linked approach photo.",
   "behind_lock": [
-    "Secure Folder 0048 for The Extortionist when the quest is active.",
-    "No regular loot is documented for the locked cabin outside the quest."
+    "Secure Folder 0048 is under clothing on the cabin floor while The Extortionist is active."
   ],
   "loot_sources": [
     "Jackets",
@@ -13,10 +12,34 @@
     "Scav pockets and bags"
   ],
   "fixed_spawns": [
-    "Customs — on the dead messenger Scav in a bush behind the garages. The community wiki documents one key there per raid; verify after patches."
+    "Check the dead messenger Scav in a bush behind the garages on Customs. The key may already have been taken."
   ],
-  "notes": [
-    "Needed to access the location for Skier’s quest The Extortionist."
+  "notes": [],
+  "source": "https://escapefromtarkov.fandom.com/wiki/Unknown_key",
+  "where_to_use": "Customs crane yard, at the small portable cabin beside the crane tracks.",
+  "relevance": [
+    "task"
   ],
-  "source": "https://escapefromtarkov.fandom.com/wiki/Unknown_key"
+  "related_quests": [
+    "The Extortionist"
+  ],
+  "visual_references": [
+    {
+      "title": "Customs map with messenger and cabin marked",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:Customs.PNG"
+    },
+    {
+      "title": "Crane-yard cabin door between the barred windows",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:The_cabin_that_is_opened_by_the_unknown_key.png"
+    },
+    {
+      "title": "Tarkov Help approach photo with the cabin highlighted",
+      "url": "https://minio.tarkov.help/production/img/articles/vremyanka-mezhdu-prohodnoj-i-vodohranilishhem.jpg"
+    }
+  ],
+  "editorial_notes": [
+    "Key pickup and cargo context: EFT Wiki Unknown key and The Extortionist. The approach photo on Tarkov Help was inspected separately.",
+    "Tarkov Help approach photo is an external reference from https://tarkov.help/en/quest/the-extortionist. Individual image authorship and reuse license were not verified.",
+    "The linked Customs map credits @re3mr and Low Effort Saltbox. The original map and door photo were inspected in Guide Viewer."
+  ]
 }

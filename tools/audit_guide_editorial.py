@@ -11,19 +11,26 @@ from app.models.guide_catalog import (
 from app.services.item_key_guides import GUIDES_DIRECTORY, _validate, is_provisional_key_guide
 
 
-def quest_issues(path: Path, data: dict, raw: bytes) -> list[dict]:
+def quest_issues(path: Path, data: dict, raw: bytes) -> tuple[list[dict], Counter]:
     _parse_guide(raw, path.stem)
     images = data["images"]
     if not images:
-        return [{"issue": "no_images"}]
+        return [{"issue": "no_images"}], Counter()
 
     positions = Counter(image_order(image) for image in images)
     findings = []
+    visual_counts = Counter()
     for index, image in enumerate(images, 1):
         title = image.get("title") or ""
         caption = image.get("description")
         position = image_order(image)
         issues = []
+        review = image.get("visual_review", "unrecorded")
+        if review not in ("verified", "pending", "unrecorded"):
+            review = "invalid"
+        visual_counts[review] += 1
+        if review in ("pending", "invalid"):
+            issues.append(f"visual_review_{review}")
         if not isinstance(caption, str) or not caption.strip():
             issues.append("missing_description")
         elif is_generic_image_description(caption) or (
@@ -35,7 +42,7 @@ def quest_issues(path: Path, data: dict, raw: bytes) -> list[dict]:
         elif positions[position] > 1:
             issues.append("duplicate_order")
         findings.extend({"image": index, "title": title, "issue": issue} for issue in issues)
-    return findings
+    return findings, visual_counts
 
 
 def key_issues(data: dict) -> list[dict]:
@@ -61,6 +68,7 @@ def audit(directory: Path, kind: str) -> dict:
     if not directory.is_dir():
         raise ValueError(f"Guide directory unavailable: {directory}")
     results = []
+    visual_by_guide = {}
     paths = sorted(directory.glob("*.json"))
     for path in paths:
         try:
@@ -72,18 +80,25 @@ def audit(directory: Path, kind: str) -> dict:
             data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_keys)
             if not isinstance(data, dict):
                 raise ValueError("Expected a JSON object.")
-            findings = quest_issues(path, data, raw) if kind == "quests" else key_issues(data)
+            if kind == "quests":
+                findings, visual_counts = quest_issues(path, data, raw)
+                visual_by_guide[path.name] = dict(sorted(visual_counts.items()))
+            else:
+                findings = key_issues(data)
         except (OSError, ValueError, RecursionError) as error:
             data = {}
             findings = [{"issue": "invalid_guide", "detail": str(error)}]
         name = data.get("name") if kind == "quests" else data.get("item_name")
         results.extend({"file": path.name, "name": name or path.stem, **row} for row in findings)
-    return {
+    report = {
         "guides": len(paths),
         "guides_with_findings": len({row["file"] for row in results}),
         "counts": dict(sorted(Counter(row["issue"] for row in results).items())),
         "findings": results,
     }
+    if kind == "quests":
+        report["visual_review_by_guide"] = visual_by_guide
+    return report
 
 
 def main():
