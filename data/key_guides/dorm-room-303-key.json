@@ -1,9 +1,10 @@
 {
   "item_name": "Dorm room 303 key",
   "map": "Customs",
-  "unlocks": "Room 303 on the third floor of the three-story Dorms building.",
-  "lock_location": "Customs — three-story Dorms, third floor, room 303.",
+  "unlocks": "Room 303, the Golden Zibbo collection room and the regular-Zibbo stash location in the current local objective.",
+  "lock_location": "Use the third-floor inset of the three-story Dorms map to find room 303. The Cabin marker refers to an older quest route.",
   "behind_lock": [
+    "Golden Swag: the Golden Zibbo quest item is on the wooden desk, in front of the upright books.",
     "One wooden crate.",
     "Loose weapons and a possible rare weapon spawn; not guaranteed."
   ],
@@ -21,5 +22,29 @@
     "This room is used during Golden Swag.",
     "The key is also listed as an item to find for Trust Regain."
   ],
-  "source": "https://escapefromtarkov.fandom.com/wiki/Dorm_room_303_key"
+  "source": "https://escapefromtarkov.fandom.com/wiki/Dorm_room_303_key",
+  "review_status": "curated",
+  "where_to_use": "Third floor of three-story Dorms on Customs.",
+  "relevance": [
+    "task",
+    "loot"
+  ],
+  "related_quests": [
+    "Golden Swag",
+    "Trust Regain"
+  ],
+  "editorial_notes": [
+    "Golden Swag: collect and hand over the Golden Zibbo, then follow the current objective for the regular Zibbo in room 303. The local PvP and PvE snapshots still attach historic cabin-key metadata to the stash step.",
+    "Sources: EFT Wiki Dorm room 303 key, local PvP and PvE snapshots, and TarkovHead Golden Swag. The map retains re3mr map credit and the individual wiki file link."
+  ],
+  "visual_references": [
+    {
+      "title": "Three-story Dorms and room 303 floor-plan marker",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:GoldenSwagMarkedMap.png"
+    },
+    {
+      "title": "Desk inside room 303",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:Gilded-Zibbo-Location.png"
+    }
+  ]
 }

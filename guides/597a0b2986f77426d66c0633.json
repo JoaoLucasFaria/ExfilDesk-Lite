@@ -3,40 +3,64 @@
   "name": "Chemical - Part 2",
   "images": [
     {
-      "title": "Chemical2Map",
-      "description": "Wiki map or location guide for Chemical - Part 2.",
+      "title": "Three-story Dorms and room 220",
+      "description": "The large red circle marks three-story Dorms. The floor-plan inset marks room 220 on the second floor.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/b/b9/Chemical2Map.png/revision/latest?cb=20220810132208",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chemical2Map.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chemical2Map.png",
+      "image_type": "map",
+      "order": 10,
+      "objective_id": "Locate and obtain any evidence that could help with the investigation on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Sealed Letter Location",
-      "description": "Wiki location reference (Sealed Letter Location) for Chemical - Part 2.",
-      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/25/Sealed_Letter_Location.png/revision/latest?cb=20250712193001",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Sealed_Letter_Location.png"
-    },
-    {
-      "title": "Sliderkey Location",
-      "description": "Wiki location reference (Sliderkey Location) for Chemical - Part 2.",
-      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/65/Sliderkey_Location.png/revision/latest?cb=20250712192637",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Sliderkey_Location.png"
-    },
-    {
-      "title": "Key 220 Icon",
-      "description": "Inventory appearance of Key 220, shown for identification during Chemical - Part 2.",
+      "title": "Dorm room 220 key icon",
+      "description": "Use the key labeled Dorm 220 to open room 220 in three-story Dorms.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/9a/Key-220-Icon.png/revision/latest?cb=20220707191525",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Key-220-Icon.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Key-220-Icon.png",
+      "image_type": "item_icon",
+      "order": 20,
+      "objective_id": "Locate and obtain any evidence that could help with the investigation on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Sealed Letter Icon",
-      "description": "Inventory appearance of Sealed Letter, shown for identification during Chemical - Part 2.",
+      "title": "Letter among the blue binders",
+      "description": "Inside room 220, check the shelf of blue binders near the doorway for the sealed letter.",
+      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/25/Sealed_Letter_Location.png/revision/latest?cb=20250712193001",
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Sealed_Letter_Location.png",
+      "image_type": "item_spot",
+      "order": 30,
+      "objective_id": "Locate and obtain any information that could help with the investigation on Customs",
+      "visual_review": "verified"
+    },
+    {
+      "title": "Sealed letter icon",
+      "description": "The quest inventory tile shows a pale sealed envelope labeled Letter.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/d5/Sealed_Letter_icon.png/revision/latest?cb=20221012072650",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Sealed_Letter_icon.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Sealed_Letter_icon.png",
+      "image_type": "item_icon",
+      "order": 40,
+      "objective_id": "Locate and obtain any information that could help with the investigation on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Sliderkey Icon",
-      "description": "Inventory appearance of Sliderkey, shown for identification during Chemical - Part 2.",
+      "title": "Flash drive in the laptop",
+      "description": "Check the laptop on the desk beside the candle. The pickup prompt identifies the Sliderkey drive.",
+      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/65/Sliderkey_Location.png/revision/latest?cb=20250712192637",
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Sliderkey_Location.png",
+      "image_type": "item_spot",
+      "order": 50,
+      "objective_id": "Locate and obtain any evidence that could help with the investigation on Customs",
+      "visual_review": "verified"
+    },
+    {
+      "title": "Sliderkey flash drive icon",
+      "description": "The quest inventory tile shows a gray USB drive labeled Sliderkey.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/98/Sliderkey_icon.png/revision/latest?cb=20221012072813",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Sliderkey_icon.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Sliderkey_icon.png",
+      "image_type": "item_icon",
+      "order": 60,
+      "objective_id": "Locate and obtain any evidence that could help with the investigation on Customs",
+      "visual_review": "verified"
     }
   ]
 }

@@ -3,58 +3,94 @@
   "name": "Chemical - Part 1",
   "images": [
     {
-      "title": "Chemical1 Traincar Map",
-      "description": "Wiki map or location guide for Chemical - Part 1.",
+      "title": "Train car on Customs",
+      "description": "The red circle marks the railcar along the industrial tracks.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/69/Chemical1_Traincar_Map.png/revision/latest?cb=20220810130725",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chemical1_Traincar_Map.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chemical1_Traincar_Map.png",
+      "image_type": "map",
+      "order": 10,
+      "objective_id": "Locate the sleeping place of the former deputy chief of security on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Chemical1Traincar",
-      "description": "Wiki location reference (Chemical1Traincar) for Chemical - Part 1.",
+      "title": "Open railcar entrance",
+      "description": "Look for the dark freight car with an open side and a short wooden ramp at the tracks.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/f/fc/Chemical1Traincar.png/revision/latest?cb=20230330233012",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chemical1Traincar.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chemical1Traincar.png",
+      "image_type": "route",
+      "order": 20,
+      "objective_id": "Locate the sleeping place of the former deputy chief of security on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Docs 0013 Location",
-      "description": "Wiki location reference (Docs 0013 Location) for Chemical - Part 1.",
+      "title": "Folder near the bucket",
+      "description": "Check the floor in the dark corner beside the bucket and the blue covering for Secure Folder 0013.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/9c/Docs_0013-Location.png/revision/latest?cb=20230310210558",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Docs_0013-Location.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Docs_0013-Location.png",
+      "image_type": "alternative_spawn",
+      "order": 30,
+      "objective_id": "Locate and obtain any information about the deputy chief’s past life on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Chem1East1",
-      "description": "Visual reference (Chem1East1) from the Chemical - Part 1 wiki page.",
+      "title": "Floor by the pallet and bedding",
+      "description": "Check the narrow floor space between the bedding and the pallet against the end wall.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/b/b4/Chem1East1.png/revision/latest?cb=20230310211314",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chem1East1.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chem1East1.png",
+      "image_type": "alternative_spawn",
+      "order": 40,
+      "objective_id": "Locate and obtain any information about the deputy chief’s past life on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Chem1East2",
-      "description": "Visual reference (Chem1East2) from the Chemical - Part 1 wiki page.",
+      "title": "Near the bag and stacked crates",
+      "description": "The red circle marks the floor by the stacked wooden crates, beyond the red-and-black bag.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/67/Chem1East2.png/revision/latest?cb=20230117180030",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chem1East2.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chem1East2.png",
+      "image_type": "alternative_spawn",
+      "order": 50,
+      "objective_id": "Locate and obtain any information about the deputy chief’s past life on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Chem1East3",
-      "description": "Visual reference (Chem1East3) from the Chemical - Part 1 wiki page.",
+      "title": "View toward the stacked crates",
+      "description": "From the open side of the car, scan the clutter at the far end. The red circle marks a spot on the floor in front of the crates.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/68/Chem1East3.png/revision/latest?cb=20230310211458",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chem1East3.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chem1East3.png",
+      "image_type": "alternative_spawn",
+      "order": 60,
+      "objective_id": "Locate and obtain any information about the deputy chief’s past life on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Chem1West",
-      "description": "Visual reference (Chem1West) from the Chemical - Part 1 wiki page.",
+      "title": "Below the brick pallets",
+      "description": "Check the low space below the stacked bricks, near the loose cans and the edge of the blue covering.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/5/50/Chem1West.png/revision/latest?cb=20230310210538",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chem1West.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chem1West.png",
+      "image_type": "alternative_spawn",
+      "order": 70,
+      "objective_id": "Locate and obtain any information about the deputy chief’s past life on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Chem1West2",
-      "description": "Visual reference (Chem1West2) from the Chemical - Part 1 wiki page.",
+      "title": "View toward the brick stacks",
+      "description": "From the railcar opening, look for the red circle on the floor along the right wall near the brick stacks.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/04/Chem1West2.png/revision/latest?cb=20230117175619",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chem1West2.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Chem1West2.png",
+      "image_type": "alternative_spawn",
+      "order": 80,
+      "objective_id": "Locate and obtain any information about the deputy chief’s past life on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Key 220 Icon",
-      "description": "Inventory appearance of Key 220, shown for identification during Chemical - Part 1.",
+      "title": "Dorm room 220 key icon",
+      "description": "The inventory tile says Dorm 220. Hand this key over to Skier for this part of Chemical.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/9a/Key-220-Icon.png/revision/latest?cb=20220707191525",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Key-220-Icon.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Key-220-Icon.png",
+      "image_type": "item_icon",
+      "order": 90,
+      "objective_id": "Hand over the item",
+      "visual_review": "verified"
     }
   ]
 }

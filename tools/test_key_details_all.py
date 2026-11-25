@@ -18,6 +18,7 @@ with QUEUE.open(encoding='utf-8-sig', newline='') as f:
 assert len(rows) == 247, len(rows)
 
 status = Counter()
+current_drafts = Counter()
 for row in rows:
     item = {
         'id': row['item_id'],
@@ -42,7 +43,16 @@ for row in rows:
     assert isinstance(guide['behind_lock'], list)
     rendered = ''.join(key_details_html(item))
     assert 'Key Details' in rendered
-    if row['build_action'] == 'DRAFT_GENERATED':
+    if row['item_id'] == '6761a6f90575f25e020816a4':
+        # The CSV records how the original batch was generated.
+        assert row['build_action'] == 'DRAFT_GENERATED'
+        assert guide['review_status'] == 'curated'
+        assert guide['map'] == 'Customs'
+        assert guide['related_quests'] == ['Shipment Tracking']
+        assert all(guide[k] for k in ('where_to_use', 'behind_lock', 'loot_sources', 'visual_references'))
+        assert 'Provisional key guide' not in rendered
+    elif row['build_action'] == 'DRAFT_GENERATED':
+        current_drafts[guide['review_status']] += 1
         assert guide['review_status'] == 'draft_auto'
         assert 'Provisional key guide' in rendered
         assert 'not verified' in rendered.lower() or 'not yet reviewed' in rendered.lower()
@@ -73,7 +83,7 @@ for name in ('Machinery key', 'Tarcone Director\'s office key',
     if path.exists():
         assert get_key_guide({'name':name,'category':{'name':'Keys'},'types':['keys']})
 
-print('PASS: 236 clearly marked provisional guides, 10 curated batch-03 guides')
+print('PASS: 235 provisional guides, 10 curated batch-03 guides and the curated Company director key')
 print('PASS: source validation, all 246 key records recognized; non-key container excluded')
 print('PASS: both Folding car key IDs resolved independently')
 print('PASS: Key Details HTML labels drafts and avoids unverified loot claims')

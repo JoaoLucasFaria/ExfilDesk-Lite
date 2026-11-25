@@ -1,9 +1,10 @@
 {
   "item_name": "Dorm room 220 key",
   "map": "Customs",
-  "unlocks": "Room 220 in the three-story Dorms building.",
-  "lock_location": "Three-story Dorms on Customs, second floor, door 220.",
+  "unlocks": "Room 220, where the sealed letter and Sliderkey flash drive are found for Chemical - Part 2.",
+  "lock_location": "Use the Room 220 inset on the Customs map to locate the door on the second floor of three-story Dorms.",
   "behind_lock": [
+    "Chemical - Part 2: the sealed letter is among the blue binders on the shelf, and the Sliderkey is plugged into the laptop on the desk.",
     "A jacket and a sports bag.",
     "Possible ZB-014 key spawn.",
     "Loose roubles may spawn in the room."
@@ -21,9 +22,38 @@
   ],
   "notes": [
     "Relevant to Chemical - Part 1 and Chemical - Part 2 (Skier).",
-    "Some sources document this key as quest-provided; availability depends on the current quest rules."
+    "Skier supplies one Dorm room 220 key as starting equipment for Chemical - Part 2 (PvP and PvE catalogs; Tarkov Help: https://tarkov.help/en/quest/chemical-part-2)."
   ],
   "source": "https://escapefromtarkov.fandom.com/wiki/Dorm_room_220_key",
   "research_source": "https://kappapath.com/keys/dorm-room-220-key",
-  "research_review_date": "2026-11-21"
+  "research_review_date": "2026-11-21",
+  "review_status": "curated",
+  "where_to_use": "Second floor of three-story Dorms on Customs.",
+  "relevance": [
+    "task",
+    "loot"
+  ],
+  "related_quests": [
+    "Chemical - Part 1",
+    "Chemical - Part 2"
+  ],
+  "editorial_notes": [
+    "Part 1: obtain and hand over the key itself to Skier. The separate document objective is in the railcar. Part 2: use the room key at Dorms to find the letter and Sliderkey.",
+    "Sources: EFT Wiki Dorm room 220 key, and the Chemical - Part 1 and Chemical - Part 2 guides. The map carries re3mr and Low Effort Saltbox credits; file-page links preserve image attribution.",
+    "The current Chemical - Part 2 gallery shows the floor plan and item locations. A dedicated image of the room 220 lock has not been verified."
+  ],
+  "visual_references": [
+    {
+      "title": "Room 220 in the three-story Dorms floor plan",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:Chemical2Map.png"
+    },
+    {
+      "title": "Railcar exterior for Chemical - Part 1",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:Chemical1Traincar.png"
+    },
+    {
+      "title": "Laptop inside room 220",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:Sliderkey_Location.png"
+    }
+  ]
 }

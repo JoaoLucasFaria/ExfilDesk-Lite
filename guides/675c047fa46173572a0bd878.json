@@ -3,71 +3,104 @@
   "name": "Shipment Tracking",
   "images": [
     {
-      "title": "Boiler Building Map",
-      "description": "Wiki map or overview showing locations relevant to Shipment Tracking.",
+      "title": "Boiler building on Customs",
+      "description": "The red rectangle marks the boiler building on the Customs map.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/9a/BoilerBuildingMap.png/revision/latest?cb=20241229195259",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:BoilerBuildingMap.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:BoilerBuildingMap.png",
+      "image_type": "map",
+      "order": 10,
+      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Boiler Building",
-      "description": "Wiki location reference for: Locate and obtain the TerraGroup shipment lists on Customs.",
+      "title": "Boiler building exterior",
+      "description": "Identify the tan brick building by its twin smokestacks and tall arched windows. The photo shows the exterior approach.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/df/BoilerBuilding.png/revision/latest?cb=20250325011849",
       "source": "https://escapefromtarkov.fandom.com/wiki/File:BoilerBuilding.png",
-      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs"
+      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs",
+      "image_type": "route",
+      "order": 20,
+      "visual_review": "verified"
     },
     {
-      "title": "Company Directors Room Customs Door",
-      "description": "Wiki location reference for: Locate and obtain the TerraGroup shipment lists on Customs.",
-      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/9e/CompanyDirectorsRoomCustomsDoor.png/revision/latest?cb=20241229194625",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:CompanyDirectorsRoomCustomsDoor.png",
-      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs"
-    },
-    {
-      "title": "Company Directors Room Customs Stairs",
-      "description": "Wiki location reference for: Locate and obtain the TerraGroup shipment lists on Customs.",
+      "title": "Stairs beside the boilers",
+      "description": "Inside the boiler hall, take the yellow-edged metal stairs to the second-floor walkway.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/20/CompanyDirectorsRoomCustomsStairs.png/revision/latest?cb=20241229194730",
       "source": "https://escapefromtarkov.fandom.com/wiki/File:CompanyDirectorsRoomCustomsStairs.png",
-      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs"
+      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs",
+      "image_type": "route",
+      "order": 30,
+      "visual_review": "verified"
     },
     {
-      "title": "Shipment Tracking Spawn1",
-      "description": "Wiki location reference for: Locate and obtain the TerraGroup shipment lists on Customs.",
-      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/3d/ShipmentTrackingSpawn1.png/revision/latest?cb=20250325011320",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:ShipmentTrackingSpawn1.png",
-      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs"
-    },
-    {
-      "title": "Shipment Tracking Spawn2",
-      "description": "Wiki location reference for: Locate and obtain the TerraGroup shipment lists on Customs.",
-      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/08/ShipmentTrackingSpawn2.png/revision/latest?cb=20250325010422",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:ShipmentTrackingSpawn2.png",
-      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs"
-    },
-    {
-      "title": "Shipment Tracking Spawn3",
-      "description": "Wiki location reference for: Locate and obtain the TerraGroup shipment lists on Customs.",
-      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e3/ShipmentTrackingSpawn3.png/revision/latest?cb=20250325010825",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:ShipmentTrackingSpawn3.png",
-      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs"
-    },
-    {
-      "title": "Shipment Tracking Spawn4",
-      "description": "Wiki location reference for: Locate and obtain the TerraGroup shipment lists on Customs.",
-      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/9d/ShipmentTrackingSpawn4.png/revision/latest?cb=20250325010525",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:ShipmentTrackingSpawn4.png",
-      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs"
+      "title": "Director's room door",
+      "description": "On the upper walkway, look for the reddish door beside a gray electrical panel.",
+      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/9e/CompanyDirectorsRoomCustomsDoor.png/revision/latest?cb=20241229194625",
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:CompanyDirectorsRoomCustomsDoor.png",
+      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs",
+      "image_type": "location",
+      "order": 40,
+      "visual_review": "verified"
     },
     {
       "title": "Company director's room key icon",
-      "description": "Item or equipment appearance reference: Company director's room key icon.",
+      "description": "Look for the gray key labeled Company in inventory.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/3c/Company_director%27s_room_key_icon.png/revision/latest?cb=20241229192824",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Company_director%27s_room_key_icon.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Company_director%27s_room_key_icon.png",
+      "image_type": "item_icon",
+      "order": 50,
+      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Terra Group shipment report icon",
-      "description": "Item or equipment appearance reference: Terra Group shipment report icon.",
+      "title": "Report on the bookcase",
+      "description": "One possible position is on the wooden bookcase beside the window, below the stacks of papers.",
+      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/3d/ShipmentTrackingSpawn1.png/revision/latest?cb=20250325011320",
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:ShipmentTrackingSpawn1.png",
+      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs",
+      "image_type": "alternative_spawn",
+      "order": 60,
+      "visual_review": "verified"
+    },
+    {
+      "title": "Report beside the boxes",
+      "description": "Check the floor along the wall beside the stacked cardboard boxes.",
+      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/08/ShipmentTrackingSpawn2.png/revision/latest?cb=20250325010422",
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:ShipmentTrackingSpawn2.png",
+      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs",
+      "image_type": "alternative_spawn",
+      "order": 70,
+      "visual_review": "verified"
+    },
+    {
+      "title": "Report in the desk-side cabinet",
+      "description": "Check the open shelf of the low wooden cabinet beside the desk.",
+      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e3/ShipmentTrackingSpawn3.png/revision/latest?cb=20250325010825",
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:ShipmentTrackingSpawn3.png",
+      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs",
+      "image_type": "alternative_spawn",
+      "order": 80,
+      "visual_review": "verified"
+    },
+    {
+      "title": "Report under the desk",
+      "description": "Check the floor beneath the desk, beside the low open shelf.",
+      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/9d/ShipmentTrackingSpawn4.png/revision/latest?cb=20250325010525",
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:ShipmentTrackingSpawn4.png",
+      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs",
+      "image_type": "alternative_spawn",
+      "order": 90,
+      "visual_review": "verified"
+    },
+    {
+      "title": "Shipment report icon",
+      "description": "The brown folder with papers and the label Document is the TerraGroup shipment report quest item.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/25/TerraGroup_shipment_report_icon.png/revision/latest?cb=20241229192325",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:TerraGroup_shipment_report_icon.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:TerraGroup_shipment_report_icon.png",
+      "image_type": "item_icon",
+      "order": 100,
+      "objective_id": "Locate and obtain the TerraGroup shipment lists on Customs",
+      "visual_review": "verified"
     }
   ]
 }

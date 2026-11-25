@@ -1,9 +1,11 @@
 {
   "item_name": "Tarcone Director's office key",
   "map": "Customs",
-  "unlocks": "Tarcone director's office in the eastern red Paradigm warehouse",
-  "lock_location": "At the top of the staircase in the red Paradigm warehouse on Customs.",
+  "unlocks": "The entrance to the Tarcone Director's office. The inner room is reached through a separate breachable door.",
+  "lock_location": "Enter the red warehouse, climb the metal stairs to the office level, and look for the office corridor.",
   "behind_lock": [
+    "Farming: search the inner room for the quest parcel, including the wardrobe, shelving, copier and desk area.",
+    "Delivery From the Past: Secure Folder 0022 is a separate quest item associated with the office.",
     "1 safe and 3 PC blocks",
     "1 sport bag and 1 jacket",
     "Potential loose loot and an Intelligence folder spawn",
@@ -20,8 +22,36 @@
     "Customs: several documented warehouse-area loose spawns near the crane yard."
   ],
   "notes": [
-    "Required to access quest locations for Delivery From the Past and Farming - Part 3.",
+    "The office is used for Delivery From the Past and Farming (formerly Farming - Part 3).",
     "The door to the second room must be breached."
   ],
-  "source": "https://escapefromtarkov.fandom.com/wiki/Tarcone_Director%27s_office_key"
+  "source": "https://escapefromtarkov.fandom.com/wiki/Tarcone_Director%27s_office_key",
+  "review_status": "curated",
+  "where_to_use": "Upper office level of the red Paradigm warehouse on Customs, also known as Big Red.",
+  "relevance": [
+    "task",
+    "loot"
+  ],
+  "related_quests": [
+    "Farming",
+    "Delivery From the Past"
+  ],
+  "editorial_notes": [
+    "Farming (formerly Farming - Part 3): search the inner room for the Package of graphics cards. Delivery From the Past: retrieve Secure Folder 0022 from the office for that quest.",
+    "Sources: EFT Wiki key page and both quest guides. EFT Toolset credits Muhawi for the warehouse map and office views; the map also carries re3mr and Low Effort Saltbox credits."
+  ],
+  "visual_references": [
+    {
+      "title": "Red Paradigm warehouse on the Customs map",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:Delivery_from_the_past_Customs.png"
+    },
+    {
+      "title": "Metal stairs to the office level",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:CustomsOffice.png"
+    },
+    {
+      "title": "Office corridor and inner-room doorway",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:Farming3Office.png"
+    }
+  ]
 }

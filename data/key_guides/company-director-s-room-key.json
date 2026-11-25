@@ -1,19 +1,49 @@
 {
   "item_id": "6761a6f90575f25e020816a4",
   "item_name": "Company director's room key",
-  "review_status": "draft_auto",
-  "evidence_level": "catalog_and_name_only",
-  "map": "Not verified",
-  "unlocks": "Name suggests access related to Company director's room. Exact door, container or quest use is unverified.",
-  "lock_location": "Not verified. Consult the reference and verify the lock in-game.",
-  "behind_lock": [],
-  "loot_sources": [],
-  "fixed_spawns": [],
-  "notes": [
-    "Listed in API quest requirements: Shipment Tracking.",
-    "PROVISIONAL: No loot, container spawns or exact door position has been independently verified."
+  "review_status": "curated",
+  "evidence_level": "wiki_and_visual_review",
+  "map": "Customs",
+  "unlocks": "The director's room off the upper walkway.",
+  "lock_location": "Find the tan building with twin smokestacks. Inside, take the yellow-edged stairs and look for the reddish door beside the gray electrical panel.",
+  "behind_lock": [
+    "The TerraGroup shipment report is a quest item for Shipment Tracking. Check the bookcase, the floor by the boxes, the low cabinet by the desk, and under the desk.",
+    "The wiki lists weapon boxes, a sports bag and drawers. It also lists locked safes and possible loose intelligence or poster loot. Availability varies."
   ],
+  "loot_sources": [
+    "Drawers",
+    "Jackets",
+    "Scav pockets and bags"
+  ],
+  "fixed_spawns": [],
+  "notes": [],
   "source": "https://escapefromtarkov.fandom.com/wiki/Company_director%27s_room_key",
   "catalog_category": "Mechanical Key",
-  "catalog_short_name": "Company"
+  "catalog_short_name": "Company",
+  "where_to_use": "Second floor of the boiler building in the Customs industrial area.",
+  "relevance": [
+    "task",
+    "loot"
+  ],
+  "related_quests": [
+    "Shipment Tracking"
+  ],
+  "editorial_notes": [
+    "Key acquisition and containers: EFT Wiki key page. Quest-document positions: Shipment Tracking gallery, corroborated by the TarkovHead Shipment Tracking guide.",
+    "The boiler map credits re3mr.com. EFT Toolset credits Muhawi for the boiler map and building exterior. The wiki file pages are linked for image-specific credits."
+  ],
+  "visual_references": [
+    {
+      "title": "Boiler building on the Customs map",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:BoilerBuildingMap.png"
+    },
+    {
+      "title": "Stairs to the upper walkway",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:CompanyDirectorsRoomCustomsStairs.png"
+    },
+    {
+      "title": "Director's room door beside the electrical panel",
+      "url": "https://escapefromtarkov.fandom.com/wiki/File:CompanyDirectorsRoomCustomsDoor.png"
+    }
+  ]
 }

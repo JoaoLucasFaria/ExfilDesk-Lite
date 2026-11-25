@@ -3,34 +3,54 @@
   "name": "Golden Swag",
   "images": [
     {
-      "title": "Golden Swag Marked Map",
-      "description": "Wiki map or location guide for Golden Swag.",
+      "title": "Dorms map with historical cabin marker",
+      "description": "Use the Dorms inset for room 303. The Cabin marker is historical. The current local objective places the regular Zibbo deposit in room 303.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/20/GoldenSwagMarkedMap.png/revision/latest?cb=20250712194517",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:GoldenSwagMarkedMap.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:GoldenSwagMarkedMap.png",
+      "image_type": "map",
+      "order": 10,
+      "objective_id": "Locate and obtain the golden Zibbo lighter from Dorm room 303 on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Gilded Zibbo Location",
-      "description": "Wiki location reference (Gilded Zibbo Location) for Golden Swag.",
-      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e1/Gilded-Zibbo-Location.png/revision/latest?cb=20240819153320",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Gilded-Zibbo-Location.png"
-    },
-    {
-      "title": "Gilded Zibbo Icon",
-      "description": "Inventory appearance of Gilded Zibbo, shown for identification during Golden Swag.",
-      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/f/fa/Gilded_Zibbo_Icon.png/revision/latest?cb=20250824195348",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Gilded_Zibbo_Icon.png"
-    },
-    {
-      "title": "Key 303 Icon",
-      "description": "Inventory appearance of Key 303, shown for identification during Golden Swag.",
+      "title": "Dorm room 303 key icon",
+      "description": "Bring the key labeled Dorm 303 to enter room 303 on the third floor of three-story Dorms.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/5/52/Key-303-Icon.png/revision/latest?cb=20220707191552",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Key-303-Icon.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Key-303-Icon.png",
+      "image_type": "item_icon",
+      "order": 20,
+      "objective_id": "Locate and obtain the golden Zibbo lighter from Dorm room 303 on Customs",
+      "visual_review": "verified"
     },
     {
-      "title": "Zibbo lighter Icon",
-      "description": "Inventory appearance of Zibbo lighter, shown for identification during Golden Swag.",
+      "title": "Golden Zibbo on the desk",
+      "description": "Look on the wooden desk in room 303, in front of the upright books, for the Golden Zibbo.",
+      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e1/Gilded-Zibbo-Location.png/revision/latest?cb=20240819153320",
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Gilded-Zibbo-Location.png",
+      "image_type": "item_spot",
+      "order": 30,
+      "objective_id": "Locate and obtain the golden Zibbo lighter from Dorm room 303 on Customs",
+      "visual_review": "verified"
+    },
+    {
+      "title": "Golden Zibbo quest item icon",
+      "description": "The gold-colored inventory tile is the item you retrieve and hand over to Skier.",
+      "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/f/fa/Gilded_Zibbo_Icon.png/revision/latest?cb=20250824195348",
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Gilded_Zibbo_Icon.png",
+      "image_type": "item_icon",
+      "order": 40,
+      "objective_id": "Hand over the found item",
+      "visual_review": "verified"
+    },
+    {
+      "title": "Regular Zibbo for deposit",
+      "description": "The blue-gray Zibbo tile identifies the regular lighter. The current objective asks you to stash this item in room 303.",
       "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/6e/Zibbo_lighter_Icon.png/revision/latest?cb=20250824195409",
-      "source": "https://escapefromtarkov.fandom.com/wiki/File:Zibbo_lighter_Icon.png"
+      "source": "https://escapefromtarkov.fandom.com/wiki/File:Zibbo_lighter_Icon.png",
+      "image_type": "item_icon",
+      "order": 50,
+      "objective_id": "Stash a regular Zibbo lighter at Dorm room 303 on Customs",
+      "visual_review": "verified"
     }
   ]
 }
