@@ -74,6 +74,7 @@ class ProgressTransferTests(TestCase):
         imported = self.source.read(self.package)
         self.assertNotIn(COMPANION_KEY, imported["pmc_profile"])
         backup = self.target.replace(imported)
+        self.assertEqual(self.target.progress.get_quest_statuses("pve"), {"quest": ACTIVE})
         self.assertEqual(Path(self.target.settings.fileName()).read_bytes(), original_target_ini)
         current = self.target.create_backup()
         self.assertNotEqual(backup, current)

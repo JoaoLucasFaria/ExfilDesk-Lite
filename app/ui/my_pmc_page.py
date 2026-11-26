@@ -54,7 +54,7 @@ PREDICTION_LABELS = {
     "potentially_available": "Likely available", "upcoming": "Blocked",
     "needs_review": "Verify", "faction_locked": "Other faction",
 }
-TAB_NAMES = ("Available", "Upcoming", "Active", "Completed", "Failed")
+TAB_NAMES = ("Available", "Upcoming", "Completed", "Failed")
 
 
 class MyPMCPage(QWidget):
@@ -927,6 +927,8 @@ class MyPMCPage(QWidget):
         return max(candidates, default=1)
 
     def _lane(self, entry):
+        if entry.recorded_status == ACTIVE:
+            return "Available"
         return lane_for(entry, self._visible_ids,
                         forced_unavailable=self._hidden_ids)
 
@@ -991,9 +993,8 @@ class MyPMCPage(QWidget):
                 self._rows_by_state[entry.state].append(entry)
         for state, _ in STATE_ORDER:
             self._rows_by_state[state].sort(key=self._sort_key)
-        automatic = sum(1 for e in evaluations.values()
-                        if self._lane(e) == "Available")
-        self.count_labels["potentially_available"].setText(str(automatic))
+        available = sum(self._lane(entry) == "Available" for entry in evaluations.values())
+        self.count_labels["potentially_available"].setText(str(available))
         self.count_labels["upcoming"].setText(str(sum(
             1 for e in evaluations.values()
             if e.state == "upcoming" and self._lane(e) == "Upcoming"
@@ -1007,7 +1008,7 @@ class MyPMCPage(QWidget):
             str(len(self._rows_by_state["faction_locked"]))
         )
         message = (f"{len(evaluations)} side quests • {len(enriched)} supplemental records "
-                   f"• {len(completed)} completed • {automatic} in Available "
+                   f"• {len(completed)} completed • {available} in Available "
                    f"• Tour tracked in Story Quests")
         coverage = len(self.tasks_by_id.keys() - self.enriched_by_id.keys())
         notices = []
@@ -1056,7 +1057,8 @@ class MyPMCPage(QWidget):
 
     def _update_next_steps(self):
         available = sorted(
-            (e for e in self.evaluations.values() if self._lane(e) == 'Available'),
+            (entry for entry in self.evaluations.values()
+             if entry.recorded_status != ACTIVE and self._lane(entry) == 'Available'),
             key=lambda e: e.name.casefold(),
         )
         story_stage = self._tour_stage()

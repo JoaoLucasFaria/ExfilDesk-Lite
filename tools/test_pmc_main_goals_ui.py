@@ -299,10 +299,11 @@ class MainGoalsUiTests(TestCase):
         with patch("app.ui.my_pmc_page.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes):
             page.status_buttons[ACTIVE].click()
         self.assertIs(page.tabs.currentWidget(), tab)
-        self.assertIsNone(page._selected_quest_id)
+        expected_selection = POCKET_QUESTS[0] if tab is page._tables["Available"] else None
+        self.assertEqual(page._selected_quest_id, expected_selection)
         page._open_main_goal_quest("pve", POCKET_QUESTS[0])
         self.assertEqual(page._selected_quest_id, POCKET_QUESTS[0])
-        self.assertEqual(page.tabs.tabText(page.tabs.currentIndex()), "Active")
+        self.assertEqual(page.tabs.tabText(page.tabs.currentIndex()), "Available")
         self.assertIn("Recorded Status | Active", page.quest_status_summary.text())
 
     def test_uncertain_prediction_allows_recording_and_reopening_tasks(self):
@@ -313,21 +314,23 @@ class MainGoalsUiTests(TestCase):
         page._open_main_goal_quest("regular", quest_id)
         self.assertEqual(page.tabs.tabText(page.tabs.currentIndex()), "Upcoming")
         self.assertIn("Predicted Availability | Verify", page.quest_status_summary.text())
+        available_before = int(page.count_labels["potentially_available"].text())
         with patch.object(QMessageBox, "question") as confirm:
             page.status_buttons[ACTIVE].click()
             confirm.assert_not_called()
         self.assertEqual(page.tabs.tabText(page.tabs.currentIndex()), "Upcoming")
         self.assertIsNone(page._selected_quest_id)
         page._open_main_goal_quest("regular", quest_id)
-        self.assertEqual(page.tabs.tabText(page.tabs.currentIndex()), "Active")
+        self.assertEqual(page.tabs.tabText(page.tabs.currentIndex()), "Available")
         self.assertIn("differs", page.quest_status_summary.text())
+        self.assertEqual(int(page.count_labels["potentially_available"].text()), available_before + 1)
         page.close()
 
         reopened = self.open_page()
         reopened._open_main_goal_quest("regular", quest_id)
-        self.assertEqual(reopened.tabs.tabText(reopened.tabs.currentIndex()), "Active")
+        self.assertEqual(reopened.tabs.tabText(reopened.tabs.currentIndex()), "Available")
         reopened.status_buttons[COMPLETED].click()
-        self.assertEqual(reopened.tabs.tabText(reopened.tabs.currentIndex()), "Active")
+        self.assertEqual(reopened.tabs.tabText(reopened.tabs.currentIndex()), "Available")
         self.assertIsNone(reopened._selected_quest_id)
         reopened._open_main_goal_quest("regular", quest_id)
         self.assertEqual(reopened.tabs.tabText(reopened.tabs.currentIndex()), "Completed")

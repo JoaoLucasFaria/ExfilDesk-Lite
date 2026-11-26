@@ -148,7 +148,10 @@ def exercise_sandbox():
                         assert window.progress.get_state("regular", qid)["status"] == status
                         assert button.isHidden()
                         assert pmc.tabs.currentWidget() is tab
-                        assert pmc._selected_quest_id is None
+                        if pmc._tables[pmc._lane(pmc.evaluations[qid])] is tab:
+                            assert pmc._selected_quest_id == qid
+                        else:
+                            assert pmc._selected_quest_id is None
 
                     pmc._focus_quest(gated)
                     pmc.force_available_button.click()
@@ -162,7 +165,7 @@ def exercise_sandbox():
                         confirm.assert_called_once()
                     assert window.progress.get_quest_statuses("regular") == {}
                     mark(gated, ACTIVE)
-                    assert pmc._lane(pmc.evaluations[gated]) == "Active"
+                    assert pmc._lane(pmc.evaluations[gated]) == "Available"
                     pmc._focus_quest(gated)
                     assert "differs" in pmc.quest_status_summary.text()
                     reopened = ProgressManager(root / "data" / "progress.db")
@@ -186,7 +189,7 @@ def exercise_sandbox():
                     assert pmc._lane(pmc.evaluations[big_customer]) == "Upcoming"
                     assert any("Recorded: Not Started" in msg for msg in pmc.evaluations[big_customer].reasons)
                     mark(chemical, ACTIVE)
-                    assert pmc._lane(pmc.evaluations[chemical]) == "Active"
+                    assert pmc._lane(pmc.evaluations[chemical]) == "Available"
                     assert pmc._lane(pmc.evaluations[big_customer]) == "Available"
                     pmc._focus_quest(big_customer)
                     assert "Active [MET]" in pmc.details.toPlainText()

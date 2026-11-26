@@ -43,7 +43,7 @@ class QuestQuickActionTests(TestCase):
         self.window.progress.set_objective_progress("regular", FIRST, OBJECTIVE, 2)
         self.window.open_page("my_pmc")
         self.pmc = self.window.pmc_page
-        active = self.pmc._tables["Active"]
+        active = self.pmc._tables["Available"]
         self.pmc.tabs.setCurrentWidget(active)
         active.selectRow(0)
         self.assertEqual(self.pmc._selected_quest_id, FIRST)
@@ -73,7 +73,7 @@ class QuestQuickActionTests(TestCase):
         return " ".join(label.text() for label in companion.scroll.widget().findChildren(QLabel))
 
     def test_quests_pin_and_home_unpin_update_tasks_without_rebuilding_the_list(self):
-        item = self.pmc._tables["Active"].item(0, 0)
+        item = self.pmc._tables["Available"].item(0, 0)
         self.window.pin_button.click()
         self.assertEqual(self.pmc.task_pin_button.text(), "Unpin Quest")
         self.window.open_page("home")
@@ -83,7 +83,7 @@ class QuestQuickActionTests(TestCase):
         self.assertIsNone(self.window.home_expanded_quest_id)
         self.assertFalse(self.window.pin_button.isChecked())
         self.assertEqual(self.pmc.task_pin_button.text(), "Pin Quest")
-        self.assertIs(self.pmc._tables["Active"].item(0, 0), item)
+        self.assertIs(self.pmc._tables["Available"].item(0, 0), item)
         self.assertEqual(self.window.progress.get_state("regular", FIRST)["status"], ACTIVE)
 
     def test_tasks_pin_unpin_updates_home_quests_and_open_companion(self):
@@ -113,7 +113,7 @@ class QuestQuickActionTests(TestCase):
         self.assertNotIn(FIRST, self.window.home_card_panels)
         self.assertEqual(self.window.home_pins_info.text(), "0 pinned quests - PvP")
         self.assertTrue(self.window.pin_button.isChecked())
-        self.assertEqual(self.pmc._tables["Active"].rowCount(), 0)
+        self.assertEqual(self.pmc._tables["Available"].rowCount(), 0)
         self.assertEqual(self.pmc._tables["Completed"].item(0, 0).text(), "First Quest")
         self.assertNotIn("First Quest", self.companion_text())
         self.assertEqual(self.window.completed_button.text(), "Mark Incomplete")
@@ -315,7 +315,7 @@ class QuestQuickActionTests(TestCase):
                 companion = self.open_display(display)
                 self.pmc._focus_quest(FIRST)
                 self.pmc.status_buttons[COMPLETED].click()
-                self.assertIs(self.pmc.tabs.currentWidget(), self.pmc._tables["Active"])
+                self.assertIs(self.pmc.tabs.currentWidget(), self.pmc._tables["Available"])
                 self.assertIsNone(self.pmc._selected_quest_id)
                 self.assertNotIn(FIRST, self.window.home_card_panels)
                 self.assertIsNone(self.completion_button(companion))
@@ -333,7 +333,7 @@ class QuestQuickActionTests(TestCase):
                 self.pmc.refresh()
         self.assertEqual(progress.get_objective_progress("regular", FIRST, OBJECTIVE), 2)
 
-    def test_tasks_status_changes_keep_available_filters_and_clear_selection(self):
+    def test_tasks_status_changes_preserve_available_filters_scroll_and_selection(self):
         self.pmc.sections.setCurrentIndex(1)
         self.window.show()
         progress = self.window.progress
@@ -353,7 +353,30 @@ class QuestQuickActionTests(TestCase):
         table = self.pmc._tables["Available"]
         self.pmc.tabs.setCurrentWidget(table)
         self.app.processEvents()
-        for after, destination in ((COMPLETED, "Completed"), (FAILED, "Failed"), (ACTIVE, "Active")):
+        self.assertEqual(list(self.pmc._tables), ["Available", "Upcoming", "Completed", "Failed"])
+        self.pmc._focus_quest(FIRST)
+        row = table.currentRow()
+        initial_label = table.item(row, 1).text()
+        self.assertIn(initial_label, ("Likely", "Manual"))
+        available_count = self.pmc.count_labels["potentially_available"].text()
+        completed_count = self.pmc.count_labels["completed"].text()
+        scrollbar = table.verticalScrollBar()
+        scrollbar.setValue(5)
+        self.pmc.status_buttons[ACTIVE].click()
+        self.assertIs(self.pmc.tabs.currentWidget(), table)
+        self.assertEqual(self.pmc._selected_quest_id, FIRST)
+        self.assertEqual(table.currentRow(), row)
+        self.assertEqual(table.item(row, 1).text(), "Active")
+        self.assertEqual(scrollbar.value(), 5)
+        self.assertEqual(self.pmc.count_labels["potentially_available"].text(), available_count)
+        self.assertEqual(self.pmc.count_labels["completed"].text(), completed_count)
+        self.assertEqual(progress.get_quest_statuses("regular"), {FIRST: ACTIVE})
+        self.assertNotIn(FIRST, progress.get_completed_quest_ids("regular"))
+        self.assertEqual(progress.get_quest_statuses("pve"), {})
+        self.assertEqual(sum(
+            entry.quest_id == FIRST for title in self.pmc._tables for entry in self.pmc._rows_for_tab(title)
+        ), 1)
+        for after, destination in ((COMPLETED, "Completed"), (FAILED, "Failed")):
             with self.subTest(status=after):
                 progress.set_quest_status("regular", FIRST, NOT_STARTED)
                 self.pmc.refresh()
