@@ -153,6 +153,8 @@ class GuideCatalog:
         self.external = external
         self.personal = self._load("personal")
         self.versioned = self._load("versioned")
+        from app.models.wiki_baseline import WikiBaseline
+        self.wiki = WikiBaseline(self.directory, self._validate) if self.directory is not None else None
 
     def _load(self, name):
         if self.directory is None:
@@ -249,7 +251,20 @@ class GuideCatalog:
         """Install an already authorized snapshot using a trusted canonical payload digest."""
         self.versioned = self._install("versioned", payload, expected_sha256)
 
+    def active_wiki(self):
+        version = self.wiki.active() if self.wiki else None
+        if version:
+            try:
+                return version, self.wiki.load(version)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        return None, None
+
     def source(self):
+        version, guides = self.active_wiki()
+        return ("Wiki Baseline", guides) if version else self.original_source()
+
+    def original_source(self):
         override = os.environ.get(GUIDES_ENV)
         if override:
             return "Development override", Path(override)
@@ -262,10 +277,14 @@ class GuideCatalog:
         return ("Checkout guides" if GUIDES_DIR.is_dir() else "No catalog available"), GUIDES_DIR
 
     def lookup(self, task):
-        _, source = self.source()
+        quest = str(task.get("id") or "")
+        version, guides = self.active_wiki()
+        if version and quest in guides:
+            return self.wiki.lookup(version, quest, guides[quest])
+        _, source = self.original_source()
         if isinstance(source, Path):
             if not source.is_absolute():
                 return QuestGuide(message=_UNAVAILABLE)
             return _lookup_in_directory(task, source)
-        guide = source.get(str(task.get("id") or ""), QuestGuide(message=_MISSING))
+        guide = source.get(quest, QuestGuide(message=_MISSING))
         return QuestGuide(tuple(dict(image) for image in guide.images), guide.message)
