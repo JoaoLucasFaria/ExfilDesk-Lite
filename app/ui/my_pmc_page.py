@@ -11,7 +11,7 @@ import json
 import re
 import sqlite3
 
-from PySide6.QtCore import Qt, QSettings, QSignalBlocker
+from PySide6.QtCore import Qt, QSettings, QSignalBlocker, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
@@ -20,9 +20,8 @@ from PySide6.QtWidgets import (
 )
 
 from app.models.pmc_availability import evaluate_quests, QuestEvaluation
-from app.models.pmc_hideout import HideoutPlanner
 from app.models.pmc_main_goals import MainGoalsEvaluator, main_goal_hand_in_quests, main_goals_catalog_available
-from app.models.pmc_needed_items import NeededItemsProfile, calculate_needed_items
+from app.models.pmc_needed_items import NeededItemsProfile
 from app.models.pmc_progression import (
     estimated_unlock_depth, immediate_prerequisites,
 )
@@ -39,6 +38,7 @@ from app.ui.my_pmc_main_goals_page import RULES_UNAVAILABLE, MainGoalsOverview, 
 from app.ui.my_pmc_needed_items_page import MyPMCNeededItemsPage
 from app.ui.pmc_needed_items_overview import NeededItemsOverview
 from app.ui.pmc_quest_preview import quest_preview_html
+from app.services.pmc_item_usage_index import NeededItemsInputs, PmcItemUsageIndex
 from app.services.pmc_profile_settings import PMCProfileSettings
 from app.services.pmc_enriched import load_requirements, parse_requirements
 from app.services.traders import get_trader_name
@@ -60,6 +60,8 @@ TAB_NAMES = ("Available", "Upcoming", "Completed", "Failed")
 class MyPMCPage(QWidget):
     """PMC progress workspace sharing the global game mode."""
 
+    usage_inputs_changed = Signal(str)
+
     def __init__(self, progress, cache, global_mode_combo, on_progress_changed=None, *,
                  settings: QSettings, hideout_catalog=None, hideout_item_names=None,
                  needed_item_names=None, item_thumbnails=None, needed_short_names=None,
@@ -79,6 +81,9 @@ class MyPMCPage(QWidget):
         )
         self._needed_tasks = []
         self._needed_enriched = {}
+        self.item_usage = PmcItemUsageIndex(self)
+        if hasattr(hideout_catalog, "stations_changed"):
+            hideout_catalog.stations_changed.connect(self.usage_inputs_changed)
         self._needed_item_names = needed_item_names or dict
         self._preview_item_names = hideout_item_names or (lambda ids: {})
         self.needed_items = MyPMCNeededItemsPage(
@@ -604,40 +609,44 @@ class MyPMCPage(QWidget):
         self.needed_items.open_priorities()
 
     def invalidate_needed_items(self, mode):
+        self.usage_inputs_changed.emit(mode)
         if mode == self._mode():
             self.needed_items.invalidate()
             if self._selected_quest_id:
                 self._show_quest_details(self._selected_quest_id)
             self._refresh_main_goals()
 
-    def _build_needed_report(self):
+    def needed_item_inputs(self):
         mode = self._mode()
         catalog = self.hideout.catalog
         stations = catalog.stations(mode) if catalog is not None else []
-        planner = HideoutPlanner(stations) if stations else None
         profile = NeededItemsProfile.from_progress(
             self.progress, mode, level=self.level_spin.value(), faction=self.faction_combo.currentText(),
-            station_ids=planner.stations if planner else (),
+            station_ids=tuple(row["station_id"] for row in stations),
             trader_levels=self._configured_traders(), story_flags=self._story_flags(),
             tour_stage=self._tour_stage() if self._profile_settings.contains(f"pmc/{mode}/tour_stage") else None,
             level_recorded=self._profile_settings.contains(f"pmc/{mode}/level"),
         )
-        names = self._needed_item_names()
-        report = calculate_needed_items(
-            profile, self._needed_tasks, hideout=planner,
-            item_names=names, enriched_by_id=self._needed_enriched,
-            hideout_evidence=catalog.metadata(mode).get("source") if stations else None,
+        return NeededItemsInputs(
+            profile, self._needed_tasks, stations, self._needed_item_names(), self._needed_enriched,
+            catalog.metadata(mode).get("source") if stations else None,
         )
+
+    def _build_needed_report(self):
+        inputs = self.needed_item_inputs()
+        report = self.item_usage.request(inputs).result()
+        mode = inputs.profile.mode
+        catalog = self.hideout.catalog
         notices = []
         if not self._needed_tasks:
             notices.append("Quest cache unavailable. Open Quests to download it.")
         elif not self._needed_enriched:
             notices.append("Supplemental quest requirements are unavailable.")
-        if not stations:
+        if not inputs.stations:
             state = catalog.status(mode) if catalog is not None else "empty"
             notices.append("Loading Hideout catalog…" if state in {"loading", "refreshing"}
                            else "Hideout catalog unavailable for this mode.")
-        return report, names, notices
+        return report, inputs.names, notices
 
     def _open_main_goal(self, goal_id):
         if goal_id is not None:
@@ -945,6 +954,7 @@ class MyPMCPage(QWidget):
             tasks = goal_catalog[1]
         self._needed_tasks = tasks
         self._needed_enriched = {}
+        self.usage_inputs_changed.emit(mode)
         self.needed_items.invalidate(mode)
         bundle = getattr(self.cache, "bundle", None)
         bad_bundle = getattr(self.cache, "bundle_error", "")

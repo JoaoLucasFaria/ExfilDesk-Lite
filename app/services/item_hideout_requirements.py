@@ -16,6 +16,8 @@ from tempfile import NamedTemporaryFile
 from typing import Callable
 from urllib.parse import urlsplit
 
+from PySide6.QtCore import QObject, Signal
+
 from app.services.item_recipe_catalog import _items, _valid_id, _first, parse_station_names
 
 API_ROOT = "https://api.tarkov-stammtisch.de/api"
@@ -290,9 +292,12 @@ def _write(path: Path, stations: list[dict], metadata: dict) -> None:
         temporary.unlink(missing_ok=True)
 
 
-class ItemHideoutRequirements:
+class ItemHideoutRequirements(QObject):
     """Keep game-specific Hideout requirements isolated and cached."""
+    stations_changed = Signal(str)
+
     def __init__(self, api, cache_dir: Path, *, bundle=None, prefer_bundle=False):
+        super().__init__()
         self.api = api
         self.cache_dir = Path(cache_dir)
         self._prefer_bundle = prefer_bundle
@@ -355,6 +360,8 @@ class ItemHideoutRequirements:
             else:
                 self._errors[mode] = str(error or "Unknown Hideout data error")
                 self._failed_at[mode] = time.time()
+            if error is None and stations is not None:
+                self.stations_changed.emit(mode)
             for callback in self._listeners.pop(mode):
                 callback()
 
