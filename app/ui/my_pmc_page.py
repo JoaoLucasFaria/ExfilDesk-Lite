@@ -65,7 +65,8 @@ class MyPMCPage(QWidget):
     def __init__(self, progress, cache, global_mode_combo, on_progress_changed=None, *,
                  settings: QSettings, hideout_catalog=None, hideout_item_names=None,
                  needed_item_names=None, item_thumbnails=None, needed_short_names=None,
-                 initialize_profile=True, download_catalogs=None, on_pin_changed=None, progress_transfer=None):
+                 initialize_profile=True, download_catalogs=None, on_pin_changed=None, progress_transfer=None,
+                 open_data_settings=None):
         super().__init__()
         self.progress = progress
         self.cache = cache
@@ -108,6 +109,10 @@ class MyPMCPage(QWidget):
             message = QLabel(RULES_UNAVAILABLE)
             message.setWordWrap(True)
             column.addWidget(message)
+            if open_data_settings is not None:
+                settings_button = QPushButton("Open My PMC Data Settings")
+                settings_button.clicked.connect(open_data_settings)
+                column.addWidget(settings_button)
             column.addStretch()
         self.tasks_by_id = {}
         self._quest_statuses = {}

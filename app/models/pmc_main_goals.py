@@ -7,6 +7,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import cache, cached_property
+from hashlib import sha256
 import json
 from math import isfinite
 from pathlib import Path
@@ -173,13 +174,42 @@ class GoalEvaluation:
 _CATALOG_PATH = Path(__file__).with_name("pmc_main_goals_catalog.json")
 
 
+_INSTALLED_CATALOG = None
+_CATALOG_SHA256 = "eb96c4cf403a205129d560203c867b713dbb9a5d0bdf4b443d4ea4fd1b957308"
+
+
+def main_goals_catalog_bytes(path):
+    with path.open("rb") as source:
+        raw = source.read(64 * 1024 + 1)
+    if len(raw) > 64 * 1024:
+        raise ValueError("Main Goals catalog exceeds the supported size.")
+    raw = raw.replace(b"\r\n", b"\n")
+    if sha256(raw).hexdigest() != _CATALOG_SHA256:
+        raise ValueError("This Main Goals catalog revision is unsupported.")
+    return raw
+
+
+def configure_main_goals_catalog(profile):
+    global _INSTALLED_CATALOG
+    _INSTALLED_CATALOG = profile / _CATALOG_PATH.name
+    _load_catalog.cache_clear()
+
+
 def main_goals_catalog_available():
-    return _CATALOG_PATH.is_file()
+    try:
+        _load_catalog()
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 @cache
 def _load_catalog():
-    return json.loads(_CATALOG_PATH.read_text(encoding="utf-8"))
+    if _CATALOG_PATH.is_file():
+        return json.loads(_CATALOG_PATH.read_text(encoding="utf-8"))
+    if _INSTALLED_CATALOG is None:
+        raise FileNotFoundError(_CATALOG_PATH)
+    return json.loads(main_goals_catalog_bytes(_INSTALLED_CATALOG))
 
 
 def main_goal_names() -> dict[str, str]:

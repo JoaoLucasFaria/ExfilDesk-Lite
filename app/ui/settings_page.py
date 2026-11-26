@@ -3,13 +3,14 @@
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QIODevice, QSaveFile, Qt, Signal
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
     QKeySequenceEdit, QLabel, QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from app.models.pmc_main_goals import main_goals_catalog_available, main_goals_catalog_bytes
 from app.services.companion_preferences import RANGES, WINDOW_FIELDS
 
 
@@ -46,12 +47,13 @@ class SettingsPage(QWidget):
 
     def __init__(self, preferences, mode, transfer, on_progress_replaced, clear_cache, *,
                  guide_catalog=None, guide_settings=None, on_guides_changed=None,
-                 pmc_catalog_store=None, installed_pmc_catalog=None):
+                 pmc_catalog_store=None, installed_pmc_catalog=None, main_goals_path=None):
         super().__init__()
         self.preferences = preferences
         self.transfer = transfer
         self.on_progress_replaced = on_progress_replaced
         self.clear_cache = clear_cache
+        self.main_goals_path = main_goals_path
         self.controls = {}
         self.setStyleSheet("""
             QGroupBox {
@@ -239,7 +241,36 @@ class SettingsPage(QWidget):
         button.clicked.connect(self._import_pmc_snapshot)
         layout.addWidget(button)
         layout.addWidget(self.pmc_data_message)
+        if self.main_goals_path is not None:
+            status = "Main Goals rules available." if main_goals_catalog_available() else (
+                "Main Goals rules are missing. Import an authorized Main Goals catalog to enable this view."
+            )
+            layout.addWidget(self._note(status))
+            rules_button = QPushButton("Import Main Goals Rules")
+            rules_button.clicked.connect(self._import_main_goals_rules)
+            layout.addWidget(rules_button)
         sections.addWidget(group)
+
+    def _import_main_goals_rules(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import Main Goals Rules", "", "Catalog (*.json)")
+        if not path:
+            return
+        try:
+            content = main_goals_catalog_bytes(Path(path))
+            self.main_goals_path.parent.mkdir(parents=True, exist_ok=True)
+            output = QSaveFile(str(self.main_goals_path))
+            if not output.open(QIODevice.OpenModeFlag.WriteOnly):
+                raise OSError(output.errorString())
+            if output.write(content) != len(content):
+                output.cancelWriting()
+                raise OSError(output.errorString())
+            if not output.commit():
+                raise OSError(output.errorString())
+        except (OSError, ValueError) as error:
+            self.pmc_data_message.setText(f"Main Goals import failed. {error}")
+            return
+        self.pmc_data_message.setText("Main Goals rules installed. Restart ExfilDesk to use them.")
+
 
     def _show_pmc_data(self, installed):
         bundle = installed.bundle

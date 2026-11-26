@@ -31,6 +31,7 @@ from app.ui.companion_overlay import CompanionOverlay
 from app.services.item_catalog import ItemCatalog
 from app.models.quest_status import ACTIVE, COMPLETED, STATUS_LABELS
 from app.models.guide_catalog import GuideCatalog
+from app.models.pmc_main_goals import configure_main_goals_catalog
 from app.services.guide_images import GuideImageCache
 from app.services.item_key_guides import KeyDetailsCatalog
 from app.ui.guide_viewer import GuideDialog
@@ -134,6 +135,7 @@ class TarkovWikiLite(QMainWindow):
         # Services
         self.api = TarkovApi(self)
         self.pmc_catalog_store = PmcCatalogStore(paths.profile / "pmc_catalogs")
+        configure_main_goals_catalog(paths.profile / "pmc_catalogs")
         installed = self.pmc_catalog_store.load()
         bundle, bundle_error = installed.bundle, ""
         if bundle is None and BUNDLE_DIR.exists():
@@ -305,6 +307,7 @@ class TarkovWikiLite(QMainWindow):
               item_thumbnails=item_thumbnails,
               initialize_profile=not self._onboarding_pending,
               download_catalogs=self._download_pmc_catalogs,
+              open_data_settings=lambda: self.open_page("settings"),
           )
         self.pmc_page.hideout.item_requested.connect(self.open_item_from_hideout)
         self.flea_page.usage_panel.bind(self.pmc_page)
@@ -317,6 +320,7 @@ class TarkovWikiLite(QMainWindow):
             guide_catalog=self.guide_catalog, guide_settings=self.settings,
             on_guides_changed=self._refresh_guide_references,
             pmc_catalog_store=self.pmc_catalog_store, installed_pmc_catalog=installed,
+            main_goals_path=paths.profile / "pmc_catalogs" / "pmc_main_goals_catalog.json",
         )
         self.page_ids["settings"] = self.stack.addWidget(self.settings_page)
         if self._onboarding_pending:
