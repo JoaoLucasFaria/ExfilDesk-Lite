@@ -139,6 +139,38 @@ class EditorialReviewTests(TestCase):
             window.preview_effective()
             self.assertEqual([i["url"] for i in preview.call_args.args[0]], [i["url"] for i in reversed(self.rows)])
 
+    def test_wiki_decisions_are_local_and_protected_images_are_comparison_only(self):
+        path = self.guides / f"{FIRST}.json"
+        rows = [dict(self.rows[0], visual_review="pending"), self.rows[1]]
+        raw = json_bytes({"quest_id": FIRST, "images": rows})
+        path.write_bytes(raw)
+        self.store.refresh(FIRST)
+        window = self.open_editor()
+        suggestions = [
+            {"url": image["url"], "match": "Exact Match", "quality": "specific",
+             "revision": "5", "current": image["description"],
+             "suggested_description": "A possible Wiki suggestion.", "protected": False}
+            for image in rows
+        ]
+        window.wiki_report = {"guides": {FIRST: {"rows": suggestions}}}
+
+        def choose(dialog):
+            button = next((b for b in dialog.buttons() if b.text() == "Accept for local review"), None)
+            if button:
+                button.click()
+            return 0
+
+        with patch.object(QMessageBox, "exec", choose):
+            window.compare_wiki_caption()
+            self.assertIn("Wiki Imported", window.caption_origin.text())
+            window.sequence.setCurrentRow(1)
+            window.compare_wiki_caption()
+        decisions = json.loads((self.state / "wiki-decisions.json").read_bytes())
+        self.assertEqual(len(decisions), 1)
+        self.assertEqual(decisions[0]["fields"]["description"], "A possible Wiki suggestion.")
+        self.assertEqual(path.read_bytes(), raw)
+        self.assertFalse(window.document.dirty)
+
     def test_conflicting_disk_edit_is_preserved(self):
         document = self.store.open(FIRST)
         external = json.loads(document.raw)

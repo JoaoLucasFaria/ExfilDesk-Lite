@@ -95,3 +95,81 @@ a configured external folder, an imported catalog or a versioned catalog can
 take precedence over the checkout. Open the effective gallery to see the
 stored sequence from the selected source. Editing the checkout leaves the
 profile and any imported catalog untouched.
+
+## Compare original Wiki captions
+
+Use the current-pages XML dump from [Fandom's database download](https://community.fandom.com/wiki/Help:Database_download).
+Extract the Escape from Tarkov export to the ignored `test-output/wiki-captions`
+directory. Run the pilot first and then the full audit:
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.wiki_caption_audit test-output/wiki-captions/escapefromtarkov_gamepedia_pages_current.xml --pilot --output test-output/wiki-captions/customs.json
+.\.venv\Scripts\python.exe -m tools.wiki_caption_audit test-output/wiki-captions/escapefromtarkov_gamepedia_pages_current.xml --output test-output/wiki-captions/all.json
+.\.venv\Scripts\python.exe -m tools.editorial_review
+```
+
+**Compare Wiki caption** shows the current caption, the source candidates and
+their positions in the Wiki gallery. Use `--wiki-report` to open another
+report. Accept and reject decisions are stored in
+`test-output/editorial-review/wiki-decisions.json`. Accepted suggestions are
+local review material. They stay separate from the player gallery, guide JSON
+and visual verification. The audit uses file identity, checks for conflicts and
+treats Wiki order as a suggestion. A file description page can verify identity
+even when the quest gallery supplies no caption.
+
+**Next manual caption gap** jumps between unresolved descriptions in the
+selected quest. The report includes the original markup, cleaned caption, file
+identity, page revision and history, and gallery order where available.
+
+### Audit on 26 November 2026
+
+The Fandom current-pages XML was the most useful source. The export contains
+quest wikitext, revision metadata and file pages. The tool joins the existing
+guide's Fandom file link and CDN filename to the quest and file pages, using
+cached task Wiki links for page titles. It reads explicit gallery captions and
+inline image captions, ignores display options and treats conflicting captions
+as ambiguous. A file page supplies identity evidence. The local Imageinfo sample
+contained a filename, URL, SHA-1 and date, with no usable quest caption or
+file license. The live API was inaccessible through the available browser and
+the audit ran offline. [Fandom database downloads](https://community.fandom.com/wiki/Help:Database_download) · [MediaWiki image syntax](https://www.mediawiki.org/wiki/Help:Images) · [Imageinfo API](https://www.mediawiki.org/wiki/API:Imageinfo)
+
+The local XML SHA-256 is
+`1370896d994656d0377f57078f189f8b5698600375e4db4d5875bc6dd79f8b92`.
+Its latest observed revision is 22 November 2026 UTC. The report flags
+current-game accuracy as unverified. Template-rendered captions and unsupported
+markup can reduce measured coverage. Use the site's CC BY-NC-SA 3.0 notice as
+a starting point and check exceptions and file rights individually. Preserve
+the contributor credit, page history, license link and modification notices
+before any permitted reuse. [Wiki copyright notice](https://escapefromtarkov.fandom.com/cs/wiki/Escape_from_Tarkov_Wiki:Copyrights) · [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/)
+
+| Measure | Customs pilot | Full catalog |
+| --- | ---: | ---: |
+| Quests | 8 | 391 |
+| Image references | 56 | 2,390 |
+| Exact / strong / ambiguous / no match | 55 / 0 / 1 / 0 | 2,381 / 4 / 5 / 0 |
+| Specific captions | 30 | 1,082 |
+| Specific captions with at least five words | 18 | 700 |
+| Captions classified as generic | 0 | 0 |
+| Images in quest markup with no direct caption | 25 | 1,100 |
+| No image occurrence found in the quest markup | 0 | 194 |
+| Captions requiring markup review | 0 | 9 |
+| Protected approved descriptions | 56 | 62 |
+| Eligible description suggestions | 0 | 471 |
+| Remaining manual description gaps | 0 | 483 |
+
+The pilot measured 15 order inversions among 103 comparable image pairs.
+Chemical - Part 1 accounted for 14 and Chemical - Part 2 for one. The
+Background Check map has competing caption contexts. The 471 suggestions
+could save drafting for 49.4% of the 954 open description gaps. The
+five-word threshold estimates whether a caption can stand on its own and
+requires editorial judgment. Reports remain under ignored `test-output`.
+
+For a future batch, select up to ten guides. Recheck source rights, the exact
+revision and visible content before preparing a proposed diff. Show field-level
+changes, retain page and history links with license and credits, and preserve
+URLs, existing fields, visual review state and order. Apply only after approval
+of the batch. Use the editor's checked atomic writes and per-guide backups,
+with original and resulting hashes in the batch log so each write can be
+rolled back independently. The Wiki's site-wide text notice is CC BY-NC-SA.
+Confirm compatibility with the intended distribution and check asset-specific
+rights separately.

@@ -19,7 +19,7 @@ from app.models.guide_catalog import GUIDES_DIR
 from app.services.guide_images import GuideImageCache
 from app.services.profile_storage import user_data_root
 from app.ui.guide_viewer import GuideDialog, GuideGallery
-from tools.editorial_review_store import ReviewStore, effective_catalog, editorial_status
+from tools.editorial_review_store import ReviewStore, atomic_write, effective_catalog, editorial_status, json_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
 ROLE = Qt.ItemDataRole.UserRole
@@ -65,9 +65,15 @@ class ReviewImages(GuideImageCache):
 
 
 class EditorialReview(QWidget):
-    def __init__(self, store, catalog, images=None):
+    def __init__(self, store, catalog, images=None, wiki_report=None):
         super().__init__()
         self.store, self.catalog = store, catalog
+        self.wiki_report = wiki_report or {}
+        try:
+            rows = json.loads((store.state / "wiki-decisions.json").read_text(encoding="utf-8"))
+            self.local_wiki = {(row["quest_id"], row["url"]): row for row in rows}
+        except (OSError, ValueError, TypeError, KeyError):
+            self.local_wiki = {}
         self.images = images if images is not None else ReviewImages(
             store.state / "images", ROOT / "cache" / "guide_images", self,
         )
@@ -162,6 +168,12 @@ class EditorialReview(QWidget):
         ):
             form.addRow(name, field)
         edit.addLayout(form)
+        self.caption_origin = QLabel()
+        self.caption_origin.setWordWrap(True)
+        edit.addWidget(self.caption_origin)
+        self.compare_wiki = self._button(edit, "Compare Wiki caption", self.compare_wiki_caption)
+        if self.wiki_report:
+            self._button(edit, "Next manual caption gap", self.next_manual_caption_gap)
         self._button(edit, "Normalize order", self.normalize)
         self._button(edit, "Save Draft", self.save)
         self._button(edit, "Approve Quest", self.approve)
@@ -411,6 +423,100 @@ class EditorialReview(QWidget):
             self.position.setMaximum(len(self.document.images))
             self.position.setValue(row + 1)
             self.review.setCurrentIndex({"pending": 1, "verified": 2}.get(str(image.get("visual_review")), 0))
+        self.update_caption_origin(image)
+
+    def wiki_row(self, image):
+        rows = self.wiki_report.get("guides", {}).get(self.quest_id, {}).get("rows", [])
+        matches = [row for row in rows if row.get("url") == image.get("url") and image.get("url")]
+        return matches[0] if len(matches) == 1 else None
+
+    def next_manual_caption_gap(self):
+        if not self.document or self.document.data.get("editorial_review", {}).get("approved_sha256"):
+            return
+        selected = self.sequence.currentRow()
+        images = self.document.images
+        for offset in range(1, len(images) + 1):
+            index = (selected + offset) % len(images)
+            image = images[index]
+            row = self.wiki_row(image)
+            if (row and row.get("manual_description_gap") and image.get("description", "") == row["current"]
+                    and image.get("caption_origin") != "Manually Edited" and image.get("visual_review") != "verified"):
+                self.sequence.setCurrentRow(index)
+                return
+        self.feedback.setText("No manual caption gaps from the audit in this quest.")
+
+    def update_caption_origin(self, image):
+        row = self.wiki_row(image)
+        decision = self.local_wiki.get((self.quest_id, image.get("url")), {})
+        origin = "Wiki Imported (local suggestion)" if decision.get("fields") and row and decision.get("row") == row else image.get("caption_origin")
+        if not origin:
+            origin = "Editorially Prepared" if image.get("description") else "Needs Review"
+        state = editorial_status(self.document.data)
+        label = "Approved" if state == "Approved" or (row and row.get("approved")) else (
+            "Needs Review" if image.get("visual_review") != "verified" else "Visually Reviewed"
+        )
+        self.caption_origin.setText(f"Caption source: {origin} | {label}")
+        self.compare_wiki.setEnabled(row is not None)
+
+    def compare_wiki_caption(self):
+        index = self.sequence.currentRow()
+        if not self.document or index < 0:
+            return
+        image = self.document.images[index]
+        row = self.wiki_row(image)
+        if row is None:
+            return
+        decision = self.local_wiki.get((self.quest_id, image.get("url")), {})
+        dismissed = "rejected" in decision and decision["rejected"] == row.get("revision")
+        candidates = "\n".join(c for c in row.get("caption_candidates", []) if c) or "No usable gallery caption."
+        report_rights = self.wiki_report.get("rights", {})
+        protected = (row.get("protected") or self.document.data.get("editorial_review", {}).get("approved_sha256")
+                     or image.get("visual_review") == "verified"
+                     or image.get("caption_origin") == "Manually Edited")
+        changes = {}
+        if not protected and image.get("description", "") == row.get("current") and not dismissed:
+            if row.get("suggested_description"):
+                changes["description"] = row["suggested_description"]
+            if row.get("suggested_title") and not image.get("title"):
+                changes["title"] = row["suggested_title"]
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Wiki caption comparison")
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(
+            f"{row['match']} | {row['quality']}\n\n"
+            f"Current: {image.get('description') or 'No caption'}\n\nWiki: {candidates}\n\n"
+            f"Source: {row.get('source') or 'Unavailable'}\n"
+            f"Revision: {row.get('revision_url') or 'Unavailable'}\n"
+            f"Suggested Wiki position: {', '.join(map(str, row.get('wiki_order', []))) or 'Unavailable'}\n"
+            f"Freshness: {row.get('freshness') or 'Unverified'}\n"
+            f"{report_rights.get('statement', 'License unverified')} | Local review only"
+        )
+        accept = None
+        reject = None
+        if changes:
+            accept = dialog.addButton("Accept for local review", QMessageBox.ButtonRole.AcceptRole)
+            reject = dialog.addButton("Reject suggestion", QMessageBox.ButtonRole.DestructiveRole)
+        dialog.addButton(QMessageBox.StandardButton.Close)
+        dialog.exec()
+        clicked = dialog.clickedButton()
+        if accept is not None and clicked == accept:
+            # Keep source text in local review material until redistribution is cleared.
+            self.feedback.setText("Wiki suggestion accepted for local review.")
+            self.local_wiki[(self.quest_id, image["url"])] = {"fields": changes, "row": row, "rights": report_rights}
+            self.persist_local_wiki()
+        elif reject is not None and clicked == reject:
+            self.local_wiki[(self.quest_id, image["url"])] = {"rejected": row.get("revision")}
+            self.persist_local_wiki()
+            self.feedback.setText("Wiki suggestion rejected for local review.")
+        self.update_caption_origin(image)
+        # The player gallery continues to preview the actual guide.
+
+    def persist_local_wiki(self):
+        rows = [{"quest_id": quest, "url": url, **entry} for (quest, url), entry in self.local_wiki.items()]
+        try:
+            atomic_write(self.store.state / "wiki-decisions.json", json_bytes(rows))
+        except OSError as error:
+            self.feedback.setText(f"Could not save Wiki decision: {error}")
 
     def edit_field(self, key, value):
         row = self.sequence.currentRow()
@@ -420,6 +526,9 @@ class EditorialReview(QWidget):
                 image[key] = value
             else:
                 image.pop(key, None)
+            if key in ("title", "description"):
+                image["caption_origin"] = "Manually Edited"
+                self.update_caption_origin(image)
             self.gallery.refresh_metadata()
             self.set_thumbnail_label(self.sequence.item(row), row, image)
             self.feedback.setText("Unsaved edits." if self.document.dirty else "")
@@ -526,10 +635,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, default=user_data_root() / "profile",
                         help="Read source preferences/catalogs from this profile without modifying it.")
+    parser.add_argument("--wiki-report", type=Path, default=ROOT / "test-output" / "wiki-captions" / "all.json")
     args = parser.parse_args(argv)
+    try:
+        wiki_report = json.loads(args.wiki_report.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        wiki_report = None
     app = QApplication(sys.argv[:1])
     store = ReviewStore(GUIDES_DIR, ROOT / "test-output" / "editorial-review", task_index(ROOT / "cache"))
-    window = EditorialReview(store, effective_catalog(args.profile))
+    window = EditorialReview(store, effective_catalog(args.profile), wiki_report=wiki_report)
     window.show()
     return app.exec()
 
