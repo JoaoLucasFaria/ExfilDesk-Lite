@@ -5,12 +5,13 @@ from datetime import datetime, timedelta, timezone
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFormLayout, QHeaderView, QHBoxLayout, QLabel,
-    QLineEdit, QPushButton, QScrollArea, QSplitter, QStyle, QTableWidget,
+    QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyle, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from app.services.flea_market_prices import TTL, gross_per_slot
 from app.services.item_search_index import search_index
+from app.ui.pmc_item_usage_panel import PmcItemUsagePanel
 
 
 PAGE_SIZE = 40
@@ -133,6 +134,7 @@ class FleaMarketPage(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         detail = QWidget()
+        detail.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         panel = QVBoxLayout(detail)
         self.image = QLabel()
         self.image.setFixedHeight(72)
@@ -160,6 +162,8 @@ class FleaMarketPage(QWidget):
         self.open_button = QPushButton("Open in Items")
         self.open_button.clicked.connect(self._open_selected)
         panel.addWidget(self.open_button)
+        self.usage_panel = PmcItemUsagePanel()
+        panel.addWidget(self.usage_panel)
         panel.addStretch()
         scroll.setWidget(detail)
         split.addWidget(scroll)
@@ -342,6 +346,7 @@ class FleaMarketPage(QWidget):
         self.eligibility.setText(restriction)
         self.eligibility.setVisible(bool(restriction))
         self._update_quote_age()
+        self.usage_panel.set_item(self.mode, self._selected_id)
         self._schedule_icons()
 
     def _update_quote_age(self):

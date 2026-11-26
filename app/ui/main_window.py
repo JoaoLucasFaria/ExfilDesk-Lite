@@ -302,6 +302,8 @@ class TarkovWikiLite(QMainWindow):
               download_catalogs=self._download_pmc_catalogs,
           )
         self.pmc_page.hideout.item_requested.connect(self.open_item_from_hideout)
+        self.flea_page.usage_panel.bind(self.pmc_page)
+        self.flea_page.usage_panel.source_requested.connect(self.open_pmc_requirement)
         self.stack.addWidget(self.pmc_page)
         self.mode.currentIndexChanged.connect(self._refresh_home_pmc)
         self.settings_page = SettingsPage(
@@ -1235,6 +1237,18 @@ class TarkovWikiLite(QMainWindow):
 
         if page_id == "my_pmc":
             self.pmc_page.refresh()
+
+    def open_pmc_requirement(self, mode, kind, source_id):
+        if mode != self.mode.currentData():
+            return
+        self.open_page("my_pmc")
+        if kind == "quest":
+            self.pmc_page._open_main_goal_quest(mode, source_id)
+        elif kind == "hideout":
+            hideout = self.pmc_page.hideout
+            self.pmc_page.sections.setCurrentWidget(hideout)
+            if source_id in hideout.grid.cards:
+                hideout._select_station(source_id)
 
     def open_item_from_hideout(self, item_id: str, name: str) -> None:
         self.open_item_in_items(item_id, name, self.pmc_page.hideout.mode)

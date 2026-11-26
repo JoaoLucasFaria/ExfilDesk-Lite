@@ -8,12 +8,14 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtWidgets import QApplication
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QScrollArea
 
 from app.services.flea_market_prices import parse_market
 from app.ui.flea_market_page import _quote_age
 from app.ui.main_window import TarkovWikiLite
 from tools.test_flea_market_prices import ITEM, OTHER, TRANSLATIONS, payload
+from tools.test_pmc_needed_items import DEPENDENCY, STATION, objective, planner, quest, tier
 
 
 class FleaMarketUiTests(TestCase):
@@ -174,6 +176,107 @@ class FleaMarketUiTests(TestCase):
                 self.assertEqual(page.image.pixmap().width(), 32)
                 self.assertEqual(page.image.pixmap().height(), 16)
                 self.assertNotEqual(page.table.item(0, 0).icon().cacheKey(), page._placeholder.cacheKey())
+
+
+    def await_usage(self, predicate):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            self.app.processEvents()
+            if predicate():
+                return
+            QTest.qWait(10)
+        self.fail(self.page.usage_panel.details.text())
+
+    def test_pmc_usage_shares_index_and_refreshes_after_progress_and_catalog_changes(self):
+        window, page = self.window, self.page
+        pmc = window.pmc_page
+        panel = page.usage_panel
+        tasks = [
+            quest("Fixture quest", objective("deliver", 3, (ITEM,), fir=True)),
+            quest("Future quest", objective("later", 2, (ITEM,)), minPlayerLevel=40),
+        ]
+        supplemental = {task["id"]: {} for task in tasks}
+        self.enterContext(patch("app.ui.my_pmc_page.load_requirements", return_value=supplemental))
+        self.enterContext(patch.object(pmc.hideout.catalog, "ensure"))
+        for mode in ("regular", "pve"):
+            window.cache.save_tasks(mode, tasks)
+        stations = list(planner(tier(1, 2, dependencies=({"station": DEPENDENCY, "level": 1},)),
+                                tier(2, 4, fir=True)).stations.values())
+        for upgrade in stations[0]["levels"]:
+            for material in upgrade["items"]:
+                material["id"] = ITEM
+        pmc.hideout.catalog._set_data("regular", stations, time.time())
+        window.progress.set_quest_status("pve", "Fixture quest", "completed")
+        pmc.refresh()
+        self.filter("BLT")
+        self.await_usage(lambda: "Fixture quest" in panel.details.text() and "Generator" in panel.details.text())
+        text = panel.details.text()
+        for label in ("Quest Requirements", "Hideout Requirements", "Current", "Future", "Available",
+                      "Required 3", "FIR: Required", "Next upgrade", "Blocked", "Later upgrade"):
+            self.assertIn(label, text)
+        detail_scroll = page.findChild(QScrollArea)
+        for width, height in ((850, 550), (1280, 720), (1920, 1080)):
+            with self.subTest(size=(width, height)):
+                window.resize(width, height)
+                self.app.processEvents()
+                self.assertEqual(detail_scroll.horizontalScrollBar().maximum(), 0)
+                self.assertEqual(page.table.horizontalScrollBar().maximum(), 0)
+                self.assertGreater(panel.details.width(), 115)
+                self.assertLessEqual(panel.details.geometry().right(), panel.width())
+                if width == 850:
+                    self.assertGreater(detail_scroll.verticalScrollBar().maximum(), 0)
+                if self.app.platformName() == "offscreen":
+                    self.assertEqual(window.size().toTuple(), (width, height))
+        first = panel._future
+        for _ in range(3):
+            self.filter("fixture other")
+            self.assertIn("No known pending quest or hideout requirements.", panel.details.text())
+            self.filter("BLT")
+        self.assertIs(panel._future, first)
+        self.assertIs(pmc._build_needed_report()[0], first.result())
+        self.assertEqual(self.refresh.call_count, 1)
+        self.catalog._accept("regular", None, "Offline", True)
+        self.assertIn("Offline", page.source.text())
+        self.assertIn("Fixture quest", panel.details.text())
+
+        window.progress.set_quest_status("regular", "Fixture quest", "active")
+        window._refresh_progress_views()
+        self.await_usage(lambda: "Active · Required 3" in panel.details.text())
+        self.assertIsNot(panel._future, first)
+        window.progress.set_hideout_level("regular", STATION, 1)
+        pmc.invalidate_needed_items("regular")
+        self.await_usage(lambda: "Generator · Level 2" in panel.details.text())
+        self.assertNotIn("Generator · Level 1", panel.details.text())
+        link = panel._links.index(("hideout", STATION))
+        panel.details.linkActivated.emit(str(link))
+        self.assertIs(window.stack.currentWidget(), pmc)
+        self.assertIs(pmc.sections.currentWidget(), pmc.hideout)
+        self.assertEqual(pmc.hideout._selected(), STATION)
+        window.open_page("flea")
+
+        pmc.hideout.catalog._set_data("regular", [], time.time())
+        pmc.hideout.catalog.stations_changed.emit("regular")
+        self.await_usage(lambda: "Catalog unavailable." in panel.details.text())
+        self.assertNotIn("Generator", panel.details.text())
+
+        window.mode.setCurrentIndex(window.mode.findData("pve"))
+        self.await_usage(lambda: "Future quest" in panel.details.text())
+        self.assertNotIn("Fixture quest", panel.details.text())
+        self.assertIn("Hideout Requirements", panel.details.text())
+        self.assertIn("Catalog unavailable.", panel.details.text())
+        self.assertEqual(window.progress.get_quest_statuses("pve"), {"Fixture quest": "completed"})
+        self.assertEqual(window.progress.get_quest_statuses("regular"), {"Fixture quest": "active"})
+
+        link = panel._links.index(("quest", "Future quest"))
+        panel.details.linkActivated.emit(str(link))
+        self.assertIs(window.stack.currentWidget(), pmc)
+        self.assertEqual(pmc._selected_quest_id, "Future quest")
+
+    def test_usage_reports_missing_catalogs_without_saying_no_requirements(self):
+        panel = self.page.usage_panel
+        self.filter("BLT")
+        self.await_usage(lambda: panel.details.text().count("Catalog unavailable.") == 2)
+        self.assertNotIn("No known pending quest or hideout requirements.", panel.details.text())
 
 
 class QuoteAgeTests(TestCase):
