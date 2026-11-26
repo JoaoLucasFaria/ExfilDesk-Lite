@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QApplication,
     QStackedWidget,
+    QStyle,
     QComboBox,
     QHBoxLayout,
     QLabel,
@@ -229,7 +230,15 @@ class TarkovWikiLite(QMainWindow):
             sidebar_layout.addWidget(button)
             self.nav_buttons[page_id] = button
 
-        sidebar_layout.addStretch()
+        companion = QPushButton("Open Companion")
+        companion.setObjectName("CompanionAction")
+        companion.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon))
+        companion.setMinimumHeight(44)
+        companion.clicked.connect(self.open_companion_mode)
+
+        settings_index = sidebar_layout.indexOf(self.nav_buttons["settings"])
+        sidebar_layout.insertWidget(settings_index, companion)
+        sidebar_layout.insertStretch(settings_index + 1)
 
         root_layout.addWidget(sidebar)
 
@@ -317,7 +326,7 @@ class TarkovWikiLite(QMainWindow):
                 border-right: 1px solid #344148;
             }
 
-            QPushButton#NavButton {
+            QPushButton#NavButton, QPushButton#CompanionAction {
                 background-color: transparent;
                 border: none;
                 border-radius: 7px;
@@ -327,9 +336,13 @@ class TarkovWikiLite(QMainWindow):
                 font-weight: 500;
             }
 
-            QPushButton#NavButton:hover {
+            QPushButton#NavButton:hover, QPushButton#CompanionAction:hover {
                 background-color: #2b393a;
                 color: #ffffff;
+            }
+
+            QPushButton#CompanionAction {
+                color: #bdd393;
             }
 
             QPushButton#NavButton:checked {
@@ -346,16 +359,6 @@ class TarkovWikiLite(QMainWindow):
 
             QFrame#HomeOverview QLabel {
                 background-color: transparent;
-            }
-
-            QPushButton#HomeCompanion {
-                background-color: #344d3b;
-                border: 1px solid #607f62;
-                font-weight: bold;
-            }
-
-            QPushButton#HomeCompanion:hover {
-                background-color: #405b47;
             }
 
             QLineEdit, QComboBox, QPushButton {
@@ -930,17 +933,10 @@ class TarkovWikiLite(QMainWindow):
         layout.setSpacing(10)
         layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
 
-        actions = QHBoxLayout()
         title = QLabel(APP_NAME)
         title.setWordWrap(True)
         title.setStyleSheet("font-size: 25px; font-weight: bold; color: #dce9d1;")
-        actions.addWidget(title)
-        actions.addStretch()
-        companion = QPushButton("Open Companion")
-        companion.setObjectName("HomeCompanion")
-        companion.clicked.connect(self.open_companion_mode)
-        actions.addWidget(companion)
-        layout.addLayout(actions)
+        layout.addWidget(title)
 
         slogan = QLabel("Your lightweight companion, from raid to exfil.")
         slogan.setWordWrap(True)

@@ -83,7 +83,7 @@ class SettingsPage(QWidget):
         sections.addWidget(companion)
         companion_layout = QVBoxLayout(companion)
         companion_layout.addWidget(self._note(
-            "Save, then use Open Companion on Home to apply changes. Placement is saved separately "
+            "Save, then use Open Companion in the sidebar to apply changes. Placement is saved separately "
             "for Second Screen and In-Game Overlay. Drag the PMC tab to move the overlay or use its "
             "gear to adjust width, height and opacity. Overlay shortcuts are optional. "
             "Try Ctrl+Shift+F11, or clear the field to disable."

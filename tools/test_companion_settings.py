@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QRect, QSettings
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import QApplication, QGroupBox
+from PySide6.QtWidgets import QApplication, QGroupBox, QPushButton
 
 from app.models.quest_status import ACTIVE, COMPLETED
 from app.services.companion_preferences import CompanionPreferences, DEFAULTS, PREFIX
@@ -38,6 +38,38 @@ class CompanionSettingsTests(TestCase):
         self.app.processEvents()
         self.assertIs(window.stack.currentWidget(), window.settings_page)
         return window
+
+    def test_sidebar_opens_both_companion_modes_from_every_page(self):
+        window = self.open_window()
+        action = window.findChild(QPushButton, "CompanionAction")
+        self.assertFalse(action.isCheckable())
+        self.assertFalse(any(
+            button.text() == action.text() for button in window.home_page.findChildren(QPushButton)
+        ))
+
+        for display_mode, window_name in (
+            ("second_screen", "companion_window"),
+            ("overlay", "overlay_window"),
+        ):
+            window.settings.setValue(PREFIX + "display_mode", display_mode)
+            action.click()
+            companion = getattr(window, window_name)
+            self.addCleanup(companion.deleteLater)
+            self.addCleanup(companion.close)
+            for page_id, button in window.nav_buttons.items():
+                with self.subTest(display_mode=display_mode, page=page_id):
+                    button.click()
+                    page = window.stack.widget(window.page_ids[page_id])
+                    self.assertIs(window.stack.currentWidget(), page)
+                    action.click()
+                    self.assertIs(window.stack.currentWidget(), page)
+                    self.assertEqual(
+                        [key for key, nav in window.nav_buttons.items() if nav.isChecked()],
+                        [page_id],
+                    )
+                    self.assertIs(getattr(window, window_name), companion)
+                    self.assertTrue(companion.isVisible())
+                    self.assertEqual(window.companion_preferences.load()["display_mode"], display_mode)
 
     def test_defaults_and_invalid_values_use_safe_fallbacks(self):
         settings = self.ini()
