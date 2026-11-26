@@ -234,8 +234,8 @@ def search_index(items: list[dict], query: str) -> list[dict]:
     """Search item names and short names by phrase OR independent words.
 
     Examples: "west wing 218", "wing 218", "218", "gas an", "GasAn".
-    Exact/full and short-name matches keep their previous ranking; multiword
-    matches can skip intervening words or appear in another order.
+    Exact names and prefixes rank first, followed by word matches and
+    substring fallback. Multiword matches can skip words or change order.
     """
     needle = normalize_search(query)
     if not needle:
@@ -270,11 +270,17 @@ def search_index(items: list[dict], query: str) -> list[dict]:
             rank = 2
         elif short.startswith(needle):
             rank = 3
-        elif needle in name:
-            rank = 4
-        elif needle in short:
-            rank = 5
-        elif len(query_words) >= 2:
+        elif len(query_words) == 1:
+            if needle not in name and needle not in short:
+                continue
+            words = _search_words(raw_name) + _search_words(raw_short)
+            if any(word != needle and word.startswith(needle) for word in words):
+                rank = 4
+            elif needle in words:
+                rank = 5
+            else:
+                rank = 11 if needle in name else 12
+        else:
             name_words = _search_words(raw_name)
             short_words = _search_words(raw_short)
             if _in_order(query_words, name_words):
@@ -287,10 +293,12 @@ def search_index(items: list[dict], query: str) -> list[dict]:
                 rank = 9
             elif _all_words_match(query_words, name_words + short_words):
                 rank = 10
+            elif needle in name:
+                rank = 11
+            elif needle in short:
+                rank = 12
             else:
                 continue
-        else:
-            continue
 
         ranked.append((rank, raw_name.casefold(),
                        str(item.get("id") or ""), item))

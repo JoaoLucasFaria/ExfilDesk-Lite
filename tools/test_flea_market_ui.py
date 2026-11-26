@@ -79,6 +79,40 @@ class FleaMarketUiTests(TestCase):
         self.assertEqual(window.progress.get_quest_statuses("regular"), {ITEM: "active"})
         self.assertEqual(window.progress.get_quest_statuses("pve"), {OTHER: "completed"})
 
+    def test_best_match_and_price_sort_keep_id_across_pages(self):
+        page = self.page
+        snapshot = self.snapshot(24000)
+        items = snapshot["items"]
+        cases = [
+            ("LED module", "LED", 100), ("LEDX Skin Transilluminator", "LEDX", 200),
+            ("Medical LED controller", "", 300), ("Tactical railed mount", "", 400),
+        ]
+        ids = [f"{number:024x}" for number in range(1, len(cases) + 1)]
+        for item_id, (name, short_name, price) in zip(ids, cases):
+            items[item_id] = {"id": item_id, "name": name, "shortName": short_name, "price": price}
+        for number in range(5, 47):
+            item_id = f"{number:024x}"
+            items[item_id] = {"id": item_id, "name": f"Railed attachment {number}", "price": 500 + number}
+        self.catalog._accept("regular", snapshot, "", True)
+        self.filter("led")
+        self.assertEqual([row["id"] for row in page._visible_rows[:3]], ids[:3])
+        self.assertTrue(page.next.isEnabled())
+        page.next.click()
+        self.assertTrue(page.previous.isEnabled())
+        page.previous.click()
+        page.table.setCurrentCell(1, 0)
+        self.assertEqual(page._selected_id, ids[1])
+
+        page.sort.setCurrentText("Flea price")
+        self.assertEqual(page._selected_id, ids[1])
+        self.assertGreater(page.offset, 0)
+        self.assertEqual([row["price"] for row in page._visible_rows],
+                         sorted((row["price"] for row in page._visible_rows), reverse=True))
+        self.filter("ledx")
+        self.assertEqual(page._selected_id, ids[1])
+        self.assertEqual(page.offset, 0)
+        self.assertEqual(self.refresh.call_count, 1)
+
     def test_missing_quote_thumbnail_and_layout(self):
         page = self.page
         self.filter("fixture other")

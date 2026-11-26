@@ -193,7 +193,6 @@ class FleaMarketPage(QWidget):
 
     def _filters_changed(self, *_):
         self.offset = 0
-        self._selected_id = None
         self._render()
 
     def _step(self, direction):

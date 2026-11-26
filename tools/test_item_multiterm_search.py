@@ -4,6 +4,8 @@ Run from the TarkovWikiLite project root:
     python -m tools.test_item_multiterm_search
 """
 
+from unittest import TestCase
+
 from app.services.item_search_index import (
     normalize_search,
     search_index,
@@ -26,6 +28,28 @@ ITEMS = [
 
 def ids(query: str) -> list[str]:
     return [item["id"] for item in search_index(ITEMS, query)]
+
+
+class SearchRelevanceTests(TestCase):
+    def test_word_boundaries_rank_before_substrings(self):
+        rows = [
+            {"id": "1", "name": "Medical light", "shortName": "LED"},
+            {"id": "2", "name": "LEDX Skin Transilluminator", "shortName": "LEDX"},
+            {"id": "3", "name": "Medical LEDX kit", "shortName": ""},
+            {"id": "4", "name": "Medical LED kit", "shortName": ""},
+            {"id": "5", "name": "Aluminum railed mount", "shortName": ""},
+            {"id": "6", "name": "Power supply unit", "shortName": "PSU"},
+            {"id": "7", "name": "Portable powerbank", "shortName": ""},
+            {"id": "8", "name": "Tetriz portable game", "shortName": "Tetriz"},
+            {"id": "9", "name": "Prototype Tetris screen", "shortName": ""},
+        ]
+        for query, expected in (
+            ("led", ["1", "2", "3", "4", "5"]), ("ailed", ["5"]),
+            ("power", ["6", "7"]), ("tet", ["8", "9"]),
+            ("power supply unit", ["6"]), ("psu", ["6"]), ("railed mount", ["5"]),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual([row["id"] for row in search_index(rows, query)], expected)
 
 
 def main() -> None:
