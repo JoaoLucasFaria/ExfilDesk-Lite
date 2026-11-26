@@ -50,6 +50,8 @@ def editorial_status(document):
     review = review if isinstance(review, dict) else {}
     if review.get("approved_sha256"):
         return "Approved" if review["approved_sha256"] == approval_digest(document) else "Needs Attention"
+    if review.get("wiki_local_draft") and review.get("draft"):
+        return "In Review"
     images = document["images"]
     if not images or any(i.get("visual_review") == "pending" or i.get("editorial_note") for i in images):
         return "Needs Attention"
@@ -68,8 +70,9 @@ def effective_catalog(profile):
 
 
 class GuideDocument:
-    def __init__(self, path, raw):
+    def __init__(self, path, raw, lock_path=None):
         self.path = path
+        self.lock_path = lock_path or path.with_suffix(".editorial-lock.tmp")
         self.raw = raw
         self.data = json.loads(raw, object_pairs_hook=_unique_keys)
         parsed = _parse_guide(raw, path.stem)
@@ -125,7 +128,7 @@ class GuideDocument:
         if len(raw) > MAX_GUIDE_BYTES:
             raise ValueError("The guide exceeds the supported file size.")
         _parse_guide(raw, self.path.stem)
-        lock = QLockFile(str(self.path.with_suffix(".editorial-lock.tmp")))
+        lock = QLockFile(str(self.lock_path))
         if not lock.tryLock(0):
             raise ValueError("This guide is currently being saved by another editor.")
         try:
@@ -138,7 +141,7 @@ class GuideDocument:
                 atomic_write(self.path, raw)
         finally:
             lock.unlock()
-        self.__init__(self.path, raw)
+        self.__init__(self.path, raw, self.lock_path)
 
 
 class ReviewStore:
@@ -173,8 +176,22 @@ class ReviewStore:
     def open(self, quest_id):
         if not re.fullmatch(r"[0-9a-f]{24}", quest_id):
             raise ValueError("Invalid quest ID.")
+        draft = self.wiki_draft(quest_id)
+        if draft:
+            return GuideDocument(draft, _read_regular(draft, MAX_GUIDE_BYTES), self.wiki_draft_lock(quest_id))
+        return self.open_checkout(quest_id)
+
+    def open_checkout(self, quest_id):
+        if not re.fullmatch(r"[0-9a-f]{24}", quest_id):
+            raise ValueError("Invalid quest ID.")
         path = self.guides / f"{quest_id}.json"
         return GuideDocument(path, _read_regular(path, MAX_GUIDE_BYTES))
+
+    def wiki_draft(self, quest_id):
+        return next((self.state / "wiki-batches").glob(f"*/drafts/{quest_id}.json"), None)
+
+    def wiki_draft_lock(self, quest_id):
+        return self.state / "wiki-batches" / f"{quest_id}.editorial-lock.tmp"
 
     def refresh(self, quest_id):
         document = self.open(quest_id)

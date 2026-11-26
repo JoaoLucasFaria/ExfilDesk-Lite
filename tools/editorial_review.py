@@ -20,6 +20,7 @@ from app.services.guide_images import GuideImageCache
 from app.services.profile_storage import user_data_root
 from app.ui.guide_viewer import GuideDialog, GuideGallery
 from tools.editorial_review_store import ReviewStore, atomic_write, effective_catalog, editorial_status, json_bytes
+from tools.wiki_caption_batch import apply_batch, batch_plan, prepare_wiki_captions, rollback_batch
 
 ROOT = Path(__file__).resolve().parents[1]
 ROLE = Qt.ItemDataRole.UserRole
@@ -112,6 +113,9 @@ class EditorialReview(QWidget):
         self.quests.setWordWrap(True)
         side.addWidget(self.quests, 1)
         self._button(side, "Next quest", self.next_quest)
+        self._button(side, "Prepare Wiki Captions", self.prepare_wiki_batch)
+        self._button(side, "Apply Suggestions to Batch", self.apply_wiki_batch)
+        self._button(side, "Roll Back Wiki Batch", self.rollback_wiki_batch)
         panes.addWidget(sidebar)
 
         center = QWidget()
@@ -122,7 +126,7 @@ class EditorialReview(QWidget):
         self.source.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.center.addWidget(self.source)
         previews = QHBoxLayout()
-        self.checkout_preview = self._button(previews, "Preview checkout draft", self.preview_checkout)
+        self.checkout_preview = self._button(previews, "Preview editorial draft", self.preview_checkout)
         self.effective_preview = self._button(previews, "Preview effective source", self.preview_effective)
         self.center.addLayout(previews)
         self.sequence = QListWidget()
@@ -318,9 +322,17 @@ class EditorialReview(QWidget):
         effective_order = [i["url"] for i in effective.images]
         imported = (self.catalog.personal or {}).get(self.quest_id)
         differences = []
-        if effective.images != images:
+        local_draft = self.document.path.parent != self.store.guides
+        try:
+            checkout_images = self.store.open_checkout(self.quest_id).player_images() if local_draft else images
+        except (OSError, ValueError):
+            checkout_images = None
+            differences.append("Checkout guide is unavailable.")
+        if checkout_images is not None and effective.images != checkout_images:
             differences.append("Effective guide differs from the checkout draft.")
-        if imported is not None and imported.images != images:
+        if local_draft and effective.images != images:
+            differences.append("Effective guide differs from the local Wiki draft.")
+        if imported is not None and imported.images != checkout_images:
             differences.append("The imported copy for this quest differs.")
         location = f" ({source})" if isinstance(source, Path) else ""
         comparison = ""
@@ -328,9 +340,76 @@ class EditorialReview(QWidget):
             titles = " > ".join(str(i.get("title") or "Untitled") for i in effective.images)
             comparison = f"\nEffective sequence: {titles or 'No guide'}"
         self.source.setText(
-            f"Editing: {self.document.path}\nEffective source: {label}{location}"
+            f"{'Local Wiki draft, review only' if local_draft else 'Editing'}: "
+            f"{self.document.path}\nEffective source: {label}{location}"
             f"{comparison}\n{' '.join(differences)}".rstrip()
         )
+
+    def prepare_wiki_batch(self):
+        try:
+            prepared = prepare_wiki_captions(self.store, self.wiki_report)
+            descriptions = sum(bool(row.get("suggested_description"))
+                               for rows in prepared["guides"].values() for row in rows)
+            self.feedback.setText(f"{descriptions} description suggestions prepared for local review.")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.feedback.setText(str(error))
+
+    def apply_wiki_batch(self):
+        if self.batch_index >= len(self.batches):
+            return
+        if self.document and self.document.dirty:
+            self.feedback.setText("Save your manual draft before applying Wiki suggestions.")
+            return
+        quests = self.batches[self.batch_index][1]
+        try:
+            path = self.store.state / "wiki-prepared.json"
+            if not path.is_file():
+                raise ValueError("Run Prepare Wiki Captions first.")
+            prepared = json.loads(path.read_bytes())
+            plan = batch_plan(self.store, prepared, quests, self.local_wiki)
+            if not plan:
+                self.feedback.setText("This batch has no eligible Wiki suggestions.")
+                return
+            descriptions = sum("description" in fields for _, _, changes in plan.values() for _, _, fields in changes)
+            titles = sum("title" in fields for _, _, changes in plan.values() for _, _, fields in changes)
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("Apply Suggestions to Batch")
+            dialog.setTextFormat(Qt.TextFormat.PlainText)
+            dialog.setText(f"Apply {descriptions} descriptions and {titles} titles across {len(plan)} quests "
+                           "to local review drafts?")
+            dialog.setDetailedText("\n".join(
+                f"{self.store.summaries[quest][0]} · image {position}\n{field}: {before[field] or '(empty)'} → {value}"
+                for quest, (_, _, changes) in plan.items()
+                for position, before, fields in changes for field, value in fields.items()
+            ))
+            dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+            dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
+            if dialog.exec() == QMessageBox.StandardButton.Yes:
+                apply_batch(self.store, quests, plan)
+                self.reload_wiki_batch(quests)
+                self.feedback.setText(f"{descriptions} descriptions applied to local drafts. Visual review is pending.")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.feedback.setText(str(error))
+
+    def rollback_wiki_batch(self):
+        if self.batch_index >= len(self.batches) or not self.can_leave():
+            return
+        quests = self.batches[self.batch_index][1]
+        if QMessageBox.question(self, "Roll Back Wiki Batch", "Restore the checkout view and archive the local drafts, including saved edits?",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                                QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            rollback_batch(self.store, quests)
+            self.reload_wiki_batch(quests)
+            self.feedback.setText("Wiki batch rolled back. The archived drafts and backups are available locally.")
+        except (OSError, ValueError) as error:
+            self.feedback.setText(str(error))
+
+    def reload_wiki_batch(self, quests):
+        for quest in quests:
+            self.store.refresh(quest)
+        self.show_batch(self.batch_index, self.quest_id)
 
     def rebuild_images(self, row=0):
         if self.gallery:
@@ -455,7 +534,11 @@ class EditorialReview(QWidget):
         label = "Approved" if state == "Approved" or (row and row.get("approved")) else (
             "Needs Review" if image.get("visual_review") != "verified" else "Visually Reviewed"
         )
-        self.caption_origin.setText(f"Caption source: {origin} | {label}")
+        provenance = image.get("wiki_caption")
+        history = " | Check historical wording" if isinstance(provenance, dict) and provenance.get(
+            "possible_historical_text"
+        ) else ""
+        self.caption_origin.setText(f"Caption source: {origin} | {label}{history}")
         self.compare_wiki.setEnabled(row is not None)
 
     def compare_wiki_caption(self):
@@ -615,7 +698,7 @@ class EditorialReview(QWidget):
 
     def preview_checkout(self):
         if self.document:
-            self.preview(self.document.player_images(), "Checkout draft")
+            self.preview(self.document.player_images(), "Editorial draft")
 
     def preview_effective(self):
         if self.document:

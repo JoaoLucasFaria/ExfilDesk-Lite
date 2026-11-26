@@ -164,12 +164,45 @@ could save drafting for 49.4% of the 954 open description gaps. The
 five-word threshold estimates whether a caption can stand on its own and
 requires editorial judgment. Reports remain under ignored `test-output`.
 
-For a future batch, select up to ten guides. Recheck source rights, the exact
-revision and visible content before preparing a proposed diff. Show field-level
-changes, retain page and history links with license and credits, and preserve
-URLs, existing fields, visual review state and order. Apply only after approval
-of the batch. Use the editor's checked atomic writes and per-guide backups,
-with original and resulting hashes in the batch log so each write can be
-rolled back independently. The Wiki's site-wide text notice is CC BY-NC-SA.
-Confirm compatibility with the intended distribution and check asset-specific
-rights separately.
+### Prepare and apply Wiki captions in Editorial Review
+
+1. Use **Prepare Wiki Captions** with the full audit report. It writes
+   `test-output/editorial-review/wiki-prepared.json` and reports the number of
+   description suggestions. It keeps the original markup, cleaned text,
+   confidence, revision, source, contributor credit and license. Possible
+   historical wording is flagged for follow-up.
+2. Select an editorial batch of up to ten quests and choose
+   **Apply Suggestions to Batch**. The confirmation shows the counts and the
+   before-and-after values. Current text, manual edits, rejections, file
+   identity and approval state are checked against the selected suggestions.
+   An empty or generic description can be filled, and an existing title is
+   kept. The eight Customs pilot quests are excluded.
+3. Confirmation creates local review drafts under
+   `test-output/editorial-review/wiki-batches`, with byte-for-byte backups
+   and a manifest of original and draft hashes. The batch is published to
+   the editor in a single directory rename. Review drafts open in **In Review**.
+   Inspect each real image before marking it verified. Use **Approve Quest**
+   for the separate manual approval when the guide is ready.
+4. **Roll Back Wiki Batch** archives the local drafts, their saved edits,
+   backups and manifest in `wiki-rolled-back`, then returns the editor to the
+   checkout view. The checkout guides and the player's effective catalog
+   remain independent from these drafts. Local approval records editorial
+   approval. Distribution requires a separate rights decision.
+
+The second pilot used ten visually unreviewed quests from Batch 2. Fifteen
+descriptions across five quests passed the automated gate. A text-only
+triage found ten useful starting descriptions and five needing context or
+distinct landmarks. The isolated apply and rollback preserved sequence,
+metadata and approval state. The same catalog reader used by Quests and
+Companion loaded the drafts, and all 391 checkout hashes matched afterward.
+
+### Future evidence-based drafts
+
+For each remaining gap, inspect the actual image and record which objective
+and visible cues it supports. Cross-check any named location, route, spawn or
+mechanic against a source tied to the quest and record its URL and revision.
+Write only what the image and confirmed context support and label the result
+**AI Draft — Needs Visual Review**. Preserve the existing caption, order and
+visual status until a reviewer decides what to keep. Leave the description
+pending when the image is unavailable or evidence conflicts. This stage has
+no mass generation or write operation.

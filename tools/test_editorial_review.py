@@ -119,6 +119,48 @@ class EditorialReviewTests(TestCase):
         self.assertIn("No guide", restored.quests.item(0).text())
         self.assertFalse(restored.editor.isEnabled())
 
+    def test_wiki_batch_confirmation_creates_only_local_draft_and_rolls_back(self):
+        quest = "b" * 24
+        url = "https://static.wikia.nocookie.net/escapefromtarkov/images/a/ab/Map.png"
+        image = dict(EXAMPLE, url=url, source="https://escapefromtarkov.fandom.com/wiki/File:Map.png",
+                     description="Reference image.", visual_review="pending")
+        original = json_bytes({"quest_id": quest, "images": [image]})
+        path = self.guides / f"{quest}.json"
+        path.write_bytes(original)
+        store = ReviewStore(self.guides, self.state, self.tasks)
+        window = self.open_editor(store=store)
+        caption = "Find the staircase beside the gate."
+        row = {"url": url, "file": "Map.png", "quality": "specific", "match": "Exact Match",
+               "caption": caption, "original_wikitext": [caption], "suggested_description": caption,
+               "current": image["description"], "revision": "1", "revision_url": "https://example.test/rev",
+               "history_url": "https://example.test/history"}
+        window.wiki_report = {"schema": 1, "local_review_only": True, "guides": {quest: {"rows": [row]}},
+                              "rights": {"statement": "CC", "url": "https://example.test/license",
+                                         "attribution": "Wiki contributors"}}
+        window.batch.setCurrentIndex(1)
+        window.prepare_wiki_batch()
+        self.assertEqual(path.read_bytes(), original)
+        with patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.Cancel):
+            window.apply_wiki_batch()
+        self.assertIsNone(store.wiki_draft(quest))
+        with patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.Yes):
+            window.apply_wiki_batch()
+        draft = store.open(quest)
+        self.assertEqual(editorial_status(draft.data), "In Review")
+        self.assertEqual(draft.images[0]["description"], caption)
+        self.assertEqual(draft.images[0]["visual_review"], "pending")
+        self.assertEqual(draft.images[0]["order"], image["order"])
+        self.assertEqual(draft.images[0]["credit"], image["credit"])
+        self.assertEqual(draft.images[0]["wiki_caption"]["distribution"], "local_review_only")
+        self.assertEqual(path.read_bytes(), original)
+        self.assertIn("Effective guide differs from the local Wiki draft", window.source.text())
+        window.save(approved=True)
+        self.assertEqual(editorial_status(store.open(quest).data), "In Review")
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            window.rollback_wiki_batch()
+        self.assertIsNone(store.wiki_draft(quest))
+        self.assertEqual(store.open(quest).raw, original)
+
     def test_imported_precedence_and_unavailable_images(self):
         other = self.root / "import"
         other.mkdir()
