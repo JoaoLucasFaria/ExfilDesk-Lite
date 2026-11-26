@@ -75,7 +75,7 @@ class MyPMCPage(QWidget):
         self._profile_settings = PMCProfileSettings(progress, settings)
         self.hideout = MyPMCHideoutPage(
             progress, hideout_catalog, hideout_item_names or (lambda ids: {}),
-            quest_name=self._display_name, progress_transfer=progress_transfer,
+            quest_name=self._display_name, progress_transfer=progress_transfer, item_thumbnails=item_thumbnails,
         )
         self._needed_tasks = []
         self._needed_enriched = {}

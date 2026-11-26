@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.ui.key_details_html import key_details_html
-from app.services.item_browser import ItemBrowser
+from app.services.item_browser import ITEM_ID_PATTERN, ItemBrowser
 from app.services.item_spawn_locations import ItemSpawnLocations
 from app.services.item_loot_guides import get_container_guide
 from app.services.trader_price_catalog import TraderPriceCatalog
@@ -101,6 +101,7 @@ class ItemsPage(QWidget):
         self._recipe_names: dict[str, str] = {}
         self._recipe_names_length = -1
         self._started = False
+        self._direct_item = False
         self._quest_summaries: dict[str, list[dict] | None] = {}
 
         # Small decoded-image cache, separate from JSON detail caching.
@@ -237,6 +238,22 @@ class ItemsPage(QWidget):
             self._started = True
             self._start_search()
 
+    def open_item(self, item_id: str, name: str) -> bool:
+        """Select an exact catalog ID and use the normal item details loader."""
+        if not ITEM_ID_PATTERN.fullmatch(item_id):
+            return False
+        self._started = self._direct_item = True
+        self.search_input.clear()
+        self.search_timer.stop()
+        self.items_list.clear()
+        row = QListWidgetItem(name)
+        row.setData(Qt.ItemDataRole.UserRole, item_id)
+        self.items_list.addItem(row)
+        self.items_list.setCurrentItem(row)
+        self.results_status.setText("1 selected item")
+        self._update_pagination()
+        return True
+
     def set_mode(self, mode: str) -> None:
         """Optionally synchronize with an external PvP/PvE mode."""
         index = self.mode_combo.findData(mode)
@@ -251,6 +268,7 @@ class ItemsPage(QWidget):
         # Qt clicked(bool) passes a boolean; it must not become the offset.
         if type(offset) is not int:
             offset = 0
+        self._direct_item = False
         self.search_timer.stop()
         self._clear_image()
         self._recipe_show_all = False
@@ -262,6 +280,8 @@ class ItemsPage(QWidget):
         )
 
     def _on_search_updated(self) -> None:
+        if self._direct_item:
+            return
         if self.browser.searching:
             self.results_status.setText("Searching items...")
             self.items_list.clear()
@@ -319,6 +339,11 @@ class ItemsPage(QWidget):
         self._update_pagination()
 
     def _update_pagination(self) -> None:
+        if self._direct_item:
+            self.page_label.setText("")
+            self.previous_button.setEnabled(False)
+            self.next_button.setEnabled(False)
+            return
         offset = self.browser.offset
         limit = self.browser.limit
         page = offset // limit + 1

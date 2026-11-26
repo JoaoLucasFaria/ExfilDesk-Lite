@@ -295,6 +295,7 @@ class TarkovWikiLite(QMainWindow):
               initialize_profile=not self._onboarding_pending,
               download_catalogs=self._download_pmc_catalogs,
           )
+        self.pmc_page.hideout.item_requested.connect(self.open_item_from_hideout)
         self.stack.addWidget(self.pmc_page)
         self.mode.currentIndexChanged.connect(self._refresh_home_pmc)
         self.settings_page = SettingsPage(
@@ -1228,6 +1229,11 @@ class TarkovWikiLite(QMainWindow):
 
         if page_id == "my_pmc":
             self.pmc_page.refresh()
+
+    def open_item_from_hideout(self, item_id: str, name: str) -> None:
+        self.items_page.set_mode(self.pmc_page.hideout.mode)
+        if self.items_page.open_item(item_id, name):
+            self.open_page("items")
 
     def open_quest_from_items(self, quest_id: str, mode: str) -> None:
         """Navigate from an item requirement to its quest."""

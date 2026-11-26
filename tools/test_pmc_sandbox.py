@@ -259,16 +259,24 @@ def exercise_sandbox():
                     assert workbench_card.level_label.text() == "0 / 2"
                     assert not workbench_card.minus_button.isEnabled()
                     assert hideout.grid.cards[WORKBENCH] is workbench_card
-                    text = hideout.details.toPlainText()
-                    assert "Requires Security level 1" in text and "Gas analyzer" in text
-                    assert "Found in Raid" in text and "Required" in text
+                    text = hideout.details.text()
+                    assert "Requires Security level 1" in text
+                    material, = hideout.material_cards
+                    assert material.item_name.text() == "Gas analyzer"
+                    assert material.requirements.text().endswith("FIR: Required")
+                    assert ITEM not in text + material.toolTip()
+                    material.click()
+                    assert window.stack.currentWidget() is window.items_page
+                    assert window.items_page.browser.selected_item_id == ITEM
+                    assert window.progress.get_hideout_levels("regular") == {}
+                    window.open_page("my_pmc")
                     assert window._hideout_item_names({ITEM}) == {ITEM: "Gas analyzer"}
                     assert "Blocked" in text
                     assert not hideout.complete_button.isEnabled()
                     station(SECURITY)
                     hideout.complete_button.click()
                     station(WORKBENCH)
-                    assert "Known requirements met" in hideout.details.toPlainText()
+                    assert "Known requirements met" in hideout.details.text()
                     hideout.complete_button.click()
                     assert window.progress.get_hideout_levels("regular")[WORKBENCH] == 1
 

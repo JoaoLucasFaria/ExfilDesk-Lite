@@ -9,7 +9,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from PySide6.QtCore import QBuffer, QIODevice, QSettings
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.models.pmc_hideout import HideoutPlanner
@@ -19,6 +19,7 @@ from app.services.hideout_station_icons import HideoutStationIcons
 from app.services.item_hideout_requirements import (
     CACHE_VERSION, DEFECTIVE_WALL_ID, ItemHideoutRequirements, index_hideout_items, parse_hideout_requirements,
 )
+from app.services.item_thumbnails import ItemThumbnails
 from app.services.progress_manager import ProgressManager
 from app.services.progress_transfer import ProgressTransfer
 from app.ui.items_page import ItemsPage
@@ -249,8 +250,10 @@ class HideoutCompletionControlTests(TestCase):
             self.progress, QSettings(str(self.root / 'profile.ini'), QSettings.Format.IniFormat),
             self.root / 'backups',
         )
+        self.thumbnails = ItemThumbnails(self.root / 'item-thumbnails')
         self.page = MyPMCHideoutPage(
             self.progress, service, lambda item_ids: {}, progress_transfer=self.transfer,
+            item_thumbnails=self.thumbnails,
         )
         self.addCleanup(self.page.close)
         self.refresh()
@@ -273,6 +276,45 @@ class HideoutCompletionControlTests(TestCase):
         self.assertGreaterEqual(index, 0)
         self.page.level_choice.setCurrentIndex(index)
         self.page.set_level_button.click()
+
+    def test_material_images_share_cache_and_keep_placeholder_on_failure(self):
+        pending = {}
+        self.thumbnails.network = object()
+        self.page.show()
+        self.select(WORKBENCH)
+        first, = self.page.material_cards
+        placeholder = first.thumbnail.pixmap().cacheKey()
+        with patch.object(self.thumbnails, '_download', side_effect=pending.__setitem__) as download:
+            self.page._load_material_icons()
+            self.select(GENERATOR)
+            self.page._load_material_icons()
+            self.select(WORKBENCH)
+            card, = self.page.material_cards
+            self.page._load_material_icons()
+            download.assert_called_once()
+            url = f'https://assets.tarkov.dev/{ITEM}-icon.webp'
+            self.assertIn(url, pending)
+            pending[url](None)
+            self.app.processEvents()
+            self.assertEqual(card.thumbnail.pixmap().cacheKey(), placeholder)
+            self.assertFalse(card.has_thumbnail)
+            self.assertIs(self.page.material_cards[0], card)
+
+            image = QImage(32, 16, QImage.Format.Format_RGB32)
+            image.fill(QColor('green'))
+            self.thumbnails.remember_item(ITEM, QPixmap.fromImage(image))
+            self.app.processEvents()
+            self.assertTrue(card.has_thumbnail)
+            self.assertGreater(card.thumbnail.pixmap().width(), card.thumbnail.pixmap().height())
+            self.assertIs(self.page.material_cards[0], card)
+            self.select(GENERATOR)
+            self.page._load_material_icons()
+            self.assertTrue(self.page.material_cards[0].has_thumbnail)
+            self.assertEqual(self.page.material_cards[0].requirements.text(), 'Qty: 2 · FIR: Not required')
+            self.select(SECURITY)
+            self.assertFalse(self.page.material_cards)
+            self.assertTrue(self.page.empty_materials.isVisible())
+            download.assert_called_once()
 
     def test_generator_completion_tracks_security_and_blocks_again_on_reversal(self):
         self.select(GENERATOR)
@@ -377,23 +419,24 @@ class HideoutCompletionControlTests(TestCase):
         self.select(GENERATOR)
         self.set_current(0)
         self.assertTrue(self.page.complete_button.isEnabled())
-        self.assertIn('Known requirements met', self.page.details.toPlainText())
-        self.assertIn('Material ownership is untracked', self.page.details.toPlainText())
-        self.assertIn(ITEM, self.page.details.toPlainText())
+        self.assertIn('Known requirements met', self.page.details.text())
+        self.assertIn('Material ownership is untracked', self.page.details.text())
+        self.assertNotIn(ITEM, self.page.details.text())
+        self.assertEqual(self.page.material_cards[0].requirements.text(), 'Qty: 2 · FIR: Not required')
         with patch.object(QMessageBox, 'question') as dialog:
             self.page.complete_button.click()
             self.page._complete_upgrade()
             dialog.assert_not_called()
         self.assertEqual(self.progress.get_hideout_levels('regular')[GENERATOR], 1)
         self.assertFalse(self.page.complete_button.isEnabled())
-        self.assertIn('Maximum published level reached', self.page.details.toPlainText())
+        self.assertIn('Maximum published level reached', self.page.details.text())
         self.assertEqual(self.page.level_choice.findData(2), -1)
 
     def test_cards_select_by_icon_and_name_and_return_to_the_overview(self):
         self.assertEqual(self.page.detail_title.text(), 'Hideout Overview')
         self.assertEqual(self.page.detail_level.text(), '5 stations')
-        self.assertIn('0 built', self.page.details.toPlainText())
-        self.assertIn('5 not built', self.page.details.toPlainText())
+        self.assertIn('<b>0</b> built', self.page.details.text())
+        self.assertIn('<b>5</b> not built', self.page.details.text())
         self.select(GENERATOR)
         self.assertEqual(self.page.detail_title.text(), 'Generator')
         self.assertTrue(self.page.grid.cards[GENERATOR].property('selected'))
@@ -417,9 +460,10 @@ class HideoutCompletionControlTests(TestCase):
             self.assertEqual(card.level_note.text(), 'Not built')
             self.assertFalse(card.minus_button.isEnabled())
         self.select(WORKBENCH)
-        self.assertIn('Next upgrade: Level 1', self.page.details.toPlainText())
-        self.assertIn('Requires Security level 1', self.page.details.toPlainText())
-        self.assertIn(ITEM, self.page.details.toPlainText())
+        self.assertIn('Next upgrade: Level 1', self.page.details.text())
+        self.assertIn('Requires Security level 1', self.page.details.text())
+        self.assertNotIn(ITEM, self.page.details.text())
+        self.assertEqual(self.page.material_cards[0].requirements.text(), 'Qty: 3 · FIR: Required')
 
         security.plus_button.click()
         self.assertEqual(security.level_label.text(), '1 / 1')
@@ -492,8 +536,8 @@ class HideoutCompletionControlTests(TestCase):
         profile = NeededItemsProfile.from_progress(reopened, 'regular', station_ids=self.page.planner.stations)
         self.assertEqual(profile.station_levels, expected)
         self.assertTrue(self.page.initialize_button.isHidden())
-        self.assertIn('2 built', self.page.details.toPlainText())
-        self.assertIn('3 not built', self.page.details.toPlainText())
+        self.assertIn('<b>2</b> built', self.page.details.text())
+        self.assertIn('<b>3</b> not built', self.page.details.text())
         self.page.show_profile('pve', {}, 20)
         self.assertFalse(self.page.initialize_button.isHidden())
 
@@ -594,10 +638,11 @@ class HideoutCompletionControlTests(TestCase):
         self.page.catalog = ItemHideoutRequirements(None, self.root)
         self.refresh()
         self.select(WORKBENCH)
-        details = self.page.details.toPlainText()
-        self.assertIn('Unknown item', details)
-        self.assertIn(ITEM, details)
-        self.assertIn('Required', details)
+        details = self.page.details.text()
+        card, = self.page.material_cards
+        self.assertEqual(card.item_name.text(), 'Unknown item')
+        self.assertNotIn(ITEM, details + card.item_name.text() + card.toolTip())
+        self.assertEqual(card.requirements.text(), 'Qty: 3 · FIR: Required')
         detail = self.page.catalog.for_item('regular', ITEM)
         workbench = next(row for row in detail if row['station_id'] == WORKBENCH)
         self.assertEqual(workbench['count'], 3)

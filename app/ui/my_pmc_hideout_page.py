@@ -3,9 +3,9 @@ from datetime import datetime, timezone
 from html import escape
 import sqlite3
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSplitter, QStyle, QTextBrowser,
+    QComboBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyle, QToolButton,
     QVBoxLayout, QWidget,
 )
 
@@ -36,15 +36,37 @@ def _duration(seconds):
                     if value)
 
 
+class MaterialCard(QToolButton):
+    """Keep long names on one line while retaining the full name in the tooltip."""
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        margins = self.layout().contentsMargins()
+        available = self.width() - margins.left() - margins.right() - self.thumbnail.width() - self.layout().spacing()
+        self.item_name.setText(self.item_name.fontMetrics().elidedText(
+            self.toolTip(), Qt.TextElideMode.ElideRight, max(0, available)
+        ))
+
+
 class MyPMCHideoutPage(QWidget):
     levels_changed = Signal(str)
+    item_requested = Signal(str, str)
 
-    def __init__(self, progress, catalog, item_names, quest_name=None, *, progress_transfer=None):
+    def __init__(self, progress, catalog, item_names, quest_name=None, *, progress_transfer=None, item_thumbnails=None):
         super().__init__()
         self.progress = progress
         self.progress_transfer = progress_transfer
         self.catalog = catalog
         self.item_names = item_names
+        self.item_thumbnails = item_thumbnails
+        self.material_cards = []
+        self._material_rows = ()
+        self._material_timer = QTimer(self)
+        self._material_timer.setSingleShot(True)
+        self._material_timer.timeout.connect(self._load_material_icons)
+        if item_thumbnails is not None:
+            item_thumbnails.updated.connect(self._material_icon_updated)
+            item_thumbnails.settled.connect(self._schedule_material_icons)
         self.quest_name = quest_name or (lambda quest_id: quest_id)
         self.mode = "regular"
         self.trader_levels = {}
@@ -54,6 +76,7 @@ class MyPMCHideoutPage(QWidget):
         self.planner = HideoutPlanner([])
         self.selected_by_mode = {}
         self.placeholder = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+        self.material_placeholder = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
         self.icons = None
         if catalog is not None:
             self.icons = HideoutStationIcons(catalog.cache_dir / "hideout_icons",
@@ -105,10 +128,33 @@ class MyPMCHideoutPage(QWidget):
         self.initialize_button.clicked.connect(self._initialize_levels)
         pane.addWidget(self.initialize_button)
 
-        self.details = QTextBrowser()
-        self.details.setOpenLinks(False)
-        self.details_max_height = self.details.maximumHeight()
-        pane.addWidget(self.details, 1)
+        self.detail_scroll = QScrollArea()
+        self.detail_scroll.setWidgetResizable(True)
+        self.details_max_height = self.detail_scroll.maximumHeight()
+        self.detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(8, 4, 8, 4)
+        self.details = QLabel()
+        self.details.setTextFormat(Qt.TextFormat.RichText)
+        self.details.setWordWrap(True)
+        content_layout.addWidget(self.details)
+        self.materials_panel = QWidget()
+        self.materials_layout = QVBoxLayout(self.materials_panel)
+        self.materials_layout.setContentsMargins(0, 0, 0, 0)
+        self.materials_layout.setSpacing(4)
+        self.materials_heading = QLabel("<b>Listed materials</b>")
+        self.materials_layout.addWidget(self.materials_heading)
+        self.empty_materials = QLabel("No materials listed.")
+        self.materials_layout.addWidget(self.empty_materials)
+        content_layout.addWidget(self.materials_panel)
+        self.downstream_details = QLabel()
+        self.downstream_details.setTextFormat(Qt.TextFormat.RichText)
+        self.downstream_details.setWordWrap(True)
+        content_layout.addWidget(self.downstream_details)
+        content_layout.addStretch()
+        self.detail_scroll.setWidget(content)
+        pane.addWidget(self.detail_scroll, 1)
         self.level_controls = QWidget()
         controls = QHBoxLayout(self.level_controls)
         controls.setContentsMargins(0, 0, 0, 0)
@@ -246,6 +292,7 @@ class MyPMCHideoutPage(QWidget):
         self.selected_by_mode[self.mode] = station_id
         self.message.clear()
         self._show_details()
+        self.detail_scroll.verticalScrollBar().setValue(0)
 
     def _clear_selection(self):
         self.selected_by_mode.pop(self.mode, None)
@@ -267,10 +314,12 @@ class MyPMCHideoutPage(QWidget):
         self.overview_button.setVisible(selected)
         self.detail_icon.setVisible(selected)
         self.overview_space.setVisible(not selected)
-        self.details.setMaximumHeight(self.details_max_height if selected else 155)
+        self.detail_scroll.setMaximumHeight(self.details_max_height if selected else 155)
         self.initialize_button.setVisible(not selected and self.progress_transfer is not None
                                           and bool(self.grid.cards.keys() - self.levels.keys()))
+        self.downstream_details.hide()
         if not selected:
+            self._show_materials(None)
             self._show_overview()
             return
 
@@ -286,6 +335,7 @@ class MyPMCHideoutPage(QWidget):
         self.level_choice.setCurrentIndex(self.level_choice.findData(plan.current_level))
 
         parts = []
+        materials = None
         if plan.level_issue:
             parts.append(f"<p>{escape(plan.level_issue)}</p>")
         if plan.next_upgrade is not None:
@@ -297,23 +347,33 @@ class MyPMCHideoutPage(QWidget):
             elif readiness.verify:
                 self.completion_note.setText("Some requirements need verification. Confirmation required.")
                 self.completion_note.show()
-            parts.extend(self._upgrade_details(station_id, plan.next_upgrade, readiness))
+            upgrade = plan.next_upgrade
+            parts.extend(self._upgrade_details(upgrade, readiness))
+            materials = upgrade["items"]
+            dependents = self.planner.downstream(station_id, upgrade["level"], self.levels)
+            if dependents:
+                self.downstream_details.setText(
+                    "<h4>Upgrades that require this level</h4>"
+                    + _bullets(f"{self.planner.station_name(dep)} level {tier}" for dep, tier in dependents)
+                )
+                self.downstream_details.show()
         elif plan.remaining == ():
             parts.append("<p>Maximum published level reached.</p>")
-        self.details.setHtml("".join(parts))
+        self.details.setText("".join(parts))
+        self._show_materials(materials)
 
     def _show_overview(self):
         self.detail_title.setText("Hideout Overview")
         if not self.grid.cards:
             self.detail_level.setText("")
-            self.details.setPlainText("Refresh Hideout Data to download this mode's station catalog.")
+            self.details.setText("Refresh Hideout Data to download this mode's station catalog.")
             return
         levels = [self.levels.get(station_id) for station_id in self.grid.cards]
         self.detail_level.setText(f"{len(levels)} stations")
         built = sum(level is not None and level > 0 for level in levels)
         unknown = levels.count(None)
         pending = f"<br><b>{unknown}</b> awaiting confirmation" if unknown else ""
-        self.details.setHtml(
+        self.details.setText(
             f"<p><b>{built}</b> built<br><b>{levels.count(0)}</b> not built{pending}</p>"
             "<p>Select a station to see its next upgrade or correct its level.</p>"
         )
@@ -331,7 +391,7 @@ class MyPMCHideoutPage(QWidget):
         return self.planner.evaluate(upgrade, self.levels, self.trader_levels,
                                      **self._requirement_inputs((upgrade,)))
 
-    def _upgrade_details(self, station_id, upgrade, readiness):
+    def _upgrade_details(self, upgrade, readiness):
         level = upgrade["level"]
         label = {"met": "Known requirements met", "blocked": "Blocked", "verify": "Verify"}[readiness.status]
         parts = [f"<h3>Next upgrade: Level {level}</h3><p>{label} · Build time: {_duration(upgrade.get('construction_time'))}</p>"]
@@ -362,27 +422,97 @@ class MyPMCHideoutPage(QWidget):
         for heading, messages in (("Blockers", readiness.blocked), ("Needs verification", readiness.verify)):
             if messages:
                 parts.extend((f"<h4>{heading}</h4>", _bullets(messages)))
-        parts.extend(self._materials(upgrade["items"]))
-        dependents = self.planner.downstream(station_id, level, self.levels)
-        if dependents:
-            parts.extend(("<h4>Upgrades that require this level</h4>",
-                          _bullets(f"{self.planner.station_name(dep)} level {tier}" for dep, tier in dependents)))
         return parts
 
-    def _materials(self, materials):
-        parts = ["<h4>Listed materials</h4>"]
-        if not materials:
-            return parts + ["<p>No materials listed.</p>"]
-        names = self.item_names({row["id"] for row in materials})
-        parts.append("<table cellspacing='6'><tr><th>Item</th><th>Qty</th><th>Found in Raid</th></tr>")
-        for row in materials:
-            item_id = row["id"]
-            name = names.get(item_id) or row.get("name") or "Unknown item"
-            fir = {True: "Required", False: "Not required"}.get(row.get("found_in_raid"), "Verify")
-            parts.append(f"<tr><td>{escape(name)}<br><small>{escape(item_id)}</small></td>"
-                         f"<td>{row['count']:g}</td><td>{fir}</td></tr>")
-        parts.append("</table>")
-        return parts
+    def _show_materials(self, materials):
+        self.materials_panel.setVisible(materials is not None)
+        self.empty_materials.setVisible(not materials)
+        names = self.item_names({row["id"] for row in materials}) if materials else {}
+        rows = tuple(
+            (row["id"], names.get(row["id"]) or row.get("name") or "Unknown item",
+             row["count"], row.get("found_in_raid"))
+            for row in materials or ()
+        )
+        if rows != self._material_rows:
+            self._material_rows = rows
+            for card in self.material_cards:
+                self.materials_layout.removeWidget(card)
+                card.hide()
+                card.deleteLater()
+            self.material_cards = [self._make_material_card(*row) for row in rows]
+            for card in self.material_cards:
+                self.materials_layout.addWidget(card)
+        self._schedule_material_icons()
+
+    def _make_material_card(self, item_id, name, count, found_in_raid):
+        card = MaterialCard()
+        card.setObjectName("HideoutMaterial")
+        card.setStyleSheet("""
+            QToolButton#HideoutMaterial {
+                background: #1b252b; border: 1px solid #344148; border-radius: 5px;
+            }
+            QToolButton#HideoutMaterial:hover, QToolButton#HideoutMaterial:focus {
+                border-color: #91ad82;
+            }
+            QToolButton#HideoutMaterial QLabel { background: transparent; }
+        """)
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        card.setToolTip(name)
+        card.setCursor(Qt.CursorShape.PointingHandCursor)
+        card.clicked.connect(lambda: self.item_requested.emit(item_id, name))
+        row = QHBoxLayout(card)
+        row.setContentsMargins(5, 3, 5, 3)
+        row.setSpacing(7)
+        card.has_thumbnail = False
+        card.thumbnail = QLabel()
+        card.thumbnail.setFixedSize(40, 40)
+        card.thumbnail.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        card.thumbnail.setPixmap(self.material_placeholder.pixmap(22, 22))
+        card.thumbnail.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        row.addWidget(card.thumbnail)
+        labels = QVBoxLayout()
+        labels.setSpacing(0)
+        card.item_name = QLabel(name)
+        card.item_name.setTextFormat(Qt.TextFormat.PlainText)
+        card.item_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        card.item_name.setMinimumWidth(0)
+        card.item_name.setStyleSheet("font-weight: bold;")
+        fir = {True: "Required", False: "Not required"}.get(found_in_raid, "Verify")
+        card.requirements = QLabel(f"Qty: {count:g} · FIR: {fir}")
+        card.requirements.setWordWrap(True)
+        for label in (card.item_name, card.requirements):
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            labels.addWidget(label)
+        row.addLayout(labels, 1)
+        card.setFixedHeight(row.minimumSize().height())
+        card.setAccessibleName(f"{name}. {card.requirements.text()}. Open in Items")
+        return card
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._schedule_material_icons()
+
+    def _schedule_material_icons(self, *_):
+        if self.item_thumbnails is not None and self.material_cards and self.isVisible():
+            self._material_timer.start()
+
+    def _material_icon_updated(self, url):
+        if not url:
+            for card in self.material_cards:
+                card.has_thumbnail = False
+                card.thumbnail.setPixmap(self.material_placeholder.pixmap(22, 22))
+        self._schedule_material_icons()
+
+    def _load_material_icons(self):
+        if not self.isVisible():
+            return
+        for card, (item_id, *_) in zip(self.material_cards, self._material_rows):
+            if card.has_thumbnail:
+                continue
+            icon = self.item_thumbnails.request(item_id)
+            if not icon.isNull():
+                card.has_thumbnail = True
+                card.thumbnail.setPixmap(icon.pixmap(40, 40))
 
     def _confirm(self, title, message, reasons):
         text = "\n".join((message, "", *reasons))
