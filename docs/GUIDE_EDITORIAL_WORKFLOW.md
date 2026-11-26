@@ -64,3 +64,34 @@ the audit itself does not inspect images or verify claims.
 Start with a small batch of frequently used quest routes and the keys they
 require. Confirm the image order and the lock or location references together.
 Rerun the reports after each batch and review the affected cards in the app.
+
+## Editorial Review on Windows
+
+From the repository root with the project virtual environment installed:
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.editorial_review
+```
+
+Choose **Customs pilot** for the eight previously curated quests. The remaining
+guides are grouped in batches of up to ten, with missing guides listed separately.
+Select a quest, drag the thumbnails into reading order and edit the selected
+image in the right pane. The gallery previews the current draft. To mark an
+image as verified, inspect the actual image against the caption first.
+
+**Save Draft** writes the guide to the checkout. **Approve Quest** asks for
+confirmation and requires a complete order, specific captions, titles and
+visual verification. A subsequent change to approved content flags it for
+review. Session state, backups and downloaded images are stored under
+`test-output/editorial-review`.
+
+Use Alt+Left and Alt+Right to move between images, Ctrl+J to advance to the next
+quest, Ctrl+S to save a draft and Ctrl+R to mark an image reviewed. The editor restores the
+last batch and selection when reopened.
+
+The source comparison uses the app's catalog resolver for the default profile
+or the profile directory supplied with `--profile`. An environment override,
+a configured external folder, an imported catalog or a versioned catalog can
+take precedence over the checkout. Open the effective gallery to see the
+stored sequence from the selected source. Editing the checkout leaves the
+profile and any imported catalog untouched.

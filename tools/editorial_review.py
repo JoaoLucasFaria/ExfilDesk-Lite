@@ -1,0 +1,538 @@
+"""Start the development-only Editorial Review window."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+from PySide6.QtCore import QSize, QSignalBlocker, Qt
+from PySide6.QtGui import QIcon, QImageReader, QKeySequence, QPixmap, QShortcut
+from PySide6.QtWidgets import (
+    QAbstractItemView, QApplication, QComboBox, QFormLayout, QHBoxLayout, QLabel,
+    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
+    QScrollArea, QSpinBox, QSplitter, QVBoxLayout, QWidget,
+)
+
+from app.branding import APP_NAME
+from app.models.guide_catalog import GUIDES_DIR
+from app.services.guide_images import GuideImageCache
+from app.services.profile_storage import user_data_root
+from app.ui.guide_viewer import GuideDialog, GuideGallery
+from tools.editorial_review_store import ReviewStore, effective_catalog, editorial_status
+
+ROOT = Path(__file__).resolve().parents[1]
+ROLE = Qt.ItemDataRole.UserRole
+
+STYLE = """
+QWidget { background: #12191d; color: #e6ecef; font-family: 'Segoe UI'; font-size: 13px; }
+QLabel#heading { color: #bdd393; font-weight: bold; font-size: 24px; }
+QPushButton, QLineEdit, QPlainTextEdit, QComboBox, QSpinBox, QListWidget {
+    background: #1b252b; border: 1px solid #405348; border-radius: 5px; padding: 6px;
+}
+QPushButton:hover, QListWidget::item:selected { background: #354b40; }
+QPushButton:disabled { color: #829092; }
+QListWidget::item { padding: 5px; }
+QSplitter::handle { background: #263238; }
+"""
+
+
+def task_index(cache):
+    tasks = {}
+    for mode in ("regular", "pve"):
+        try:
+            rows = json.loads((cache / f"tasks_{mode}.json").read_bytes())
+        except (OSError, ValueError):
+            continue
+        if isinstance(rows, list):
+            for row in rows:
+                if isinstance(row, dict) and isinstance(row.get("id"), str):
+                    tasks.setdefault(row["id"], row)
+    return tasks
+
+
+class ReviewImages(GuideImageCache):
+    def __init__(self, destination, checkout_cache, parent):
+        super().__init__(destination, parent)
+        self.checkout_cache = checkout_cache
+
+    def load(self, url, callback):
+        path = self.checkout_cache / (hashlib.sha256(url.encode()).hexdigest() + ".img")
+        if path.is_file() and QImageReader(str(path)).canRead():
+            callback(path, None)
+        else:
+            super().load(url, callback)
+
+
+class EditorialReview(QWidget):
+    def __init__(self, store, catalog, images=None):
+        super().__init__()
+        self.store, self.catalog = store, catalog
+        self.images = images if images is not None else ReviewImages(
+            store.state / "images", ROOT / "cache" / "guide_images", self,
+        )
+        self.batches = store.batches()
+        self.document = None
+        self.gallery = None
+        self.quest_id = None
+        self.batch_index = 0
+        self.thumbnails = {}
+        self.generation = 0
+        self.setWindowTitle(f"{APP_NAME} - Editorial Review")
+        self.setStyleSheet(STYLE)
+        self.resize(1420, 830)
+        self._build()
+        self._resume()
+
+    def _build(self):
+        layout = QVBoxLayout(self)
+        heading = QLabel("Editorial Review")
+        heading.setObjectName("heading")
+        layout.addWidget(heading)
+        self.progress = QLabel()
+        layout.addWidget(self.progress)
+        panes = QSplitter()
+        layout.addWidget(panes, 1)
+
+        sidebar = QWidget()
+        side = QVBoxLayout(sidebar)
+        self.batch = QComboBox()
+        self.batch.addItems([name for name, _ in self.batches])
+        self.batch.addItem(f"Without a guide ({len(self.store.missing())})")
+        if self.store.invalid:
+            self.batch.addItem(f"Invalid guides ({len(self.store.invalid)})")
+        side.addWidget(self.batch)
+        self.quests = QListWidget()
+        self.quests.setWordWrap(True)
+        side.addWidget(self.quests, 1)
+        self._button(side, "Next quest", self.next_quest)
+        panes.addWidget(sidebar)
+
+        center = QWidget()
+        self.center = QVBoxLayout(center)
+        self.source = QLabel()
+        self.source.setTextFormat(Qt.TextFormat.PlainText)
+        self.source.setWordWrap(True)
+        self.source.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.center.addWidget(self.source)
+        previews = QHBoxLayout()
+        self.checkout_preview = self._button(previews, "Preview checkout draft", self.preview_checkout)
+        self.effective_preview = self._button(previews, "Preview effective source", self.preview_effective)
+        self.center.addLayout(previews)
+        self.sequence = QListWidget()
+        self.sequence.setFlow(QListWidget.Flow.LeftToRight)
+        self.sequence.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.sequence.setDragDropOverwriteMode(False)
+        self.sequence.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.sequence.setIconSize(QSize(96, 58))
+        self.sequence.setFixedHeight(113)
+        self.center.addWidget(self.sequence)
+        self.gallery_holder = QVBoxLayout()
+        self.center.addLayout(self.gallery_holder, 1)
+        panes.addWidget(center)
+
+        editor_scroll = QScrollArea()
+        editor_scroll.setWidgetResizable(True)
+        self.editor = QWidget()
+        editor_scroll.setWidget(self.editor)
+        edit = QVBoxLayout(self.editor)
+        form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.title = QLineEdit()
+        self.caption = QPlainTextEdit()
+        self.caption.setFixedHeight(110)
+        self.kind = QComboBox()
+        self.kind.setEditable(True)
+        self.kind.addItems(["", "map", "overview", "location", "route", "extract", "item_spot",
+                            "alternative_spawn", "item_icon"])
+        self.objective = QComboBox()
+        self.objective.setEditable(True)
+        self.stage = QLineEdit()
+        self.position = QSpinBox()
+        self.position.setMinimum(1)
+        self.position.setKeyboardTracking(False)
+        self.review = QComboBox()
+        self.review.addItems(["Unmarked", "Pending", "Reviewed"])
+        self.note = QPlainTextEdit()
+        self.note.setFixedHeight(75)
+        for name, field in (
+            ("Title", self.title), ("Caption", self.caption), ("Image type", self.kind),
+            ("Objective ID", self.objective), ("Step label", self.stage), ("Position in sequence", self.position),
+            ("Review status", self.review), ("Issue notes", self.note),
+        ):
+            form.addRow(name, field)
+        edit.addLayout(form)
+        self._button(edit, "Normalize order", self.normalize)
+        self._button(edit, "Save Draft", self.save)
+        self._button(edit, "Approve Quest", self.approve)
+        self._button(edit, "Revert Unsaved Changes", self.revert)
+        edit.addStretch()
+        panes.addWidget(editor_scroll)
+        panes.setSizes([270, 810, 340])
+        self.feedback = QLabel()
+        self.feedback.setWordWrap(True)
+        layout.addWidget(self.feedback)
+
+        self.batch.currentIndexChanged.connect(self.select_batch)
+        self.quests.currentRowChanged.connect(self.select_quest)
+        self.sequence.currentRowChanged.connect(self.select_image)
+        self.sequence.model().rowsMoved.connect(self.reorder_from_list)
+        self.position.valueChanged.connect(self.move_selected)
+        self.title.textEdited.connect(lambda text: self.edit_field("title", text))
+        self.caption.textChanged.connect(lambda: self.edit_field("description", self.caption.toPlainText()))
+        self.kind.editTextChanged.connect(lambda text: self.edit_field("image_type", text))
+        self.objective.editTextChanged.connect(lambda text: self.edit_field("objective_id", text))
+        self.stage.textEdited.connect(lambda text: self.edit_field("stage", text))
+        self.review.currentIndexChanged.connect(
+            lambda index: self.edit_field("visual_review", ("", "pending", "verified")[index]))
+        self.note.textChanged.connect(lambda: self.edit_field("editorial_note", self.note.toPlainText()))
+        for key, action in (
+            ("Alt+Left", lambda: self.step_image(-1)), ("Alt+Right", lambda: self.step_image(1)),
+            ("Ctrl+J", self.next_quest), ("Ctrl+S", self.save), ("Ctrl+R", self.mark_reviewed),
+        ):
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.activated.connect(action)
+
+    @staticmethod
+    def _button(layout, label, action):
+        button = QPushButton(label)
+        button.clicked.connect(action)
+        layout.addWidget(button)
+        return button
+
+    def _resume(self):
+        previous = self.store.last.get("quest_id")
+        target = next((i for i, (_, batch) in enumerate(self.batches) if previous in batch), 0)
+        with QSignalBlocker(self.batch):
+            self.batch.setCurrentIndex(target)
+        self.show_batch(target, previous)
+
+    def can_leave(self):
+        return not (self.document and self.document.dirty) or self.confirm_discard()
+
+    def confirm_discard(self):
+        return QMessageBox.question(
+            self, "Discard unsaved edits?", "Save a draft to keep your edits, or discard them.",
+            QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        ) == QMessageBox.StandardButton.Discard
+
+    def show_batch(self, index, wanted=None):
+        self.batch_index = index
+        self.quest_id = None
+        self.document = None
+        with QSignalBlocker(self.quests):
+            self.quests.clear()
+            if index < len(self.batches):
+                quest_ids = self.batches[index][1]
+                for q in quest_ids:
+                    self.add_quest(q)
+            elif index == len(self.batches):
+                quest_ids = self.store.missing()
+                for q in quest_ids:
+                    self.quests.addItem(f"{self.store.tasks[q].get('name', q)}\n{q}\nNo guide")
+            else:
+                quest_ids = list(self.store.invalid)
+                for q in quest_ids:
+                    self.quests.addItem(f"{q}\nInvalid guide")
+        if quest_ids:
+            self.quests.setCurrentRow(quest_ids.index(wanted) if wanted in quest_ids else 0)
+        else:
+            self.load_quest(None)
+        self.update_progress()
+
+    def add_quest(self, quest_id):
+        item = QListWidgetItem(self.quest_label(quest_id))
+        item.setData(ROLE, quest_id)
+        self.quests.addItem(item)
+
+    def quest_label(self, quest_id):
+        name, total, reviewed, status, pending = self.store.summaries[quest_id]
+        return f"{name}\n{quest_id}\n{reviewed}/{total} reviewed | {status} | {pending} issues"
+
+    def select_batch(self, index):
+        if self.can_leave():
+            self.show_batch(index)
+        else:
+            with QSignalBlocker(self.batch):
+                self.batch.setCurrentIndex(self.batch_index)
+
+    def select_quest(self, row):
+        item = self.quests.item(row)
+        quest_id = item.data(ROLE) if item else None
+        if self.can_leave():
+            self.load_quest(quest_id)
+        else:
+            for index in range(self.quests.count()):
+                if self.quests.item(index).data(ROLE) == self.quest_id:
+                    with QSignalBlocker(self.quests):
+                        self.quests.setCurrentRow(index)
+                    break
+
+    def load_quest(self, quest_id):
+        self.quest_id = quest_id
+        self.document = None
+        self.feedback.clear()
+        if quest_id:
+            try:
+                self.document = self.store.open(quest_id)
+                self.store.remember(quest_id)
+            except (OSError, ValueError) as error:
+                self.feedback.setText(str(error))
+        self.generation += 1
+        self.thumbnails.clear()
+        self.rebuild_images()
+        self.describe_source()
+
+    def update_progress(self):
+        ids = self.batches[self.batch_index][1] if self.batch_index < len(self.batches) else []
+        approved = sum(self.store.summaries[q][3] == "Approved" for q in ids)
+        total = len(self.store.summaries)
+        overall = sum(row[3] == "Approved" for row in self.store.summaries.values())
+        self.progress.setText(f"Batch {approved}/{len(ids)} approved | Overall {overall}/{total} approved | "
+                              f"{total - overall} guides remaining")
+
+    def describe_source(self):
+        self.checkout_preview.setEnabled(bool(self.document and self.document.images))
+        self.effective_preview.setEnabled(bool(self.document))
+        if not self.document:
+            self.source.setText("Select a quest with a valid checkout guide.")
+            return
+        label, source = self.catalog.source()
+        target = {"id": self.quest_id}
+        effective = self.catalog.lookup(target)
+        images = self.document.player_images()
+        local_order = [i["url"] for i in images]
+        effective_order = [i["url"] for i in effective.images]
+        imported = (self.catalog.personal or {}).get(self.quest_id)
+        differences = []
+        if effective.images != images:
+            differences.append("Effective guide differs from the checkout draft.")
+        if imported is not None and imported.images != images:
+            differences.append("The imported copy for this quest differs.")
+        location = f" ({source})" if isinstance(source, Path) else ""
+        comparison = ""
+        if effective_order != local_order:
+            titles = " > ".join(str(i.get("title") or "Untitled") for i in effective.images)
+            comparison = f"\nEffective sequence: {titles or 'No guide'}"
+        self.source.setText(
+            f"Editing: {self.document.path}\nEffective source: {label}{location}"
+            f"{comparison}\n{' '.join(differences)}".rstrip()
+        )
+
+    def rebuild_images(self, row=0):
+        if self.gallery:
+            self.gallery.cancel_pending()
+            self.gallery_holder.removeWidget(self.gallery)
+            self.gallery.deleteLater()
+            self.gallery = None
+        images = self.document.images if self.document else []
+        self.editor.setEnabled(bool(images))
+        with QSignalBlocker(self.sequence):
+            self.sequence.clear()
+            for index, image in enumerate(images):
+                item = QListWidgetItem()
+                item.setData(ROLE, index)
+                self.sequence.addItem(item)
+                self.set_thumbnail_label(item, index, image)
+            if images:
+                self.sequence.setCurrentRow(row)
+        if not images:
+            return
+        self.gallery = GuideGallery(self.store.summaries[self.quest_id][0], images, self.images)
+        self.gallery_holder.addWidget(self.gallery)
+        self.gallery.image_changed.connect(self.gallery_selected)
+        self.select_image(row)
+        for url in dict.fromkeys(image["url"] for image in images):
+            if url not in self.thumbnails:
+                self.thumbnails[url] = (QIcon(), "Loading")
+                self.images.load(url, lambda path, error, key=url, g=self.generation:
+                                 self.thumbnail_loaded(g, key, path, error))
+
+    def set_thumbnail_label(self, item, index, image):
+        icon, status = self.thumbnails.get(image["url"], (QIcon(), ""))
+        title = str(image.get("title") or "Untitled")
+        item.setText(f"{index + 1:02d}")
+        item.setToolTip(f"{title}\n{status}" if status else title)
+        item.setIcon(icon)
+        if status == "Unavailable":
+            item.setText(f"{index + 1:02d} !")
+        item.setSizeHint(QSize(107, 83))
+
+    def thumbnail_loaded(self, generation, url, path, error):
+        if generation != self.generation or not self.document:
+            return
+        pixmap = QPixmap()
+        if path and not error:
+            reader = QImageReader(str(path))
+            size = reader.size()
+            if size.isValid():
+                reader.setScaledSize(size.scaled(QSize(96, 58), Qt.AspectRatioMode.KeepAspectRatio))
+                pixmap = QPixmap.fromImage(reader.read())
+        self.thumbnails[url] = (QIcon(pixmap), "" if not pixmap.isNull() else "Unavailable")
+        for index, image in enumerate(self.document.images):
+            if image["url"] == url:
+                self.set_thumbnail_label(self.sequence.item(index), index, image)
+
+    def gallery_selected(self, row):
+        with QSignalBlocker(self.sequence):
+            self.sequence.setCurrentRow(row)
+        self.fill_editor(row)
+
+    def select_image(self, row):
+        if not self.gallery or row < 0:
+            return
+        if row != self.gallery.index:
+            self.gallery.index = row
+            self.gallery.show_image()
+        else:
+            self.fill_editor(row)
+
+    def fill_editor(self, row):
+        image = self.document.images[row]
+        for widget, key in ((self.title, "title"), (self.caption, "description"), (self.kind, "image_type"),
+                            (self.objective, "objective_id"), (self.stage, "stage"), (self.note, "editorial_note")):
+            value = image.get(key)
+            value = value if isinstance(value, str) else ""
+            with QSignalBlocker(widget):
+                if widget is self.objective:
+                    widget.clear()
+                    widget.addItem("")
+                    task = self.store.tasks.get(self.quest_id, {})
+                    widget.addItems(list(dict.fromkeys(o["id"] for o in task.get("objectives") or []
+                                                       if isinstance(o, dict) and isinstance(o.get("id"), str))))
+                if isinstance(widget, QComboBox):
+                    widget.setEditText(value)
+                elif isinstance(widget, QPlainTextEdit):
+                    widget.setPlainText(value)
+                else:
+                    widget.setText(value)
+        with QSignalBlocker(self.position), QSignalBlocker(self.review):
+            self.position.setMaximum(len(self.document.images))
+            self.position.setValue(row + 1)
+            self.review.setCurrentIndex({"pending": 1, "verified": 2}.get(str(image.get("visual_review")), 0))
+
+    def edit_field(self, key, value):
+        row = self.sequence.currentRow()
+        if self.document and row >= 0:
+            image = self.document.images[row]
+            if value:
+                image[key] = value
+            else:
+                image.pop(key, None)
+            self.gallery.refresh_metadata()
+            self.set_thumbnail_label(self.sequence.item(row), row, image)
+            self.feedback.setText("Unsaved edits." if self.document.dirty else "")
+
+    def reorder_from_list(self, *_):
+        if not self.document:
+            return
+        rows = [self.sequence.item(i).data(ROLE) for i in range(self.sequence.count())]
+        if any(type(row) is not int for row in rows) or sorted(rows) != list(range(len(self.document.images))):
+            self.rebuild_images()
+            return
+        images = self.document.images
+        images[:] = [images[index] for index in rows]
+        self.normalize()
+
+    def move_selected(self, position):
+        row = self.sequence.currentRow()
+        if self.document and row >= 0 and row != position - 1:
+            self.document.move(row, position - 1)
+            self.rebuild_images(position - 1)
+            self.describe_source()
+            self.feedback.setText("Unsaved order.")
+
+    def normalize(self):
+        if self.document and self.document.images:
+            row = max(0, self.sequence.currentRow())
+            self.document.normalize_order()
+            self.rebuild_images(row)
+            self.describe_source()
+            self.feedback.setText("Unsaved order." if self.document.dirty else "")
+
+    def step_image(self, offset):
+        row = self.sequence.currentRow() + offset
+        if 0 <= row < self.sequence.count():
+            self.sequence.setCurrentRow(row)
+
+    def mark_reviewed(self):
+        if self.editor.isEnabled():
+            self.review.setCurrentIndex(2)
+
+    def next_quest(self):
+        row = self.quests.currentRow() + 1
+        if row < self.quests.count():
+            self.quests.setCurrentRow(row)
+        elif self.batch_index + 1 < len(self.batches):
+            self.batch.setCurrentIndex(self.batch_index + 1)
+
+    def revert(self):
+        if self.document and self.document.dirty and self.confirm_discard():
+            self.document.revert()
+            self.rebuild_images()
+            self.describe_source()
+            self.feedback.setText("Unsaved edits discarded.")
+
+    def approve(self):
+        if not self.document:
+            return
+        if QMessageBox.question(self, "Approve quest?", "Record your editorial approval for this sequence?",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                                QMessageBox.StandardButton.Cancel) == QMessageBox.StandardButton.Yes:
+            self.save(approved=True)
+
+    def save(self, *, approved=False):
+        if not self.document:
+            return
+        try:
+            self.document.save(self.store.state / "backups", approve=approved)
+            self.store.refresh(self.quest_id)
+        except (OSError, ValueError) as error:
+            self.feedback.setText(str(error))
+            return
+        self.quests.currentItem().setText(self.quest_label(self.quest_id))
+        self.update_progress()
+        self.rebuild_images(max(0, self.sequence.currentRow()))
+        self.describe_source()
+        self.feedback.setText(f"Saved | {editorial_status(self.document.data)}")
+
+    def preview(self, images, title):
+        if images:
+            dialog = GuideDialog(title, list(images), self.images, self)
+            dialog.exec()
+        else:
+            self.feedback.setText("This source has no playable images for the selected quest.")
+
+    def preview_checkout(self):
+        if self.document:
+            self.preview(self.document.player_images(), "Checkout draft")
+
+    def preview_effective(self):
+        if self.document:
+            self.preview(self.catalog.lookup({"id": self.quest_id}).images, self.catalog.source()[0])
+
+    def closeEvent(self, event):
+        if not self.can_leave():
+            event.ignore()
+            return
+        if self.gallery:
+            self.gallery.cancel_pending()
+        self.generation += 1
+        super().closeEvent(event)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", type=Path, default=user_data_root() / "profile",
+                        help="Read source preferences/catalogs from this profile without modifying it.")
+    args = parser.parse_args(argv)
+    app = QApplication(sys.argv[:1])
+    store = ReviewStore(GUIDES_DIR, ROOT / "test-output" / "editorial-review", task_index(ROOT / "cache"))
+    window = EditorialReview(store, effective_catalog(args.profile))
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

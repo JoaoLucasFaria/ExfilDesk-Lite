@@ -1,7 +1,7 @@
 
 """Lightweight quest image gallery with zoom."""
 
-from PySide6.QtCore import Qt, QSize, QTimer, QUrl
+from PySide6.QtCore import Qt, QSize, Signal, QTimer, QUrl
 from PySide6.QtGui import (
     QColor, QDesktopServices,
     QImageReader,
@@ -68,6 +68,8 @@ class ZoomView(QGraphicsView):
 
 class GuideGallery(QWidget):
     """Show curated quest images one at a time."""
+
+    image_changed = Signal(int)
 
     def __init__(
         self,
@@ -193,9 +195,8 @@ class GuideGallery(QWidget):
             }
         """)
 
-    def show_image(self):
+    def refresh_metadata(self):
         image = self.images[self.index]
-
         kind = _image_text(image, "image_type").replace("_", " ").replace("-", " ").capitalize()
         self.title.setText(_image_text(image, "title") or kind or "Reference image")
         caption = _image_text(image, "description")
@@ -210,6 +211,9 @@ class GuideGallery(QWidget):
         self.description.setText("\n".join(filter(None, (caption, stage))))
         self.description.setVisible(bool(caption or stage))
 
+    def show_image(self):
+        self.refresh_metadata()
+        image = self.images[self.index]
         self.page_label.setText(
             f"{self.index + 1} / {len(self.images)}"
         )
@@ -234,6 +238,7 @@ class GuideGallery(QWidget):
                 generation, path, error
             ),
         )
+        self.image_changed.emit(self.index)
 
     def cancel_pending(self):
         self._request_generation += 1
