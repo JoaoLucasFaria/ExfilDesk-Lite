@@ -35,7 +35,9 @@ from app.services.guide_images import GuideImageCache
 from app.services.item_key_guides import KeyDetailsCatalog
 from app.ui.guide_viewer import GuideDialog
 from app.services.item_hideout_requirements import ItemHideoutRequirements
+from app.services.flea_market_prices import FleaMarketPrices
 from app.services.item_thumbnails import ItemThumbnails
+from app.ui.flea_market_page import FleaMarketPage
 from app.ui.items_page import ItemsPage
 from app.ui.my_pmc_page import MyPMCPage
 from app.ui.settings_page import SettingsPage
@@ -274,12 +276,13 @@ class TarkovWikiLite(QMainWindow):
         )
         self.stack.addWidget(self.items_page)
 
-        self.stack.addWidget(
-            self._create_placeholder_page(
-                "Flea Market",
-                "Market prices and item value comparisons."
-            )
+        self.flea_page = FleaMarketPage(
+            FleaMarketPrices(paths.cache, self), self.items_page, self.item_catalog,
+            item_thumbnails, self.mode.currentData(),
         )
+        self.flea_page.item_requested.connect(self.open_item_in_items)
+        self.mode.currentIndexChanged.connect(lambda: self.flea_page.set_mode(self.mode.currentData()))
+        self.stack.addWidget(self.flea_page)
 
         transfer = ProgressTransfer(self.progress, self.settings, paths.backups)
         self.pmc_page = MyPMCPage(
@@ -1234,7 +1237,10 @@ class TarkovWikiLite(QMainWindow):
             self.pmc_page.refresh()
 
     def open_item_from_hideout(self, item_id: str, name: str) -> None:
-        self.items_page.set_mode(self.pmc_page.hideout.mode)
+        self.open_item_in_items(item_id, name, self.pmc_page.hideout.mode)
+
+    def open_item_in_items(self, item_id: str, name: str, mode: str) -> None:
+        self.items_page.set_mode(mode)
         if self.items_page.open_item(item_id, name):
             self.open_page("items")
 

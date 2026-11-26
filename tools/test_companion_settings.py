@@ -40,6 +40,7 @@ class CompanionSettingsTests(TestCase):
         return window
 
     def test_sidebar_opens_both_companion_modes_from_every_page(self):
+        self.enterContext(patch("app.services.flea_market_prices.FleaMarketPrices.ensure"))
         window = self.open_window()
         action = window.findChild(QPushButton, "CompanionAction")
         self.assertFalse(action.isCheckable())
