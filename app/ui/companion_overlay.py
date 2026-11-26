@@ -538,6 +538,8 @@ class CompanionOverlay(QWidget):
 
     def enterEvent(self, event):
         super().enterEvent(event)
+        if self.state != "collapsed" and not self.geometry().contains(QCursor.pos()):
+            return
         self._layout_departure = None
         self._cancel_auto_hide()
         if self.state == "collapsed" and self.tab.origin is None and self.options.get("open_on_hover"):
@@ -546,7 +548,17 @@ class CompanionOverlay(QWidget):
     def leaveEvent(self, event):
         super().leaveEvent(event)
         self.expand_timer.stop()
+        self._end_departed_search_press(QCursor.pos())
         self._schedule_auto_hide()
+
+    def _end_departed_search_press(self, cursor):
+        handle = self.windowHandle()
+        if (self.items_page is not None and self.pages.currentWidget() is self.items_page
+                and handle is not None and not handle.flags() & Qt.WindowType.WindowDoesNotAcceptFocus
+                and not self.geometry().contains(cursor)):
+            # Native activation during a search click can lose its Qt mouse
+            # release. True departure ends the press; actual grabs still guard auto-hide.
+            self._mouse_engaged = False
 
     def _expand_on_hover(self):
         if self.isVisible() and self.state == "collapsed" and self.tab.origin is None:
@@ -564,20 +576,30 @@ class CompanionOverlay(QWidget):
         if self.state == "collapsed" or not isinstance(watched, QWidget):
             return False
         kind = event.type()
+        owns_target = self._owns_widget(watched)
+        if owns_target and kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+            self.collapse()
+            return True
+        if watched is self and kind == QEvent.Type.WindowDeactivate and self.pages.currentWidget() is self.items_page:
+            self._mouse_engaged = False
+            self._release_search_focus(return_focus=False)
+            self._schedule_auto_hide()
         mouse_press = (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick)
         mouse_end = (QEvent.Type.MouseButtonRelease, QEvent.Type.UngrabMouse)
         search = self.items_page.search if self.items_page is not None else None
         if watched is search and self.pages.currentWidget() is self.items_page:
             if kind in mouse_press:
+                self.hover_open = False
                 handle = self.windowHandle()
                 if handle is not None:
                     handle.setFlag(Qt.WindowType.WindowDoesNotAcceptFocus, False)
                     handle.requestActivate()
                 search.setFocus(Qt.FocusReason.MouseFocusReason)
-            elif kind == QEvent.Type.KeyPress and search.hasFocus():
-                self._cancel_auto_hide()
-                self._schedule_auto_hide()
-        if self._owns_widget(watched):
+        if owns_target:
+            if kind == QEvent.Type.MouseMove and self._mouse_engaged and event.buttons() == Qt.MouseButton.NoButton:
+                self._end_departed_search_press(event.globalPosition().toPoint())
+                if not self._mouse_engaged:
+                    self._schedule_auto_hide()
             if kind in mouse_press:
                 self._mouse_engaged = True
                 self._cancel_auto_hide()

@@ -3,7 +3,7 @@
 import json
 
 from PySide6.QtCore import Qt, QSize, Signal, QTimer
-from PySide6.QtGui import QImageReader, QPixmap, QColor
+from PySide6.QtGui import QImageReader, QKeySequence, QPixmap, QColor, QShortcut
 from PySide6.QtWidgets import (
     QGraphicsScene,
     QGraphicsPixmapItem,
@@ -270,6 +270,10 @@ class CompanionWindow(QWidget):
             root.addWidget(self.scroll, 1)
         else:
             self.items_page = CompanionItemsPage(items_catalog, mode)
+            search = self.items_page.search
+            leave_search = QShortcut(QKeySequence(Qt.Key.Key_Escape), search)
+            leave_search.setContext(Qt.ShortcutContext.WidgetShortcut)
+            leave_search.activated.connect(search.clearFocus)
             self.categories = QTabBar()
             self.categories.addTab("Quests")
             self.categories.addTab("Items")

@@ -8,8 +8,8 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QSettings, Qt
-from PySide6.QtGui import QCursor
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QSettings, Qt
+from PySide6.QtGui import QCursor, QEnterEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
@@ -150,6 +150,110 @@ class CompanionItemsUiTests(TestCase):
         for surface in (window.items_page, window.flea_page):
             self.assertFalse(any(button.text() in ("Pin", "Unpin") for button in surface.findChildren(QPushButton)))
 
+    def test_search_departure_without_release_respects_delays_and_reentry(self):
+        self.window.settings.setValue(PREFIX + "display_mode", "overlay")
+        self.window.open_companion_mode()
+        overlay = self.window.overlay_window
+        for delay in (0, 1000, 2500):
+            with self.subTest(delay=delay):
+                overlay.options["auto_hide_delay"] = delay
+                overlay.toggle()
+                overlay.show_items()
+                search = overlay.items_page.search
+                search.clear()
+                QTest.mousePress(search, Qt.MouseButton.LeftButton)
+                try:
+                    self.app.processEvents()
+                    if self.app.platformName() == 'windows':
+                        self.assertTrue(search.hasFocus())
+                    QTest.keyClicks(search, "Tetriz")
+                    self.assertEqual(search.text(), "Tetriz")
+                    outside = overlay.geometry().bottomRight() + QPoint(20, 20)
+                    inside = overlay.geometry().center()
+                    with patch.object(QCursor, "pos", return_value=inside) as cursor, patch(
+                        "app.ui.companion_overlay.monotonic", return_value=100,
+                    ) as clock:
+                        overlay.leaveEvent(QEvent(QEvent.Type.Leave))
+                        self.assertFalse(overlay.collapse_timer.isActive())
+                        cursor.return_value = outside
+                        overlay.leaveEvent(QEvent(QEvent.Type.Leave))
+                        self.assertTrue(overlay.collapse_timer.isActive())
+                        self.assertEqual(overlay.collapse_timer.interval(), delay)
+                        if delay:
+                            clock.return_value += delay / 2000
+                            cursor.return_value = inside
+                            overlay.enterEvent(QEnterEvent(QPointF(), QPointF(), QPointF()))
+                            self.assertFalse(overlay.collapse_timer.isActive())
+                            overlay._collapse_on_leave()
+                            self.assertEqual(overlay.state, "expanded")
+                            cursor.return_value = outside
+                            overlay.leaveEvent(QEvent(QEvent.Type.Leave))
+                            clock.return_value += delay / 1000 - 0.01
+                            overlay._collapse_on_leave()
+                            self.assertEqual(overlay.state, "expanded")
+                            clock.return_value += 0.02
+                        overlay._collapse_on_leave()
+                    self.assertEqual(overlay.state, "collapsed")
+                    self.assertFalse(search.hasFocus())
+                    self.assertFalse(overlay.collapse_timer.isActive())
+                    self.assertFalse(overlay.expand_timer.isActive())
+                finally:
+                    QTest.mouseRelease(search, Qt.MouseButton.LeftButton)
+
+    def test_escape_navigation_and_panel_button_preserve_item_pins(self):
+        self.window.settings.setValue(PREFIX + "display_mode", "overlay")
+        self.window.open_companion_mode()
+        overlay = self.window.overlay_window
+        overlay.toggle()
+        overlay.show_items()
+        page = overlay.items_page
+        QTest.mouseClick(page.search, Qt.MouseButton.LeftButton)
+        self.app.processEvents()
+        self.assertTrue(page.search.hasFocus())
+        self._search(page, "Tetriz")
+        page.scroll.widget().findChild(QPushButton).click()
+        QTest.keyClick(page.search, Qt.Key.Key_Escape)
+        self.assertEqual(overlay.state, "collapsed")
+        self.assertFalse(page.search.hasFocus())
+        self.assertFalse(overlay.collapse_timer.isActive())
+        self.assertEqual(page.search.text(), "Tetriz")
+        self.assertIn(TETRIZ, self.catalog.pins("regular"))
+
+        overlay.toggle()
+        self.assertIs(overlay.pages.currentWidget(), page)
+        QTest.mouseClick(page.search, Qt.MouseButton.LeftButton)
+        QTest.keyClick(page.search, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClicks(page.search, "Intel")
+        self.assertEqual(page.search.text(), "Intel")
+        overlay.categories.setCurrentIndex(0)
+        self.assertIs(overlay.pages.currentWidget(), overlay.scroll)
+        self.assertFalse(page.search.hasFocus())
+        overlay.categories.setCurrentIndex(1)
+        self.assertIs(overlay.pages.currentWidget(), page)
+        overlay.tab.click()
+        self.assertEqual(overlay.state, "collapsed")
+        self.assertIn(TETRIZ, self.catalog.pins("regular"))
+        overlay.close()
+        self.assertFalse(overlay.collapse_timer.isActive())
+        self.assertFalse(overlay.expand_timer.isActive())
+        with patch.object(overlay, "collapse") as collapse:
+            QTest.keyClick(self.window, Qt.Key.Key_Escape)
+            collapse.assert_not_called()
+
+        self.window.settings.setValue(PREFIX + "display_mode", "second_screen")
+        self.window.open_companion_mode()
+        second = self.window.companion_window
+        second.categories.setCurrentIndex(1)
+        search = second.items_page.search
+        QTest.mouseClick(search, Qt.MouseButton.LeftButton)
+        self.app.processEvents()
+        self.assertTrue(search.hasFocus())
+        QTest.keyClicks(search, "Tetriz")
+        QTest.keyClick(search, Qt.Key.Key_Escape)
+        self.assertFalse(search.hasFocus())
+        self.assertTrue(second.isVisible())
+        self.assertEqual(search.text(), "Tetriz")
+
     def test_overlay_search_focus_and_existing_auto_hide(self):
         window = self.window
         window.settings.setValue(PREFIX + "display_mode", "overlay")
@@ -178,7 +282,7 @@ class CompanionItemsUiTests(TestCase):
             self.assertIsNotNone(deadline)
             clock.return_value += 0.2
             QTest.keyClick(page.search, Qt.Key.Key_Backspace)
-            self.assertGreater(overlay._hide_at, deadline)
+            self.assertEqual(overlay._hide_at, deadline)
             self.assertEqual(overlay.state, "expanded")
             clock.return_value = overlay._hide_at + 0.1
             overlay._collapse_on_leave()
