@@ -258,11 +258,18 @@ class MyPMCHideoutPage(QWidget):
     def _show_snapshot_status(self):
         mode = "PvE" if self.mode == "pve" else "PvP"
         status = self.catalog.status(self.mode) if self.catalog is not None else "empty"
-        self.reload_button.setEnabled(self.catalog is not None and status not in ("loading", "refreshing"))
         metadata = self.catalog.metadata(self.mode) if self.catalog is not None else {}
+        installed = metadata.get("installed_snapshot")
+        self.reload_button.setEnabled(
+            self.catalog is not None and not installed and status not in ("loading", "refreshing")
+        )
+        self.reload_button.setToolTip("Import a newer snapshot in Settings." if installed else "")
         error = self.catalog.error(self.mode) if self.catalog is not None else ""
         parts = [mode]
-        if self.records:
+        if self.records and installed:
+            parts.append(f"Installed snapshot: {installed} (revision {metadata['installed_revision']})")
+            self.snapshot.setToolTip("Import a newer snapshot in Settings.")
+        elif self.records:
             stamp = datetime.fromtimestamp(metadata["fetched_at"], timezone.utc)
             parts.append(f"Snapshot downloaded {stamp:%Y-%m-%d %H:%M UTC}")
             if status == "refreshing":

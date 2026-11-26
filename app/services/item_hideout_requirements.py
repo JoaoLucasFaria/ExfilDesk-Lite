@@ -309,6 +309,9 @@ class ItemHideoutRequirements:
                 records, meta = _read(bundle.files[self._path(mode).name], mode)
                 if records is not None:
                     meta["bundled"] = True
+                    if prefer_bundle:
+                        meta["installed_snapshot"] = bundle.snapshot
+                        meta["installed_revision"] = bundle.revision
             if records is not None:
                 self._set_data(mode, records, meta["fetched_at"], meta)
 

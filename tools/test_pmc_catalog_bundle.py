@@ -345,6 +345,9 @@ class CatalogTests(TestCase):
         self.assertEqual(reopened.progress.get_hideout_levels("pve"), {f"{1000:024x}": 1})
         stations = reopened.items_page.hideout_requirements
         self.assertEqual(stations.stations("pve")[0]["station_name"], "pve station 0")
+        reopened.pmc_page.sections.setCurrentWidget(reopened.pmc_page.hideout)
+        self.assertIn("Installed snapshot: revision-1 (revision 1)", reopened.pmc_page.hideout.snapshot.text())
+        self.assertFalse(reopened.pmc_page.hideout.reload_button.isEnabled())
         stations.ensure("pve", lambda: None, force=True)
         reopened._download_pmc_catalogs()
         reopened.settings_page.clear_cache()
