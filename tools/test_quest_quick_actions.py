@@ -277,8 +277,11 @@ class QuestQuickActionTests(TestCase):
         overlay = self.open_display("overlay")
         button = self.completion_button(overlay)
         button.click()
-        overlay._outside = True
-        with patch.object(QCursor, "pos", return_value=overlay.geometry().bottomRight() + QPoint(100, 100)):
+        with patch.object(QCursor, "pos", return_value=overlay.geometry().bottomRight() + QPoint(100, 100)), patch(
+            "app.ui.companion_overlay.monotonic", return_value=100,
+        ) as clock:
+            overlay.leaveEvent(QEvent(QEvent.Type.Leave))
+            clock.return_value += 1.1
             overlay._collapse_on_leave()
         self.assertEqual(overlay.state, "collapsed")
         self.assertEqual(button.text(), "Complete Task")

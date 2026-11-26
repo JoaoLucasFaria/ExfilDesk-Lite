@@ -105,6 +105,10 @@ class SettingsPage(QWidget):
         self.controls["open_on_hover"] = hover
         form.addRow(hover)
         self._number(form, "hover_delay", "Hover Delay (Overlay)", " ms")
+        low, high = RANGES["auto_hide_delay"]
+        self._choice(form, "auto_hide_delay", "Auto-hide Delay (Overlay)",
+                     (("Instant (0.0 s)" if value == 0 else f"{value / 1000:.1f} s", value)
+                      for value in range(low, high + 1, 100)))
         shortcut = QKeySequenceEdit()
         shortcut.setMaximumSequenceLength(1)
         shortcut.setClearButtonEnabled(True)

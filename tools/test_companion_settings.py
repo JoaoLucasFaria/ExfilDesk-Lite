@@ -54,6 +54,7 @@ class CompanionSettingsTests(TestCase):
             "panel_width": 10_000,
             "open_on_hover": "maybe",
             "hover_delay": "3.5",
+            "auto_hide_delay": "2501",
             "keyboard_shortcut": "not a shortcut",
         }
         for key, value in invalid.items():
@@ -100,6 +101,7 @@ class CompanionSettingsTests(TestCase):
         fields["background_opacity"].setValue(64)
         fields["open_on_hover"].setChecked(True)
         fields["hover_delay"].setValue(550)
+        fields["auto_hide_delay"].setCurrentIndex(fields["auto_hide_delay"].findData(1700))
         fields["keyboard_shortcut"].setKeySequence(QKeySequence("Ctrl+Shift+K"))
         page._select_monitor("Disconnected monitor")
         page.save_button.click()
@@ -115,9 +117,12 @@ class CompanionSettingsTests(TestCase):
             "position": "left", "vertical_position": 70, "panel_width": 480,
             "background_opacity": 64, "gallery_background_opacity": 45,
             "open_on_hover": True, "hover_delay": 550,
+            "auto_hide_delay": 1700,
             "keyboard_shortcut": "Ctrl+Shift+K",
         }
         self.assertEqual(reopened.settings_page.saved, expected)
+        self.assertEqual(reopened.settings_page.controls["auto_hide_delay"].currentText(), "1.7 s")
+        self.assertEqual(reopened.companion_preferences.overlay_options()["auto_hide_delay"], 1700)
         self.assertEqual(reopened.settings_page.monitor.currentData(), expected["monitor"])
         self.assertEqual(reopened.settings.value("pmc/pve/level", type=int), 37)
         self.assertEqual(reopened.progress.get_state("regular", "quest")["status"], ACTIVE)

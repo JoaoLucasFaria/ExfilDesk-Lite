@@ -15,6 +15,7 @@ RANGES = {
     "gallery_background_opacity": (0, 100),
     "panel_width": (320, 1200),
     "hover_delay": (0, 2000),
+    "auto_hide_delay": (0, 2500),
     "panel_height": (30, 70),
 }
 DEFAULTS = {
@@ -27,6 +28,7 @@ DEFAULTS = {
     "panel_width": 420,
     "open_on_hover": False,
     "hover_delay": 300,
+    "auto_hide_delay": 1000,
     "keyboard_shortcut": "",
 }
 OVERLAY_HEIGHT = 50
@@ -41,7 +43,7 @@ def _validated(key, value):
         low, high = RANGES[key]
         if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 4:
             value = int(value)
-        if type(value) is int and low <= value <= high:
+        if type(value) is int and low <= value <= high and (key != "auto_hide_delay" or value % 100 == 0):
             return value
     if key == "monitor" and isinstance(value, str) and (not value or value.isprintable()):
         return value

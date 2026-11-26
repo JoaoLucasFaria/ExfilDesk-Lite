@@ -9,8 +9,8 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import QMouseEvent, QPixmap
-from PySide6.QtWidgets import QApplication, QLabel, QMenu, QPushButton, QSpinBox
+from PySide6.QtGui import QEnterEvent, QMouseEvent, QPixmap
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QPushButton, QSpinBox, QWidget
 
 from app.services.companion_hotkey import CompanionHotkey, HOTKEY_ID, WM_HOTKEY, hotkey_codes
 from app.models.guide_catalog import QuestGuide
@@ -162,6 +162,7 @@ class OverlayTests(TestCase):
             patch("app.ui.companion_overlay.QWidget.enterEvent"),
             patch("app.ui.companion_overlay.QWidget.leaveEvent"),
             patch("app.ui.companion_overlay.QCursor.pos", return_value=QPoint(-9999, -9999)),
+            patch("app.ui.companion_overlay.monotonic", return_value=10) as clock,
         ):
             overlay.enterEvent(event)
             self.assertEqual(overlay.expand_timer.interval(), 690)
@@ -169,6 +170,7 @@ class OverlayTests(TestCase):
             self.assertTrue(overlay.hover_open)
             overlay.leaveEvent(event)
             self.assertTrue(overlay.collapse_timer.isActive())
+            clock.return_value += 1
             overlay.collapse_timer.timeout.emit()
             self.assertEqual(overlay.state, "collapsed")
             overlay._expand_on_hover()
@@ -176,8 +178,93 @@ class OverlayTests(TestCase):
             overlay.leaveEvent(event)
             self.assertEqual(overlay.state, "expanded")
             self.assertTrue(overlay.collapse_timer.isActive())
+            clock.return_value += 1
             overlay.collapse_timer.timeout.emit()
             self.assertEqual(overlay.state, "collapsed")
+
+    def test_auto_hide_reentry_and_old_timeouts_respect_the_latest_departure(self):
+        window = self.open_window()
+        window.companion_preferences.save({"display_mode": "overlay"})
+        window.open_companion_mode()
+        overlay = window.overlay_window
+        overlay.tab.click()
+        leave = QEvent(QEvent.Type.Leave)
+        with patch("app.ui.companion_overlay.QCursor.pos", return_value=QPoint(-9999, -9999)) as cursor, patch(
+            "app.ui.companion_overlay.monotonic", return_value=10.0,
+        ) as clock, patch.object(overlay, "collapse", wraps=overlay.collapse) as collapse:
+            for index in range(3):
+                clock.return_value = 10 + index * 0.5
+                cursor.return_value = QPoint(-9999, -9999)
+                overlay.leaveEvent(leave)
+                self.assertEqual(overlay.collapse_timer.interval(), 1000)
+                self.assertTrue(overlay.collapse_timer.isActive())
+                clock.return_value += 0.2
+                cursor.return_value = overlay.tab.mapToGlobal(overlay.tab.rect().center())
+                overlay.enterEvent(QEnterEvent(QPointF(), QPointF(), QPointF()))
+                self.assertFalse(overlay.collapse_timer.isActive())
+                overlay.collapse_timer.timeout.emit()
+                collapse.assert_not_called()
+            cursor.return_value = QPoint(-9999, -9999)
+            clock.return_value = 12.0
+            overlay.leaveEvent(leave)
+            clock.return_value = 12.7
+            overlay.collapse_timer.timeout.emit()
+            self.assertEqual(overlay.state, "expanded")
+            clock.return_value = 13.1
+            overlay.collapse_timer.timeout.emit()
+            overlay.collapse_timer.timeout.emit()
+            collapse.assert_called_once()
+            self.assertEqual(overlay.state, "collapsed")
+
+    def test_zero_delay_and_manual_collapse_and_switch_display(self):
+        window = self.open_window()
+        preferences = window.companion_preferences
+        preferences.save({"display_mode": "overlay", "auto_hide_delay": 0})
+        window.open_companion_mode()
+        overlay = window.overlay_window
+        with patch("app.ui.companion_overlay.QCursor.pos", return_value=QPoint(-9999, -9999)):
+            overlay.tab.click()
+            overlay.leaveEvent(QEvent(QEvent.Type.Leave))
+            self.assertEqual(overlay.collapse_timer.interval(), 0)
+            overlay.collapse_timer.timeout.emit()
+            self.assertEqual(overlay.state, "collapsed")
+            overlay.options["auto_hide_delay"] = 1000
+            overlay.tab.click()
+            overlay.leaveEvent(QEvent(QEvent.Type.Leave))
+            overlay.tab.click()
+            self.assertEqual(overlay.state, "collapsed")
+            self.assertFalse(overlay.collapse_timer.isActive())
+            overlay.tab.click()
+            overlay.leaveEvent(QEvent(QEvent.Type.Leave))
+            preferences.save({"display_mode": "second_screen"})
+            window.open_companion_mode()
+            self.assertTrue(window.companion_window.isVisible())
+            self.assertFalse(overlay.collapse_timer.isActive())
+            overlay.collapse_timer.timeout.emit()
+            self.assertTrue(window.companion_window.isVisible())
+
+    def test_owned_auxiliary_window_and_same_app_outside_click(self):
+        window = self.open_window()
+        window.companion_preferences.save({"display_mode": "overlay"})
+        window.open_companion_mode()
+        overlay = window.overlay_window
+        overlay.tab.click()
+        auxiliary = QWidget(overlay, Qt.WindowType.Tool)
+        auxiliary.setGeometry(20, 20, 100, 100)
+        auxiliary.show()
+        self.addCleanup(auxiliary.close)
+        with patch("app.ui.companion_overlay.QCursor.pos", return_value=auxiliary.frameGeometry().center()) as cursor:
+            overlay.leaveEvent(QEvent(QEvent.Type.Leave))
+            self.assertFalse(overlay.collapse_timer.isActive())
+            cursor.return_value = QPoint(-9999, -9999)
+            auxiliary.hide()
+            self.assertTrue(overlay.collapse_timer.isActive())
+            outside = QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(), QPointF(), QPointF(cursor.return_value),
+                                  Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                                  Qt.KeyboardModifier.NoModifier)
+            self.assertFalse(overlay.eventFilter(window, outside))
+            self.assertEqual(overlay.state, "collapsed")
+            self.assertFalse(overlay.collapse_timer.isActive())
 
     def test_geometry_with_negative_origin_and_small_display(self):
         area = QRect(-1400, -200, 800, 600)
@@ -373,11 +460,14 @@ class OverlayTests(TestCase):
                     overlay.leaveEvent(QEvent(QEvent.Type.Leave))
                     overlay._collapse_on_leave()
                     self.assertEqual(overlay.state, state)
-                with patch("app.ui.companion_overlay.QCursor.pos", return_value=exterior):
+                with patch("app.ui.companion_overlay.QCursor.pos", return_value=exterior), patch(
+                    "app.ui.companion_overlay.monotonic", return_value=100,
+                ) as clock:
                     overlay.eventFilter(watched, QEvent(QEvent.Type.MouseButtonPress))
                     overlay._collapse_on_leave()
                     self.assertEqual(overlay.state, state)
                     overlay.eventFilter(watched, QEvent(QEvent.Type.MouseButtonRelease))
+                    clock.return_value += 1.1
                     overlay._collapse_on_leave()
                     self.assertEqual(overlay.state, "collapsed")
                     self.assertTrue(overlay.isVisible())

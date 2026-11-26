@@ -1,5 +1,8 @@
 """Read-only in-game Companion in an independent, non-activating Qt window."""
 
+from math import ceil
+from time import monotonic
+
 from PySide6.QtCore import QEvent, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QPainter
 from PySide6.QtWidgets import (
@@ -11,7 +14,7 @@ from app.branding import OVERLAY_TITLE
 from app.models.guide_catalog import lookup_quest_guide
 from app.models.quest import name_of
 from app.services.companion_hotkey import CompanionHotkey
-from app.services.companion_preferences import OVERLAY_HEIGHT, RANGES
+from app.services.companion_preferences import DEFAULTS, OVERLAY_HEIGHT, RANGES
 from app.ui.quest_completion_button import QuestCompletionButton
 from app.ui.companion_window import pinned_tasks, quest_objectives
 from app.ui.guide_viewer import GuideGallery
@@ -119,7 +122,7 @@ class CompanionOverlay(QWidget):
         self.state = "collapsed"
         self.hover_open = False
         self._mouse_engaged = False
-        self._outside = False
+        self._hide_at = None
         self._layout_departure = None
         self._preview_key = None
         self.gallery = None
@@ -127,6 +130,7 @@ class CompanionOverlay(QWidget):
         self.expand_timer = QTimer(self, singleShot=True)
         self.expand_timer.timeout.connect(self._expand_on_hover)
         self.collapse_timer = QTimer(self, singleShot=True)
+        self.collapse_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.collapse_timer.timeout.connect(self._collapse_on_leave)
         self.row = QHBoxLayout(self)
         self.row.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
@@ -274,7 +278,7 @@ class CompanionOverlay(QWidget):
             self.show_objectives()
             return
         self.hover_open = False
-        self.collapse_timer.stop()
+        self._cancel_auto_hide()
         self._discard_gallery()
         saved = self.preferences.overlay_options()
         self._quick_baseline = {key: saved[key] for key in self.quick_sliders}
@@ -331,7 +335,9 @@ class CompanionOverlay(QWidget):
             self.mode = mode
             self.expanded_quests.clear()
             if self.state != "collapsed":
+                self._cancel_auto_hide()
                 self.show_objectives()
+                self._schedule_auto_hide()
 
     @staticmethod
     def _label(text):
@@ -423,7 +429,7 @@ class CompanionOverlay(QWidget):
 
     def show_images(self, name, images):
         self.hover_open = False
-        self.collapse_timer.stop()
+        self._cancel_auto_hide()
         self._discard_gallery()
         self.state = "images"
         self.reposition()
@@ -436,11 +442,10 @@ class CompanionOverlay(QWidget):
 
     def collapse(self):
         self.expand_timer.stop()
-        self.collapse_timer.stop()
+        self._cancel_auto_hide()
         self._discard_gallery()
         self.hover_open = False
         self.state = "collapsed"
-        self._outside = False
         self._mouse_engaged = False
         self._layout_departure = None
         self.panel.hide()
@@ -454,24 +459,21 @@ class CompanionOverlay(QWidget):
             self.show_objectives()
         elif self.hover_open:
             self.hover_open = False
-            self.collapse_timer.stop()
+            self._cancel_auto_hide()
         else:
             self.collapse()
 
     def enterEvent(self, event):
         super().enterEvent(event)
-        self._outside = False
         self._layout_departure = None
-        self.collapse_timer.stop()
+        self._cancel_auto_hide()
         if self.state == "collapsed" and self.tab.origin is None and self.options.get("open_on_hover"):
             self.expand_timer.start(self.options["hover_delay"])
 
     def leaveEvent(self, event):
         super().leaveEvent(event)
         self.expand_timer.stop()
-        if self.state != "collapsed":
-            self._outside = True
-            self.collapse_timer.start()
+        self._schedule_auto_hide()
 
     def _expand_on_hover(self):
         if self.isVisible() and self.state == "collapsed" and self.tab.origin is None:
@@ -486,30 +488,64 @@ class CompanionOverlay(QWidget):
         return False
 
     def eventFilter(self, watched, event):
+        if self.state == "collapsed" or not isinstance(watched, QWidget):
+            return False
         kind = event.type()
         mouse_press = (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick)
         mouse_end = (QEvent.Type.MouseButtonRelease, QEvent.Type.UngrabMouse)
-        if (self.state == "collapsed" or kind not in (*mouse_press, *mouse_end, QEvent.Type.Hide)
-                or not self._owns_widget(watched)):
-            return False
-        if kind in mouse_press:
-            self._mouse_engaged = True
-        elif kind in mouse_end:
-            self._mouse_engaged = False
-            if self._outside:
-                self.collapse_timer.start()
-        elif watched.isWindow() and self._outside:
-            self.collapse_timer.start()
+        if self._owns_widget(watched):
+            if kind in mouse_press:
+                self._mouse_engaged = True
+                self._cancel_auto_hide()
+            elif kind in mouse_end:
+                self._mouse_engaged = False
+                self._schedule_auto_hide()
+            elif watched is not self and watched.isWindow():
+                if kind in (QEvent.Type.Enter, QEvent.Type.Show):
+                    self._cancel_auto_hide()
+                elif kind in (QEvent.Type.Leave, QEvent.Type.Hide):
+                    if kind == QEvent.Type.Hide:
+                        self._mouse_engaged = False
+                    self._schedule_auto_hide(exclude=watched)
+        elif kind in mouse_press and not self._interaction_active(event.globalPosition().toPoint()):
+            # Qt only sends clicks received by this application. Leave the event with its original target.
+            self.collapse()
         return False
 
+    def _interaction_active(self, cursor, exclude=None):
+        if self.geometry().contains(cursor) or self._mouse_engaged or self.tab.origin is not None:
+            return True
+        for widget in (QApplication.activePopupWidget(), QApplication.activeModalWidget(), QWidget.mouseGrabber()):
+            if widget is not exclude and self._owns_widget(widget):
+                return True
+        return any(window is not self and window is not exclude and window.isVisible()
+                   and window.frameGeometry().contains(cursor) and self._owns_widget(window)
+                   for window in QApplication.topLevelWidgets())
+
+    def _cancel_auto_hide(self):
+        self._hide_at = None
+        self.collapse_timer.stop()
+
+    def _schedule_auto_hide(self, exclude=None):
+        if self.state == "collapsed" or self._interaction_active(QCursor.pos(), exclude):
+            self._cancel_auto_hide()
+            return
+        if self._hide_at is None:
+            delay = self.options.get("auto_hide_delay", DEFAULTS["auto_hide_delay"])
+            self._hide_at = monotonic() + delay / 1000
+            self.collapse_timer.start(delay)
+
     def _collapse_on_leave(self):
-        if not self._outside or self.state == "collapsed" or self._mouse_engaged or self.tab.origin is not None:
+        if self._hide_at is None:
             return
         cursor = QCursor.pos()
-        if cursor == self._layout_departure or self.geometry().contains(cursor):
+        if (self.state == "collapsed" or cursor == self._layout_departure
+                or self._interaction_active(cursor)):
+            self._cancel_auto_hide()
             return
-        if (self._owns_widget(QApplication.activePopupWidget())
-                or self._owns_widget(QWidget.mouseGrabber())):
+        remaining = self._hide_at - monotonic()
+        if remaining > 0:
+            self.collapse_timer.start(ceil(remaining * 1000))
             return
         self.collapse()
 
