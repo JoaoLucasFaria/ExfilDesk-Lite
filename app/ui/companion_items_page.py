@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy,
     QStyle, QVBoxLayout, QWidget,
@@ -20,6 +20,7 @@ def _label(text=""):
 
 
 class CompanionItemsPage(QWidget):
+    quests_requested = Signal()
     def __init__(self, catalog, mode="regular"):
         super().__init__()
         self.catalog = catalog
@@ -47,8 +48,14 @@ class CompanionItemsPage(QWidget):
         self.refresh_button.clicked.connect(self._refresh)
         tools.addWidget(self.refresh_button)
         root.addLayout(tools)
+        heading = QHBoxLayout()
         self.status = _label()
-        root.addWidget(self.status)
+        heading.addWidget(self.status, 1)
+        self.quests_button = QPushButton("← Quests")
+        self.quests_button.setAccessibleName("Return to Quests")
+        self.quests_button.clicked.connect(self.quests_requested)
+        heading.addWidget(self.quests_button, alignment=Qt.AlignmentFlag.AlignTop)
+        root.insertLayout(0, heading)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)

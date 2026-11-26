@@ -135,6 +135,8 @@ class CompanionOverlay(QWidget):
         self.collapse_timer = QTimer(self, singleShot=True)
         self.collapse_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.collapse_timer.timeout.connect(self._collapse_on_leave)
+        self.search_cursor_timer = QTimer(self, interval=100)
+        self.search_cursor_timer.timeout.connect(self._check_search_cursor)
         self.row = QHBoxLayout(self)
         self.row.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         self.row.setContentsMargins(0, 0, 0, 0)
@@ -170,6 +172,7 @@ class CompanionOverlay(QWidget):
             self.categories.addTab("Quests")
             self.categories.addTab("Items")
             self.categories.currentChanged.connect(self._category_changed)
+            self.items_page.quests_requested.connect(lambda: self.categories.setCurrentIndex(0))
             header.addWidget(self.categories)
         header.addStretch()
         header.addWidget(self.back)
@@ -487,6 +490,7 @@ class CompanionOverlay(QWidget):
             self._release_search_focus()
 
     def _release_search_focus(self, *, return_focus=True):
+        self.search_cursor_timer.stop()
         handle = self.windowHandle()
         no_focus = Qt.WindowType.WindowDoesNotAcceptFocus
         if self.items_page is None or handle is None or handle.flags() & no_focus:
@@ -595,6 +599,7 @@ class CompanionOverlay(QWidget):
                     handle.setFlag(Qt.WindowType.WindowDoesNotAcceptFocus, False)
                     handle.requestActivate()
                 search.setFocus(Qt.FocusReason.MouseFocusReason)
+                self.search_cursor_timer.start()
         if owns_target:
             if kind == QEvent.Type.MouseMove and self._mouse_engaged and event.buttons() == Qt.MouseButton.NoButton:
                 self._end_departed_search_press(event.globalPosition().toPoint())
@@ -628,12 +633,34 @@ class CompanionOverlay(QWidget):
                    and window.frameGeometry().contains(cursor) and self._owns_widget(window)
                    for window in QApplication.topLevelWidgets())
 
+    def _check_search_cursor(self):
+        if not self.isVisible() or self.state != "expanded" or self.pages.currentWidget() is not self.items_page:
+            self.search_cursor_timer.stop()
+            return
+        cursor = QCursor.pos()
+        if self.geometry().contains(cursor):
+            self._cancel_auto_hide()
+            return
+        self._end_departed_search_press(cursor)
+        # A focused search session also needs to retract if its first
+        # observation already finds the pointer outside the expanded window.
+        self._layout_departure = None
+        self._schedule_auto_hide(cursor=cursor)
+
+    def set_auto_hide_delay(self, delay):
+        old_delay = self.options.get("auto_hide_delay", DEFAULTS["auto_hide_delay"])
+        self.options["auto_hide_delay"] = delay
+        if self._hide_at is not None:
+            self._hide_at += (delay - old_delay) / 1000
+            self._collapse_on_leave()
+
     def _cancel_auto_hide(self):
         self._hide_at = None
         self.collapse_timer.stop()
 
-    def _schedule_auto_hide(self, exclude=None):
-        if self.state == "collapsed" or self._interaction_active(QCursor.pos(), exclude):
+    def _schedule_auto_hide(self, exclude=None, *, cursor=None):
+        cursor = QCursor.pos() if cursor is None else cursor
+        if self.state == "collapsed" or self._interaction_active(cursor, exclude):
             self._cancel_auto_hide()
             return
         if self._hide_at is None:

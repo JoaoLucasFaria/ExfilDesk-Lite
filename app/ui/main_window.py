@@ -459,6 +459,7 @@ class TarkovWikiLite(QMainWindow):
                 if self.is_sandbox:
                     self.overlay_window.setWindowTitle(f"{OVERLAY_TITLE} [SANDBOX]")
                 self.overlay_window.preferences_changed.connect(self.settings_page.reflect_overlay_changes)
+                self.settings_page.auto_hide_delay_changed.connect(self.overlay_window.set_auto_hide_delay)
             message = self.overlay_window.open_overlay(mode, self.companion_preferences.overlay_options(), self.screen())
             if message:
                 self.settings_page.message.setText(message)

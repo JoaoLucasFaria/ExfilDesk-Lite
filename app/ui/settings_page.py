@@ -3,7 +3,7 @@
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
@@ -42,6 +42,8 @@ def request_progress_replacement(parent, transfer, label, report, directory="", 
 
 
 class SettingsPage(QWidget):
+    auto_hide_delay_changed = Signal(int)
+
     def __init__(self, preferences, mode, transfer, on_progress_replaced, clear_cache, *,
                  guide_catalog=None, guide_settings=None, on_guides_changed=None,
                  pmc_catalog_store=None, installed_pmc_catalog=None):
@@ -515,3 +517,5 @@ class SettingsPage(QWidget):
         self.saved = self.preferences.load()
         self._placement_saved = {mode: values.copy() for mode, values in self._placements.items()}
         self.message.setText("Preferences saved.")
+        if "auto_hide_delay" in changes:
+            self.auto_hide_delay_changed.emit(self.saved["auto_hide_delay"])

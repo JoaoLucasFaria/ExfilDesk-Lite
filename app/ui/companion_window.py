@@ -282,6 +282,7 @@ class CompanionWindow(QWidget):
             pages.addWidget(self.scroll)
             pages.addWidget(self.items_page)
             self.categories.currentChanged.connect(pages.setCurrentIndex)
+            self.items_page.quests_requested.connect(lambda: self.categories.setCurrentIndex(0))
             self.categories.currentChanged.connect(lambda index: refresh_button.setVisible(index == 0))
             root.addWidget(self.categories)
             root.addWidget(pages, 1)
