@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QVBoxLayout, QWidget,
 )
 
@@ -90,6 +92,17 @@ class GuideGallery(QWidget):
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
 
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        layout.addWidget(self.scroll, 1)
+        content = QWidget()
+        body = QVBoxLayout(content)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(10)
+        self.scroll.setWidget(content)
+
         self.title = QLabel()
         self.title.setAccessibleName(quest_name)
         self.title.setWordWrap(True)
@@ -98,23 +111,39 @@ class GuideGallery(QWidget):
             "font-size: 19px; font-weight: bold;"
             "color: #bdd393;"
         )
-        layout.addWidget(self.title)
+        body.addWidget(self.title)
 
         self.description = QLabel()
         self.description.setTextFormat(Qt.TextFormat.PlainText)
         self.description.setWordWrap(True)
-        layout.addWidget(self.description)
+        body.addWidget(self.description)
 
         self.scene = QGraphicsScene(self)
         self.image_item = QGraphicsPixmapItem()
         self.scene.addItem(self.image_item)
 
         self.viewer = ZoomView(self.scene)
-        layout.addWidget(self.viewer, 1)
+        self.viewer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        self.viewer.setMinimumHeight(120)
+        body.addWidget(self.viewer, 1)
+
+        self.objective_section = QWidget()
+        objective_layout = QVBoxLayout(self.objective_section)
+        objective_layout.setContentsMargins(0, 0, 0, 0)
+        objective_layout.setSpacing(2)
+        heading = QLabel("Objective")
+        heading.setStyleSheet("font-size: 11px; font-weight: bold;")
+        objective_layout.addWidget(heading)
+        self.objective = QLabel()
+        self.objective.setTextFormat(Qt.TextFormat.PlainText)
+        self.objective.setWordWrap(True)
+        objective_layout.addWidget(self.objective)
+        body.addWidget(self.objective_section)
 
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addWidget(self.status)
+        self.status.setWordWrap(True)
+        body.addWidget(self.status)
 
         controls = QHBoxLayout()
 
@@ -157,6 +186,9 @@ class GuideGallery(QWidget):
         layout.addLayout(controls)
 
         if transparent_background:
+            self.scroll.setStyleSheet("QScrollArea { background: transparent; }")
+            content.setStyleSheet("background: transparent;")
+            self.scroll.viewport().setAutoFillBackground(False)
             self.viewer.setStyleSheet("background: transparent; border: none;")
             self.viewer.setBackgroundBrush(QColor(0, 0, 0, 0))
             self.viewer.viewport().setAutoFillBackground(False)
@@ -208,11 +240,14 @@ class GuideGallery(QWidget):
             stage = objective
         if stage == caption:
             stage = ""
-        self.description.setText("\n".join(filter(None, (caption, stage))))
-        self.description.setVisible(bool(caption or stage))
+        self.description.setText(caption)
+        self.description.setVisible(bool(caption))
+        self.objective.setText(stage)
+        self.objective_section.setVisible(bool(stage))
 
     def show_image(self):
         self.refresh_metadata()
+        self.scroll.verticalScrollBar().setValue(0)
         image = self.images[self.index]
         self.page_label.setText(
             f"{self.index + 1} / {len(self.images)}"

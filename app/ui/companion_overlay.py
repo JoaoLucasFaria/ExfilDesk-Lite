@@ -24,10 +24,9 @@ TAB_HEIGHT = 92
 def overlay_geometry(area, options, state):
     if state == "collapsed":
         width, height = TAB_WIDTH, TAB_HEIGHT
-    elif state == "images":
-        width, height = max(650, options["panel_width"]), area.height() * 3 // 4
     else:
-        width, height = options["panel_width"], area.height() * options.get("panel_height", OVERLAY_HEIGHT) // 100
+        width = max(650, options["panel_width"]) if state == "images" else options["panel_width"]
+        height = area.height() * options.get("panel_height", OVERLAY_HEIGHT) // 100
     width, height = min(width, area.width()), min(height, area.height())
     left = area.left() if options["position"] == "left" else area.left() + area.width() - width
     top = area.top() + (area.height() - height) * options["vertical_position"] // 100

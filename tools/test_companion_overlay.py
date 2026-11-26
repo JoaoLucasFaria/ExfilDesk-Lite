@@ -325,6 +325,27 @@ class OverlayTests(TestCase):
         reopened = self.open_window()
         self.assertEqual(reopened.companion_preferences.overlay_options()["gallery_background_opacity"], 30)
 
+    def test_compact_gallery_scrolls_to_objective_without_moving_controls(self):
+        window = self.open_window()
+        window.companion_preferences.save({"display_mode": "overlay", "overlay/panel_height": 30})
+        window.open_companion_mode()
+        overlay = window.overlay_window
+        overlay.tab.click()
+        with patch.object(window.guide_images, "load"):
+            overlay.show_images("Quest", [{"url": "fixture", "description": "Follow the covered walkway. " * 80,
+                                           "objective_id": "Reach the side entrance"}])
+        self.app.processEvents()
+        gallery = overlay.gallery
+        self.assertEqual(overlay.height(), overlay.screen().availableGeometry().height() * 30 // 100)
+        scrollbar = gallery.scroll.verticalScrollBar()
+        self.assertGreater(scrollbar.maximum(), 0)
+        previous_position = gallery.previous_button.mapTo(overlay, QPoint())
+        scrollbar.setValue(scrollbar.maximum())
+        self.app.processEvents()
+        viewport = gallery.scroll.viewport()
+        self.assertTrue(viewport.rect().contains(gallery.objective.mapTo(viewport, gallery.objective.rect().center())))
+        self.assertEqual(gallery.previous_button.mapTo(overlay, QPoint()), previous_position)
+
     def test_cursor_departure_guards_interactions_and_retracts_each_panel(self):
         window = self.open_window()
         window.companion_preferences.save({"display_mode": "overlay"})
