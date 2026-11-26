@@ -8,8 +8,8 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QSettings, Qt
-from PySide6.QtGui import QCursor, QEnterEvent
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, QRect, QSettings, Qt
+from PySide6.QtGui import QCursor, QEnterEvent, QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 from shiboken6 import isValid
@@ -21,6 +21,16 @@ from app.ui.main_window import TarkovWikiLite
 
 TETRIZ = "1" * 24
 INTEL = "2" * 24
+
+
+class SyntheticSearchInput(QObject):
+    """Keep desktop keyboard input out of the QTest-only search fixture."""
+
+    def eventFilter(self, watched, event):
+        if event.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease, QEvent.Type.ShortcutOverride):
+            # QTest's widget-targeted keys have no native scan or virtual key.
+            return bool(event.nativeScanCode() or event.nativeVirtualKey())
+        return False
 
 
 class CompanionItemsStorageTests(TestCase):
@@ -162,11 +172,20 @@ class CompanionItemsUiTests(TestCase):
                 overlay.show_items()
                 search = overlay.items_page.search
                 search.clear()
-                QTest.mousePress(search, Qt.MouseButton.LeftButton)
+                keys = SyntheticSearchInput(search)
+                search.installEventFilter(keys)
                 try:
+                    QTest.mousePress(search, Qt.MouseButton.LeftButton)
+                    if delay == 1000:
+                        # Reproduce a queued native key arriving during focus activation.
+                        self.app.postEvent(search, QKeyEvent(
+                            QEvent.Type.KeyPress, Qt.Key.Key_G, Qt.KeyboardModifier.NoModifier,
+                            0x22, 0x47, 0, "g",
+                        ))
                     self.app.processEvents()
                     if self.app.platformName() == 'windows':
                         self.assertTrue(search.hasFocus())
+                    self.assertEqual(search.text(), "")
                     QTest.keyClicks(search, "Tetriz")
                     self.assertEqual(search.text(), "Tetriz")
                     outside = overlay.geometry().bottomRight() + QPoint(20, 20)
@@ -200,6 +219,8 @@ class CompanionItemsUiTests(TestCase):
                     self.assertFalse(overlay.expand_timer.isActive())
                 finally:
                     QTest.mouseRelease(search, Qt.MouseButton.LeftButton)
+                    search.removeEventFilter(keys)
+                    keys.deleteLater()
 
     def test_escape_navigation_and_panel_button_preserve_item_pins(self):
         self.window.settings.setValue(PREFIX + "display_mode", "overlay")
