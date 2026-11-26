@@ -39,9 +39,10 @@ def _duration(seconds):
 class MyPMCHideoutPage(QWidget):
     levels_changed = Signal(str)
 
-    def __init__(self, progress, catalog, item_names, quest_name=None):
+    def __init__(self, progress, catalog, item_names, quest_name=None, *, progress_transfer=None):
         super().__init__()
         self.progress = progress
+        self.progress_transfer = progress_transfer
         self.catalog = catalog
         self.item_names = item_names
         self.quest_name = quest_name or (lambda quest_id: quest_id)
@@ -100,7 +101,7 @@ class MyPMCHideoutPage(QWidget):
         self.overview_button.clicked.connect(self._clear_selection)
         detail_header.addWidget(self.overview_button)
         pane.addLayout(detail_header)
-        self.initialize_button = QPushButton("Initialize Unbuilt Stations")
+        self.initialize_button = QPushButton("Convert Unrecorded Levels to 0")
         self.initialize_button.clicked.connect(self._initialize_levels)
         pane.addWidget(self.initialize_button)
 
@@ -164,7 +165,7 @@ class MyPMCHideoutPage(QWidget):
             self.planner = HideoutPlanner(records)
         self._show_snapshot_status()
         try:
-            self.levels = self.progress.get_hideout_levels(self.mode)
+            self.levels = self.progress.get_hideout_levels(self.mode, station_ids=self.planner.stations)
         except sqlite3.Error:
             self.levels = {}
             self.message.setText("Could not read station progress.")
@@ -267,21 +268,22 @@ class MyPMCHideoutPage(QWidget):
         self.detail_icon.setVisible(selected)
         self.overview_space.setVisible(not selected)
         self.details.setMaximumHeight(self.details_max_height if selected else 155)
-        self.initialize_button.setVisible(bool(self.grid.cards) and not self.levels
-                                          and bool(self.planner.initial_zero_stations()))
+        self.initialize_button.setVisible(not selected and self.progress_transfer is not None
+                                          and bool(self.grid.cards.keys() - self.levels.keys()))
         if not selected:
             self._show_overview()
             return
 
         plan = self.planner.plan(station_id, self.levels)
         self.detail_title.setText(self.planner.station_name(station_id))
-        current = "Not recorded" if plan.current_level is None else f"Level {plan.current_level}"
+        current = {None: "Confirm level", 0: "Level 0 (Not built)"}.get(
+            plan.current_level, f"Level {plan.current_level}"
+        )
         self.detail_level.setText(f"{current} / Max {plan.maximum_level}")
         self.detail_icon.setPixmap(self._icon(self.grid.cards[station_id].icon_url).pixmap(48, 48))
-        self.level_choice.addItem("Not recorded", None)
         for level in self.planner.allowed_levels(station_id):
-            self.level_choice.addItem(f"Level {level}", level)
-        self.level_choice.setCurrentIndex(max(0, self.level_choice.findData(plan.current_level)))
+            self.level_choice.addItem(f"Level {level}" if level else "Level 0 (Not built)", level)
+        self.level_choice.setCurrentIndex(self.level_choice.findData(plan.current_level))
 
         parts = []
         if plan.level_issue:
@@ -308,10 +310,12 @@ class MyPMCHideoutPage(QWidget):
             return
         levels = [self.levels.get(station_id) for station_id in self.grid.cards]
         self.detail_level.setText(f"{len(levels)} stations")
+        built = sum(level is not None and level > 0 for level in levels)
+        unknown = levels.count(None)
+        pending = f"<br><b>{unknown}</b> awaiting confirmation" if unknown else ""
         self.details.setHtml(
-            f"<p><b>{sum(level is not None for level in levels)}</b> recorded<br>"
-            f"<b>{levels.count(0)}</b> unbuilt<br><b>{levels.count(None)}</b> not recorded</p>"
-            "<p>Select a station to see its next upgrade. Use the card controls to correct a recorded level.</p>"
+            f"<p><b>{built}</b> built<br><b>{levels.count(0)}</b> not built{pending}</p>"
+            "<p>Select a station to see its next upgrade or correct its level.</p>"
         )
 
     def _requirement_inputs(self, upgrades):
@@ -399,50 +403,44 @@ class MyPMCHideoutPage(QWidget):
 
     def _set_recorded_level(self, station_id, level):
         mode = self.mode
-        if station_id not in self.grid.cards or level == self.levels.get(station_id):
+        if (station_id not in self.grid.cards or level == self.levels.get(station_id)
+                or level not in self.planner.allowed_levels(station_id)):
             return
-        if level is not None:
-            if level not in self.planner.allowed_levels(station_id):
-                return
-            tiers = self.planner.stations[station_id]["levels"]
-            blockers = self.planner.recorded_level_blockers(
-                station_id, level, self.levels, self.trader_levels,
-                **self._requirement_inputs(upgrade for upgrade in tiers if upgrade["level"] <= level),
-            )
-            if blockers and not self._confirm(
-                "Confirm current station level",
-                "This level conflicts with recorded prerequisites. Set it to match your progress in the game?",
-                blockers,
-            ):
-                return
+        tiers = self.planner.stations[station_id]["levels"]
+        blockers = self.planner.recorded_level_blockers(
+            station_id, level, self.levels, self.trader_levels,
+            **self._requirement_inputs(upgrade for upgrade in tiers if upgrade["level"] <= level),
+        )
+        if blockers and not self._confirm(
+            "Confirm current station level",
+            "This level conflicts with recorded prerequisites. Set it to match your progress in the game?",
+            blockers,
+        ):
+            return
         if mode == self.mode:
             self._save_level(station_id, level)
 
     def _initialize_levels(self):
         mode = self.mode
-        station_ids = self.planner.initial_zero_stations()
-        if self.levels or not self.grid.cards or not station_ids:
+        station_ids = tuple(self.planner.stations)
+        missing = self.grid.cards.keys() - self.levels.keys()
+        if self.progress_transfer is None or not missing:
             return
-        eligible = set(station_ids)
-        review = ", ".join(sorted(self.planner.station_name(station_id)
-                                  for station_id in self.grid.cards if station_id not in eligible))
-        notes = (f"Review these stations separately: {review}.",) if review else ()
         if not self._confirm(
-            "Initialize unbuilt stations",
-            f"Record level 0 for {len(station_ids)} stations? "
-            "Choose Yes only if those stations are unbuilt in the game.",
-            notes,
+            "Convert unrecorded Hideout levels",
+            f"Record level 0 for {len(missing)} unrecorded stations in this mode?",
+            ("A progress backup will be saved first. Existing levels will be preserved.",),
         ):
             return
-        if (mode != self.mode or not self.grid.cards or station_ids != self.planner.initial_zero_stations()):
+        if mode != self.mode or station_ids != tuple(self.planner.stations):
             return
         try:
-            self.progress.initialize_hideout_levels(mode, station_ids)
-        except (sqlite3.Error, ValueError):
-            self.message.setText("Could not initialize station levels.")
+            self.progress_transfer.convert_hideout_levels(mode, tuple(sorted(missing)))
+        except (OSError, sqlite3.Error, ValueError):
+            self.message.setText("Could not convert station levels. Your progress was not changed.")
             return
         self._reload()
-        self.message.setText("Unbuilt stations initialized.")
+        self.message.setText("Unrecorded levels converted. A progress backup was saved.")
         self.levels_changed.emit(mode)
 
     def _complete_upgrade(self):
@@ -473,7 +471,7 @@ class MyPMCHideoutPage(QWidget):
 
     def _save_level(self, station_id, level):
         if station_id not in self.planner.stations or (
-            level is not None and level not in self.planner.allowed_levels(station_id)
+            level not in self.planner.allowed_levels(station_id)
         ):
             return
         try:

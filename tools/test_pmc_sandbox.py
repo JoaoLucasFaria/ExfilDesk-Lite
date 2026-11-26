@@ -33,7 +33,7 @@ def exercise_sandbox():
     from app.services.progress_manager import ProgressManager, sqlite3
     from app.ui import companion_window, main_window, my_pmc_page
     from app.services.item_hideout_requirements import ItemHideoutRequirements
-    from tools.test_pmc_hideout import ITEM, SECURITY, WORKBENCH, catalog as hideout_fixture
+    from tools.test_pmc_hideout import GENERATOR, ITEM, SECURITY, WORKBENCH, catalog as hideout_fixture
 
     opener = "5d24b81486f77439c92d6ba8"
     gated = "5d25e46e86f77409453bce7c"
@@ -255,18 +255,15 @@ def exercise_sandbox():
                     assert not hideout.complete_button.isEnabled()
                     assert hideout.level_choice.findData(3) == -1
                     workbench_card = hideout.grid.cards[WORKBENCH]
-                    assert workbench_card.level_note.text() == "Not recorded"
-                    workbench_card.plus_button.click()
+                    assert workbench_card.level_note.text() == "Not built"
                     assert workbench_card.level_label.text() == "0 / 2"
+                    assert not workbench_card.minus_button.isEnabled()
                     assert hideout.grid.cards[WORKBENCH] is workbench_card
                     text = hideout.details.toPlainText()
-                    assert "Verify Security" in text and "Gas analyzer" in text
+                    assert "Requires Security level 1" in text and "Gas analyzer" in text
                     assert "Found in Raid" in text and "Required" in text
                     assert window._hideout_item_names({ITEM}) == {ITEM: "Gas analyzer"}
-                    station(SECURITY)
-                    set_level(0)
-                    station(WORKBENCH)
-                    assert "Blocked" in hideout.details.toPlainText()
+                    assert "Blocked" in text
                     assert not hideout.complete_button.isEnabled()
                     station(SECURITY)
                     hideout.complete_button.click()
@@ -294,6 +291,8 @@ def exercise_sandbox():
                     set_level(0)
                     window.mode.setCurrentIndex(window.mode.findData("pve"))
                     assert window.progress.get_hideout_levels("pve") == {}
+                    station(SECURITY)
+                    set_level(1)
                     station(WORKBENCH)
                     set_level(1)
                     window.mode.setCurrentIndex(window.mode.findData("regular"))
@@ -349,6 +348,13 @@ def exercise_sandbox():
                     pmc.sections.setCurrentWidget(needed)
                     QApplication.processEvents()
                     assert "Workbench" not in needed.details.toPlainText()
+                    assert "Generator" in needed.details.toPlainText()
+                    pmc.sections.setCurrentWidget(hideout)
+                    station(GENERATOR)
+                    hideout.complete_button.click()
+                    pmc.sections.setCurrentWidget(needed)
+                    QApplication.processEvents()
+                    assert "Generator" not in needed.details.toPlainText()
                     assert window.progress.get_item_inventory("regular") == {ITEM: ItemInventory(1, 1)}
                     pmc.sections.setCurrentIndex(0)
                     QApplication.processEvents()

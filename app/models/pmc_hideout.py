@@ -56,20 +56,19 @@ class HideoutPlanner:
         return self.stations.get(station_id, {}).get("station_name") or f"Station {station_id}"
 
     def allowed_levels(self, station_id) -> tuple[int, ...]:
-        station = self.stations[station_id]
-        levels = tuple(row["level"] for row in station["levels"])
-        return levels if station.get("minimum_level", 0) == 1 else (0, *levels)
+        levels = self.stations[station_id]["levels"]
+        return (0, *(row["level"] for row in levels))
 
     def initial_zero_stations(self) -> tuple[str, ...]:
-        """Stations eligible for explicit initialization of a blank profile."""
+        """Stations modeled as unbuilt in the legacy audit starting scenario."""
         return tuple(station_id for station_id, station in self.stations.items()
-                     if self.allowed_levels(station_id)[0] == 0 and not station.get("review_initial_level"))
+                     if station.get("minimum_level", 0) == 0 and not station.get("review_initial_level"))
 
     def adjacent_level(self, station_id, current, direction) -> int | None:
         """Return the adjacent published level for a manual card adjustment."""
         choices = self.allowed_levels(station_id)
         if current is None:
-            return choices[0] if direction > 0 else None
+            return None
         if direction > 0:
             return next((level for level in choices if level > current), None)
         return next((level for level in reversed(choices) if level < current), None)

@@ -87,6 +87,28 @@ class ProgressTransferTests(TestCase):
         self.assertEqual(self.target.read(self.target.create_backup())["pmc_profile"], {"pmc/regular/level": 9})
         self.assertEqual(Path(self.target.settings.fileName()).read_bytes(), original_target_ini)
 
+    def test_import_version_one_keeps_unspecified_hideout_levels_unconfirmed(self):
+        self.source.progress.set_hideout_level("regular", "workbench", 1)
+        self.source.export(self.package)
+        envelope = json.loads(self.package.read_bytes())
+        envelope["version"] = 1
+        del envelope["payload"]["legacy_hideout_modes"]
+        envelope["sha256"] = hashlib.sha256(_json_bytes(envelope["payload"])).hexdigest()
+        self.package.write_bytes(_json_bytes(envelope))
+
+        self.target.replace(self.target.read(self.package))
+        station_ids = ("workbench", "generator")
+        self.assertEqual(
+            self.target.progress.get_hideout_levels("regular", station_ids=station_ids), {"workbench": 1},
+        )
+        self.assertEqual(self.target.progress.get_hideout_levels("pve", station_ids=station_ids), {})
+        self.target.reset_mode("regular")
+        self.assertEqual(
+            self.target.progress.get_hideout_levels("regular", station_ids=station_ids),
+            {"workbench": 0, "generator": 0},
+        )
+        self.assertEqual(self.target.progress.get_hideout_levels("pve", station_ids=station_ids), {})
+
     def test_backup_and_restore_include_committed_wal_records(self):
         with closing(self.source.progress._connect()) as writer, closing(self.target.progress._connect()) as target:
             self.assertEqual(writer.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))

@@ -63,7 +63,7 @@ class MyPMCPage(QWidget):
     def __init__(self, progress, cache, global_mode_combo, on_progress_changed=None, *,
                  settings: QSettings, hideout_catalog=None, hideout_item_names=None,
                  needed_item_names=None, item_thumbnails=None, needed_short_names=None,
-                 initialize_profile=True, download_catalogs=None, on_pin_changed=None):
+                 initialize_profile=True, download_catalogs=None, on_pin_changed=None, progress_transfer=None):
         super().__init__()
         self.progress = progress
         self.cache = cache
@@ -74,7 +74,8 @@ class MyPMCPage(QWidget):
         self.settings = settings
         self._profile_settings = PMCProfileSettings(progress, settings)
         self.hideout = MyPMCHideoutPage(
-            progress, hideout_catalog, hideout_item_names or (lambda ids: {}), quest_name=self._display_name,
+            progress, hideout_catalog, hideout_item_names or (lambda ids: {}),
+            quest_name=self._display_name, progress_transfer=progress_transfer,
         )
         self._needed_tasks = []
         self._needed_enriched = {}
@@ -611,17 +612,19 @@ class MyPMCPage(QWidget):
 
     def _build_needed_report(self):
         mode = self._mode()
+        catalog = self.hideout.catalog
+        stations = catalog.stations(mode) if catalog is not None else []
+        planner = HideoutPlanner(stations) if stations else None
         profile = NeededItemsProfile.from_progress(
             self.progress, mode, level=self.level_spin.value(), faction=self.faction_combo.currentText(),
+            station_ids=planner.stations if planner else (),
             trader_levels=self._configured_traders(), story_flags=self._story_flags(),
             tour_stage=self._tour_stage() if self._profile_settings.contains(f"pmc/{mode}/tour_stage") else None,
             level_recorded=self._profile_settings.contains(f"pmc/{mode}/level"),
         )
-        catalog = self.hideout.catalog
-        stations = catalog.stations(mode) if catalog is not None else []
         names = self._needed_item_names()
         report = calculate_needed_items(
-            profile, self._needed_tasks, hideout=HideoutPlanner(stations) if stations else None,
+            profile, self._needed_tasks, hideout=planner,
             item_names=names, enriched_by_id=self._needed_enriched,
             hideout_evidence=catalog.metadata(mode).get("source") if stations else None,
         )

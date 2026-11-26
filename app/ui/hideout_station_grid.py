@@ -91,7 +91,8 @@ class HideoutStationCard(QFrame):
         self._level_state = state
         shown = "\u2014" if level is None else str(level)
         self.level_label.setText(f"{shown} / {maximum}")
-        self.level_note.setText("Not recorded" if level is None else "")
+        notes = {None: "Confirm level", 0: "Not built"}
+        self.level_note.setText(notes.get(level, ""))
         spoken_level = "not recorded" if level is None else str(level)
         self.level_label.setAccessibleName(f"{self._name} level {spoken_level}, maximum {maximum}")
         for button, target, verb in ((self.minus_button, previous, "Lower"), (self.plus_button, following, "Raise")):

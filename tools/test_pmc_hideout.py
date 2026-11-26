@@ -1,23 +1,26 @@
 """Hideout data import, planning, offline reuse, and SQLite persistence."""
 import json
 import os
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from PySide6.QtCore import QBuffer, QIODevice
+from PySide6.QtCore import QBuffer, QIODevice, QSettings
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.models.pmc_hideout import HideoutPlanner
+from app.models.pmc_needed_items import NeededItemsProfile
 from app.models.quest_status import COMPLETED
 from app.services.hideout_station_icons import HideoutStationIcons
 from app.services.item_hideout_requirements import (
     CACHE_VERSION, DEFECTIVE_WALL_ID, ItemHideoutRequirements, index_hideout_items, parse_hideout_requirements,
 )
 from app.services.progress_manager import ProgressManager
+from app.services.progress_transfer import ProgressTransfer
 from app.ui.items_page import ItemsPage
 from app.ui.my_pmc_hideout_page import MyPMCHideoutPage
 
@@ -81,7 +84,7 @@ class HideoutPlannerTests(TestCase):
 
     def test_different_limits_unrecorded_levels_and_downgrade(self):
         self.assertEqual(self.planner.allowed_levels(SECURITY), (0, 1))
-        self.assertEqual(self.planner.allowed_levels(STASH), (1, 2, 3, 4))
+        self.assertEqual(self.planner.allowed_levels(STASH), (0, 1, 2, 3, 4))
         self.assertIsNone(self.planner.plan(WORKBENCH, {}).remaining)
         self.assertIsNone(self.planner.plan(WORKBENCH, {WORKBENCH: 3}).next_upgrade)
         fully_built = self.planner.remaining_upgrades({WORKBENCH: 2})
@@ -242,8 +245,21 @@ class HideoutCompletionControlTests(TestCase):
                 callback({'data': {}} if url.endswith('_en') else catalog(), None)
 
         service = ItemHideoutRequirements(FixtureApi(), self.root)
-        self.page = MyPMCHideoutPage(self.progress, service, lambda item_ids: {})
+        self.transfer = ProgressTransfer(
+            self.progress, QSettings(str(self.root / 'profile.ini'), QSettings.Format.IniFormat),
+            self.root / 'backups',
+        )
+        self.page = MyPMCHideoutPage(
+            self.progress, service, lambda item_ids: {}, progress_transfer=self.transfer,
+        )
         self.addCleanup(self.page.close)
+        self.refresh()
+
+    def open_as_legacy_profile(self):
+        with closing(self.progress._connect()) as connection, connection:
+            connection.execute("DROP TABLE hideout_legacy_mode")
+        self.progress = ProgressManager(self.progress.database_path)
+        self.page.progress = self.transfer.progress = self.progress
         self.refresh()
 
     def refresh(self, ll=2, pmc_level=20):
@@ -269,7 +285,7 @@ class HideoutCompletionControlTests(TestCase):
         with patch.object(QMessageBox, 'question') as dialog:
             self.page._complete_upgrade()
             dialog.assert_not_called()
-        self.assertEqual(self.progress.get_hideout_levels('regular')[GENERATOR], 0)
+        self.assertEqual(self.page.levels[GENERATOR], 0)
 
         self.select(SECURITY)
         self.page.complete_button.click()
@@ -300,6 +316,7 @@ class HideoutCompletionControlTests(TestCase):
         self.assertIn('Quest quest requires complete', self.page.completion_note.text())
 
     def test_verify_completion_can_be_cancelled_or_confirmed(self):
+        self.open_as_legacy_profile()
         self.select(GENERATOR)
         self.set_current(0)
         self.assertTrue(self.page.complete_button.isEnabled())
@@ -316,6 +333,7 @@ class HideoutCompletionControlTests(TestCase):
         self.assertEqual(self.progress.get_hideout_levels('regular')[GENERATOR], 1)
 
     def test_confirmation_does_not_save_an_upgrade_that_became_blocked(self):
+        self.open_as_legacy_profile()
         self.select(GENERATOR)
         self.set_current(0)
 
@@ -349,9 +367,9 @@ class HideoutCompletionControlTests(TestCase):
         self.assertEqual(reopened.get_quest_statuses('regular'), {'quest': COMPLETED})
         with patch.object(QMessageBox, 'question') as dialog:
             self.set_current(0)
-            self.set_current(None)
             dialog.assert_not_called()
-        self.assertEqual(reopened.get_hideout_levels('regular'), {SECURITY: 0})
+        self.assertEqual(self.page.level_choice.findData(None), -1)
+        self.assertEqual(reopened.get_hideout_levels('regular'), {SECURITY: 0, GENERATOR: 0})
 
     def test_known_gates_met_with_untracked_materials_and_max_level(self):
         self.progress.set_hideout_level('regular', SECURITY, 1)
@@ -373,7 +391,9 @@ class HideoutCompletionControlTests(TestCase):
 
     def test_cards_select_by_icon_and_name_and_return_to_the_overview(self):
         self.assertEqual(self.page.detail_title.text(), 'Hideout Overview')
-        self.assertIn('not recorded', self.page.details.toPlainText())
+        self.assertEqual(self.page.detail_level.text(), '5 stations')
+        self.assertIn('0 built', self.page.details.toPlainText())
+        self.assertIn('5 not built', self.page.details.toPlainText())
         self.select(GENERATOR)
         self.assertEqual(self.page.detail_title.text(), 'Generator')
         self.assertTrue(self.page.grid.cards[GENERATOR].property('selected'))
@@ -386,26 +406,31 @@ class HideoutCompletionControlTests(TestCase):
         self.assertEqual(self.page.detail_title.text(), 'Hideout Overview')
         self.assertFalse(security.property('selected'))
 
-    def test_card_buttons_distinguish_unrecorded_and_published_level_limits(self):
+    def test_new_profile_defaults_and_published_level_limits(self):
         security = self.page.grid.cards[SECURITY]
         stash = self.page.grid.cards[STASH]
         wall = self.page.grid.cards[DEFECTIVE_WALL_ID]
-        self.assertEqual(security.level_note.text(), 'Not recorded')
-        self.assertNotIn(SECURITY, self.progress.get_hideout_levels('regular'))
-        self.assertFalse(security.minus_button.isEnabled())
+        self.assertTrue(self.page.initialize_button.isHidden())
+        self.assertEqual(self.progress.get_hideout_levels('regular'), {})
+        for card, maximum in ((security, 1), (stash, 4), (wall, 6)):
+            self.assertEqual(card.level_label.text(), f'0 / {maximum}')
+            self.assertEqual(card.level_note.text(), 'Not built')
+            self.assertFalse(card.minus_button.isEnabled())
+        self.select(WORKBENCH)
+        self.assertIn('Next upgrade: Level 1', self.page.details.toPlainText())
+        self.assertIn('Requires Security level 1', self.page.details.toPlainText())
+        self.assertIn(ITEM, self.page.details.toPlainText())
+
         security.plus_button.click()
-        self.assertEqual(security.level_label.text(), '0 / 1')
+        self.assertEqual(security.level_label.text(), '1 / 1')
         self.assertEqual(security.level_note.text(), '')
-        security.plus_button.click()
         self.assertFalse(security.plus_button.isEnabled())
         security.minus_button.click()
         self.assertEqual(self.progress.get_hideout_levels('regular')[SECURITY], 0)
 
-        self.assertIn('/ 4', stash.level_label.text())
         stash.plus_button.click()
         self.assertEqual(stash.level_label.text(), '1 / 4')
-        self.assertFalse(stash.minus_button.isEnabled())
-        self.assertIn('/ 6', wall.level_label.text())
+        self.assertTrue(stash.minus_button.isEnabled())
         self.select(DEFECTIVE_WALL_ID)
         self.set_current(5)
         wall.plus_button.click()
@@ -415,8 +440,6 @@ class HideoutCompletionControlTests(TestCase):
     def test_manual_card_override_confirms_and_updates_selected_dependency(self):
         generator = self.page.grid.cards[GENERATOR]
         security = self.page.grid.cards[SECURITY]
-        generator.plus_button.click()
-        security.plus_button.click()
         self.select(GENERATOR)
         self.assertFalse(self.page.complete_button.isEnabled())
         with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Cancel) as dialog:
@@ -435,29 +458,49 @@ class HideoutCompletionControlTests(TestCase):
         self.assertFalse(self.page.complete_button.isEnabled())
         self.assertIs(self.page.grid.cards[GENERATOR], generator)
 
-    def test_blank_profile_initialization_reviews_special_stations_and_preserves_existing_rows(self):
-        self.assertFalse(self.page.initialize_button.isHidden())
-        self.assertEqual(self.progress.get_hideout_levels('regular'), {})
+    def test_legacy_conversion_backs_up_and_preserves_recorded_levels(self):
+        self.progress.set_hideout_level('regular', SECURITY, 1)
         self.progress.set_hideout_level('pve', GENERATOR, 1)
+        self.progress.set_quest_status('regular', 'quest', COMPLETED)
+        self.open_as_legacy_profile()
+        self.assertFalse(self.page.initialize_button.isHidden())
+        self.assertEqual(self.page.grid.cards[STASH].level_note.text(), 'Confirm level')
         with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Cancel):
             self.page.initialize_button.click()
-        self.assertEqual(self.progress.get_hideout_levels('regular'), {})
+        with (patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes),
+              patch.object(self.transfer, '_backup', side_effect=OSError)):
+            self.page.initialize_button.click()
+        self.assertEqual(self.progress.get_hideout_levels('regular'), {SECURITY: 1})
+        self.assertEqual(list(self.transfer.backup_directory.glob('*.json')), [])
 
         def confirm_after_a_level_is_recorded(*args):
-            self.assertIn('Stash', args[2])
-            self.assertIn('Defective Wall', args[2])
+            self.assertIn('backup', args[2])
             self.progress.set_hideout_level('regular', GENERATOR, 1)
             return QMessageBox.StandardButton.Yes
 
         with patch.object(QMessageBox, 'question', side_effect=confirm_after_a_level_is_recorded):
             self.page.initialize_button.click()
-        self.assertEqual(self.progress.get_hideout_levels('regular'),
-                         {GENERATOR: 1, SECURITY: 0, WORKBENCH: 0})
-        self.assertEqual(self.progress.get_hideout_levels('pve'), {GENERATOR: 1})
-        self.refresh()
+        backup, = self.transfer.backup_directory.glob('*.json')
+        payload = self.transfer.read(backup)
+        self.assertEqual(set(payload['legacy_hideout_modes']), {'regular', 'pve'})
+        self.assertEqual(len(payload['tables']['hideout_station_progress']), 3)
+        reopened = ProgressManager(self.progress.database_path)
+        expected = {GENERATOR: 1, SECURITY: 1, WORKBENCH: 0, STASH: 0, DEFECTIVE_WALL_ID: 0}
+        self.assertEqual(reopened.get_hideout_levels('regular'), expected)
+        self.assertEqual(reopened.get_hideout_levels('pve'), {GENERATOR: 1})
+        self.assertEqual(reopened.get_quest_statuses('regular'), {'quest': COMPLETED})
+        profile = NeededItemsProfile.from_progress(reopened, 'regular', station_ids=self.page.planner.stations)
+        self.assertEqual(profile.station_levels, expected)
         self.assertTrue(self.page.initialize_button.isHidden())
-        self.assertEqual(self.page.grid.cards[STASH].level_note.text(), 'Not recorded')
-        self.assertEqual(self.page.grid.cards[DEFECTIVE_WALL_ID].level_note.text(), 'Not recorded')
+        self.assertIn('2 built', self.page.details.toPlainText())
+        self.assertIn('3 not built', self.page.details.toPlainText())
+        self.page.show_profile('pve', {}, 20)
+        self.assertFalse(self.page.initialize_button.isHidden())
+
+        self.transfer.replace(payload)
+        self.refresh()
+        self.assertFalse(self.page.initialize_button.isHidden())
+        self.assertEqual(self.progress.get_hideout_levels('regular'), {SECURITY: 1, GENERATOR: 1})
 
     def test_grid_reflows_with_the_splitter_and_keeps_live_cards(self):
         self.page.resize(1150, 510)

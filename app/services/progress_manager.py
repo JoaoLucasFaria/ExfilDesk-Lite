@@ -42,9 +42,18 @@ class ProgressManager:
         with closing(self._connect()) as connection:
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
-                fresh = start_onboarding and connection.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1"
-                ).fetchone() is None
+                tables = {name for (name,) in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )}
+                fresh = start_onboarding and not tables
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS hideout_legacy_mode (
+                        mode TEXT PRIMARY KEY NOT NULL CHECK(mode IN ('regular', 'pve'))
+                    )
+                """)
+                if tables and "hideout_legacy_mode" not in tables:
+                    connection.executemany("INSERT INTO hideout_legacy_mode VALUES (?)",
+                                           ((mode,) for mode in self.VALID_MODES))
                 allowed_statuses = ", ".join(f"'{status}'" for status in STATUS_LABELS)
                 status_column = (
                     f"status TEXT NOT NULL DEFAULT '{NOT_STARTED}' "
@@ -329,15 +338,22 @@ class ProgressManager:
                 result.setdefault(quest_id, {})[objective_id] = int(value)
         return result
 
-    def get_hideout_levels(self, mode: str) -> dict[str, int]:
-        """Read only the reported station levels for this game mode."""
+    def get_hideout_levels(self, mode: str, *, station_ids=()) -> dict[str, int]:
+        """Read saved levels and default known catalog stations in modern profiles to zero."""
         if mode not in self.VALID_MODES:
             raise ValueError("Invalid game mode.")
         with closing(self._connect()) as connection:
-            return dict(connection.execute(
+            connection.execute("BEGIN")
+            levels = dict(connection.execute(
                 "SELECT station_id, level FROM hideout_station_progress WHERE mode = ?",
                 (mode,),
             ))
+            if station_ids and not connection.execute(
+                "SELECT 1 FROM hideout_legacy_mode WHERE mode = ?", (mode,),
+            ).fetchone():
+                for station_id in station_ids:
+                    levels.setdefault(station_id, 0)
+            return levels
 
     def set_hideout_level(self, mode: str, station_id: str, level: int | None) -> None:
         """Save a reported level. The caller validates it against the current catalog."""
@@ -367,11 +383,15 @@ class ProgressManager:
         if any(not isinstance(station_id, str) or not station_id.strip() for station_id in station_ids):
             raise ValueError("Invalid station ID.")
         with closing(self._connect()) as connection, connection:
-            connection.executemany("""
-                INSERT INTO hideout_station_progress (mode, station_id, level)
-                VALUES (?, ?, 0)
-                ON CONFLICT(mode, station_id) DO NOTHING
-            """, ((mode, station_id) for station_id in station_ids))
+            self._insert_missing_hideout_levels(connection, mode, station_ids)
+
+    @staticmethod
+    def _insert_missing_hideout_levels(connection, mode, station_ids):
+        connection.executemany("""
+            INSERT INTO hideout_station_progress (mode, station_id, level)
+            VALUES (?, ?, 0)
+            ON CONFLICT(mode, station_id) DO NOTHING
+        """, ((mode, station_id) for station_id in station_ids))
 
     def get_item_inventory(self, mode: str) -> dict[str, ItemInventory]:
         """Read recorded counts in one mode. Missing rows have unknown quantities."""

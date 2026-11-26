@@ -278,6 +278,7 @@ class TarkovWikiLite(QMainWindow):
             )
         )
 
+        transfer = ProgressTransfer(self.progress, self.settings, paths.backups)
         self.pmc_page = MyPMCPage(
               progress=self.progress,
               cache=self.cache,
@@ -286,6 +287,7 @@ class TarkovWikiLite(QMainWindow):
               on_progress_changed=self._refresh_progress_views,
               on_pin_changed=self._refresh_pin_views,
               hideout_catalog=self.items_page.hideout_requirements,
+              progress_transfer=transfer,
               hideout_item_names=self._hideout_item_names,
               needed_item_names=self._needed_item_names,
               needed_short_names=self._needed_item_short_names,
@@ -295,7 +297,6 @@ class TarkovWikiLite(QMainWindow):
           )
         self.stack.addWidget(self.pmc_page)
         self.mode.currentIndexChanged.connect(self._refresh_home_pmc)
-        transfer = ProgressTransfer(self.progress, self.settings, paths.backups)
         self.settings_page = SettingsPage(
             self.companion_preferences, self.mode, transfer, self._reload_transferred_progress,
             lambda: self._clear_item_cache(item_thumbnails),

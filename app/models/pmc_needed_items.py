@@ -33,12 +33,12 @@ class NeededItemsProfile:
     level_recorded: bool = True
 
     @classmethod
-    def from_progress(cls, progress, mode, **profile_settings):
+    def from_progress(cls, progress, mode, *, station_ids=(), **profile_settings):
         """Read the requested mode from an existing normal or Sandbox progress manager."""
         return cls(mode, **profile_settings,
                    quest_statuses=progress.get_quest_statuses(mode),
                    objective_progress=progress.get_all_quest_objective_progress(mode),
-                   station_levels=progress.get_hideout_levels(mode))
+                   station_levels=progress.get_hideout_levels(mode, station_ids=station_ids))
 
 
 @dataclass(frozen=True)

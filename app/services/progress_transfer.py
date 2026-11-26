@@ -24,7 +24,7 @@ from app.services.progress_manager import ProgressManager
 
 
 FORMAT = "tarkov-wiki-lite-progress"
-VERSION = 1
+VERSION = 2
 MAX_BYTES = 32 * 1024 * 1024
 # Fixed order and primary key length are part of format v1.
 TABLES = {
@@ -160,8 +160,17 @@ def _local_profile_values(profile):
     return values, tuple(adjusted)
 
 
-def _validate_payload(payload):
-    if not isinstance(payload, dict) or set(payload) != {"tables", "pmc_profile"}:
+def _validate_payload(payload, *, version=None):
+    fields = {"tables", "pmc_profile"}
+    if not isinstance(payload, dict):
+        raise TransferError("The progress payload is incomplete.")
+    if version == VERSION or (version is None and "legacy_hideout_modes" in payload):
+        fields.add("legacy_hideout_modes")
+        modes = payload.get("legacy_hideout_modes")
+        if (not isinstance(modes, list) or any(mode not in ProgressManager.VALID_MODES for mode in modes)
+                or len(modes) != len(set(modes))):
+            raise TransferError("Invalid legacy Hideout modes.")
+    if set(payload) != fields:
         raise TransferError("The progress payload is incomplete.")
     tables = payload["tables"]
     if not isinstance(tables, dict) or set(tables) != set(TABLES):
@@ -209,7 +218,8 @@ class ProgressTransfer:
             for table, (columns, key_size) in TABLES.items()
         }
         profile, self.normalized_fields = _local_profile_values(profile_snapshot(connection, self.settings))
-        return {"tables": tables, "pmc_profile": profile}
+        modes = [mode for (mode,) in connection.execute("SELECT mode FROM hideout_legacy_mode ORDER BY mode")]
+        return {"tables": tables, "pmc_profile": profile, "legacy_hideout_modes": modes}
 
     def normalization_notice(self):
         if not self.normalized_fields:
@@ -273,7 +283,8 @@ class ProgressTransfer:
             envelope = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object)
             if not isinstance(envelope, dict) or envelope.get("format") != FORMAT:
                 raise TransferError(f"This file is not an {APP_NAME} progress package.")
-            if type(envelope.get("version")) is not int or envelope["version"] != VERSION:
+            version = envelope.get("version")
+            if type(version) is not int or version not in (1, VERSION):
                 raise TransferError("This progress package version is not supported.")
             if set(envelope) != {"format", "version", "created_at", "sha256", "payload"}:
                 raise TransferError("The progress package metadata is incomplete.")
@@ -284,7 +295,7 @@ class ProgressTransfer:
                 checksum, hashlib.sha256(_json_bytes(payload)).hexdigest(),
             ):
                 raise TransferError("The progress package checksum does not match.")
-            return _validate_payload(payload)
+            return _validate_payload(payload, version=version)
         except TransferError:
             raise
         except (ValueError, TypeError, RecursionError, OverflowError) as error:
@@ -315,9 +326,24 @@ class ProgressTransfer:
                     f"INSERT INTO {table} ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})",
                     payload["tables"][table],
                 )
+            connection.execute("DELETE FROM hideout_legacy_mode")
+            modes = payload.get("legacy_hideout_modes", ProgressManager.VALID_MODES)
+            connection.executemany("INSERT INTO hideout_legacy_mode VALUES (?)", ((mode,) for mode in modes))
             store_profile(connection, payload["pmc_profile"])
             if setup_mode is not None:
                 finish_onboarding(connection, setup_mode)
+        return backup
+
+    def convert_hideout_levels(self, mode, station_ids):
+        """Back up progress before recording missing catalog stations as unbuilt."""
+        if (mode not in ProgressManager.VALID_MODES or not station_ids
+                or any(not isinstance(station_id, str) or not station_id.strip() for station_id in station_ids)):
+            raise TransferError("A game mode and its station catalog are required.")
+        with self._backed_up_transaction() as (connection, before, backup):
+            if mode not in before["legacy_hideout_modes"]:
+                raise TransferError("This Hideout has already been converted.")
+            self.progress._insert_missing_hideout_levels(connection, mode, station_ids)
+            connection.execute("DELETE FROM hideout_legacy_mode WHERE mode = ?", (mode,))
         return backup
 
     def reset_mode(self, mode):
@@ -325,6 +351,7 @@ class ProgressTransfer:
         if mode not in ProgressManager.VALID_MODES:
             raise TransferError("Select PvP or PvE before resetting progress.")
         with self._backed_up_transaction() as (connection, before, backup):
+            connection.execute("DELETE FROM hideout_legacy_mode WHERE mode = ?", (mode,))
             for table in TABLES:
                 if table != "pmc_tracked_goals":
                     connection.execute(f"DELETE FROM {table} WHERE mode = ?", (mode,))
