@@ -1,6 +1,6 @@
 """Search market snapshots and compare gross Flea quotes with trader resale."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -14,6 +14,8 @@ from app.services.item_search_index import search_index
 
 
 PAGE_SIZE = 40
+QUOTE_AGING = timedelta(minutes=30)
+QUOTE_OLD = timedelta(hours=2)
 DASH = "—"
 
 
@@ -23,6 +25,32 @@ def _rub(value):
 
 def _utc(value):
     return value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _quote_age(scan, now):
+    """Describe the age of a source observation in UTC."""
+    try:
+        observed = datetime.fromisoformat(scan)
+        if observed.tzinfo is None:
+            return "Age unknown", ""
+        timestamp = _utc(observed)
+        age = now - observed
+        if age < timedelta(0):
+            return "Age unknown", ""
+    except (TypeError, ValueError, OverflowError):
+        return "Age unknown", ""
+
+    minutes = int(age.total_seconds() // 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        label = f"{hours} h {minutes} min ago" if minutes else f"{hours} h ago"
+    else:
+        label = f"{minutes} min ago" if minutes else "Just now"
+    if age > QUOTE_OLD:
+        return f"{timestamp}\n{label} · Old quote", "color: #f0a47d; font-weight: bold;"
+    if age > QUOTE_AGING:
+        return f"{timestamp}\n{label} · May be stale", "color: #e3c580;"
+    return f"{timestamp}\n{label}", ""
 
 
 def _plain_label(text=""):
@@ -141,6 +169,8 @@ class FleaMarketPage(QWidget):
         split.setSizes([470, 310])
         root.addWidget(split, 1)
 
+        self._quote_timer = QTimer(self, interval=60_000)
+        self._quote_timer.timeout.connect(self._update_quote_age)
         self._search_timer = QTimer(self, singleShot=True, interval=160)
         self._search_timer.timeout.connect(self._filters_changed)
         self.search.textChanged.connect(lambda: self._search_timer.start())
@@ -162,6 +192,11 @@ class FleaMarketPage(QWidget):
         super().showEvent(event)
         self.prices.ensure(self.mode)
         self._render()
+        self._quote_timer.start()
+
+    def hideEvent(self, event):
+        self._quote_timer.stop()
+        super().hideEvent(event)
 
     def set_mode(self, mode):
         if mode != self.mode and mode in ("regular", "pve"):
@@ -293,13 +328,11 @@ class FleaMarketPage(QWidget):
         trader = self._best_trader(item) if item else None
         price = item.get("price")
         slot = gross_per_slot(item)
-        scan = item.get("scan")
         values = {
             "price": _rub(price), "average": _rub(item.get("average")),
             "trader": f"{trader['trader']} · {_rub(trader['price_rub'])}" if trader else DASH,
             "slots": f"{slot:,.0f} ₽/slot" if slot is not None else DASH,
             "difference": _rub(price - trader["price_rub"]) if price is not None and trader else DASH,
-            "scan": _utc(datetime.fromisoformat(scan)) if scan else DASH,
         }
         for key, value in values.items():
             self.values[key].setText(value)
@@ -308,7 +341,16 @@ class FleaMarketPage(QWidget):
             restriction = f"Published item listing level: {item['min_level']}"
         self.eligibility.setText(restriction)
         self.eligibility.setVisible(bool(restriction))
+        self._update_quote_age()
         self._schedule_icons()
+
+    def _update_quote_age(self):
+        item = self._selected()
+        text, style = _quote_age(item.get("scan"), datetime.now(timezone.utc)) if item else (DASH, "")
+        label = self.values["scan"]
+        label.setText(text)
+        if label.styleSheet() != style:
+            label.setStyleSheet(style)
 
     def _schedule_icons(self, *_):
         if self.isVisible() and self._visible_rows:

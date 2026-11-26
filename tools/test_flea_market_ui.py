@@ -1,5 +1,6 @@
 """Flea Market tests through the desktop navigation and shared image cache."""
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -10,6 +11,7 @@ from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from app.services.flea_market_prices import parse_market
+from app.ui.flea_market_page import _quote_age
 from app.ui.main_window import TarkovWikiLite
 from tools.test_flea_market_prices import ITEM, OTHER, TRANSLATIONS, payload
 
@@ -113,6 +115,39 @@ class FleaMarketUiTests(TestCase):
         self.assertEqual(page.offset, 0)
         self.assertEqual(self.refresh.call_count, 1)
 
+    def test_quote_age_uses_mode_scan_and_survives_offline_refresh(self):
+        page = self.page
+        now = datetime.now(timezone.utc)
+        regular = self.snapshot(24000)
+        regular["items"][ITEM]["scan"] = (now - timedelta(minutes=45)).isoformat()
+        pve = self.snapshot(30000)
+        pve["items"][ITEM]["scan"] = (now - timedelta(hours=3)).isoformat()
+        self.catalog._accept("regular", regular, "", True)
+        self.catalog._accept("pve", pve, "", True)
+        self.filter("BLT")
+        label = page.values["scan"]
+        self.assertIn("45 min ago · May be stale", label.text())
+        self.assertNotIn("font-weight", label.styleSheet())
+        self.window.mode.setCurrentIndex(self.window.mode.findData("pve"))
+        self.assertIn("3 h ago · Old quote", label.text())
+        self.assertIn("font-weight: bold", label.styleSheet())
+        page.refresh_button.click()
+        self.catalog._accept("pve", None, "Offline", True)
+        self.assertIn("Old quote", label.text())
+        self.assertIn("cached prices", page.source.text())
+        self.assertEqual(page.values["price"].text(), "30,000 ₽")
+
+        for scan in (None, "invalid"):
+            pve["items"][ITEM]["scan"] = scan
+            self.catalog._accept("pve", pve, "", True)
+            self.assertEqual(label.text(), "Age unknown")
+            self.assertFalse(label.styleSheet())
+        pve["items"][ITEM]["scan"] = (now - timedelta(minutes=5)).isoformat()
+        self.catalog._accept("pve", pve, "", True)
+        self.assertIn("5 min ago", label.text())
+        self.assertFalse(label.styleSheet())
+        self.assertEqual(page._selected_id, ITEM)
+
     def test_missing_quote_thumbnail_and_layout(self):
         page = self.page
         self.filter("fixture other")
@@ -139,3 +174,20 @@ class FleaMarketUiTests(TestCase):
                 self.assertEqual(page.image.pixmap().width(), 32)
                 self.assertEqual(page.image.pixmap().height(), 16)
                 self.assertNotEqual(page.table.item(0, 0).icon().cacheKey(), page._placeholder.cacheKey())
+
+
+class QuoteAgeTests(TestCase):
+    def test_thresholds_and_unusable_timestamps(self):
+        now = datetime(2026, 11, 26, 20, 0, tzinfo=timezone.utc)
+        for delta, status in (
+            (timedelta(seconds=5), "Just now"),
+            (timedelta(minutes=30), "30 min ago"),
+            (timedelta(minutes=30, seconds=1), "May be stale"),
+            (timedelta(hours=2), "May be stale"),
+            (timedelta(hours=2, seconds=1), "Old quote"),
+        ):
+            with self.subTest(delta=delta):
+                text, _ = _quote_age((now - delta).isoformat(), now)
+                self.assertTrue(text.endswith(status), text)
+        for timestamp in (None, "invalid", "2026-11-26T19:00:00", "2026-11-26T20:00:01Z"):
+            self.assertEqual(_quote_age(timestamp, now), ("Age unknown", ""))
