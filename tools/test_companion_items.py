@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QSettings, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QSettings, Qt
 from PySide6.QtGui import QCursor, QEnterEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
@@ -98,7 +98,7 @@ class CompanionItemsUiTests(TestCase):
                 QCoreApplication.sendPostedEvents(widget, QEvent.Type.DeferredDelete)
 
     def _text(self, page):
-        return " ".join(label.text() for label in page.scroll.widget().findChildren(QLabel))
+        return " ".join(label.text() for label in page.results.findChildren(QLabel))
 
     def _search(self, page, query):
         page.search.setText(query)
@@ -121,7 +121,7 @@ class CompanionItemsUiTests(TestCase):
         self.assertIn("85,000 ₽", text)
         self.assertIn("41,000 ₽ · Therapist", text)
         self.assertIn("Old quote", text)
-        pin = page.scroll.widget().findChild(QPushButton)
+        pin = page.results.findChild(QPushButton)
         self.assertEqual(pin.text(), "Pin")
         pin.click()
         self._search(page, "Intelligence folder")
@@ -144,7 +144,7 @@ class CompanionItemsUiTests(TestCase):
         window.mode.setCurrentIndex(window.mode.findData("regular"))
         self._search(page, "")
         self.assertIn("Tetriz", self._text(page))
-        page.scroll.widget().findChild(QPushButton).click()
+        page.results.findChild(QPushButton).click()
         self.assertEqual(self.catalog.pins("regular"), {})
         self.assertNotIn("Tetriz", self._text(page))
         self.assertEqual(window.progress.get_pinned_quests("regular"), [])
@@ -212,7 +212,7 @@ class CompanionItemsUiTests(TestCase):
         self.app.processEvents()
         self.assertTrue(page.search.hasFocus())
         self._search(page, "Tetriz")
-        page.scroll.widget().findChild(QPushButton).click()
+        page.results.findChild(QPushButton).click()
         QTest.keyClick(page.search, Qt.Key.Key_Escape)
         self.assertEqual(overlay.state, "collapsed")
         self.assertFalse(page.search.hasFocus())
@@ -316,9 +316,12 @@ class CompanionItemsUiTests(TestCase):
                     companion.categories.setCurrentIndex(1)
                     self._search(page, query)
                     self.app.processEvents()
-                    self.assertTrue(page.quests_button.isVisible())
-                    self.assertFalse(page.quests_button.geometry().intersects(page.refresh_button.geometry()))
-                    page.quests_button.click()
+                    self.assertTrue(companion.quests_button.isVisible())
+                    header = QRect(companion.quests_button.mapTo(companion, QPoint(0, 0)),
+                                   companion.quests_button.size())
+                    refresh = QRect(page.refresh_button.mapTo(companion, QPoint(0, 0)), page.refresh_button.size())
+                    self.assertFalse(header.intersects(refresh))
+                    companion.quests_button.click()
                     self.assertEqual(companion.categories.currentIndex(), 0)
                     self.assertTrue(companion.isVisible())
                     self.assertTrue(companion.scroll.isVisible())
@@ -326,6 +329,92 @@ class CompanionItemsUiTests(TestCase):
                     if display == "overlay":
                         self.assertEqual(overlay.state, "expanded")
                         self.assertFalse(overlay.search_cursor_timer.isActive())
+
+    def test_navigation_stays_inside_companion_when_results_and_pins_overflow(self):
+        snapshot = self.prices.snapshot("regular")
+        ledx = "3" * 24
+        keys = [f"{number:024x}" for number in range(16, 22)]
+        snapshot["items"][ledx] = {"id": ledx, "name": "LEDX", "shortName": "LEDX"}
+        for item_id in keys:
+            snapshot["items"][item_id] = {"id": item_id, "name": f"Room {item_id[-2:]} marked key"}
+        self.window.settings.setValue(PREFIX + "display_mode", "overlay")
+        self.window.open_companion_mode()
+        overlay = self.window.overlay_window
+        overlay.toggle()
+        overlay.show_items()
+
+        def assert_header(companion):
+            button = companion.quests_button
+            self.assertIs(button.parentWidget(), companion.categories.parentWidget())
+            self.assertFalse(companion.items_page.isAncestorOf(button))
+            self.assertGreaterEqual(button.height(), button.minimumSizeHint().height())
+            for control in (companion.categories, button):
+                local = control.mapTo(companion, QPoint(0, 0))
+                self.assertTrue(companion.rect().contains(QRect(local, control.size())))
+                self.assertEqual(control.visibleRegion().boundingRect(), control.rect())
+            return button
+
+        screen = Mock()
+        screen.name.return_value = "Compact fixture"
+        screen.availableGeometry.return_value = QRect(-800, 0, 800, 280)
+        overlay.options.update(monitor=screen.name(), panel_width=320, panel_height=30)
+        with patch.object(QApplication, "screens", return_value=[screen]):
+            for side in ("left", "right"):
+                with self.subTest(side=side):
+                    overlay.options["position"] = side
+                    screen.availableGeometry.return_value = QRect(-800, 0, 800, 1080)
+                    overlay.reposition()
+                    self.app.processEvents()
+                    screen.availableGeometry.return_value = QRect(-800, 0, 800, 280)
+                    overlay.reposition()
+                    self.app.processEvents()
+                    page = overlay.items_page
+                    self._search(page, "ledx")
+                    self.app.processEvents()
+                    self.assertEqual(len(page._cards), 1)
+                    self._search(page, "marked key")
+                    self.app.processEvents()
+                    self.assertEqual(len(page._cards), 6)
+                    button = assert_header(overlay)
+                    initial = button.mapTo(overlay, QPoint(0, 0))
+                    for item_id in keys:
+                        self.catalog.set_pinned("regular", item_id, snapshot["items"][item_id]["name"], True)
+                    self.app.processEvents()
+                    self.assertEqual(len(page._cards), 12)
+                    bar = page.scroll.verticalScrollBar()
+                    self.assertGreater(bar.maximum(), 0)
+                    bar.setValue(bar.maximum())
+                    self.app.processEvents()
+                    self.assertEqual(page.scroll.horizontalScrollBar().maximum(), 0)
+                    self.assertEqual(assert_header(overlay).mapTo(overlay, QPoint(0, 0)), initial)
+                    button.click()
+                    self.assertEqual(overlay.categories.currentIndex(), 0)
+                    overlay.show_items()
+                    self.assertEqual(page.search.text(), "marked key")
+                    for item_id in keys:
+                        self.catalog.set_pinned("regular", item_id, "", False)
+
+        self.window.settings.setValue(PREFIX + "display_mode", "second_screen")
+        self.window.open_companion_mode()
+        second = self.window.companion_window
+        second.resize(second.minimumSize())
+        second.categories.setCurrentIndex(1)
+        page = second.items_page
+        self._search(page, "marked key")
+        for item_id in keys:
+            self.catalog.set_pinned("regular", item_id, snapshot["items"][item_id]["name"], True)
+        self.app.processEvents()
+        button = assert_header(second)
+        bar = page.scroll.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        bar.setValue(bar.maximum())
+        self.app.processEvents()
+        self.assertIs(assert_header(second), button)
+        button.click()
+        self.assertEqual(second.categories.currentIndex(), 0)
+        second.categories.setCurrentIndex(1)
+        self.assertEqual(page.search.text(), "marked key")
+        self.assertEqual(len(page._cards), 12)
 
     def test_search_auto_hide_uses_saved_settings_and_stops_on_destruction(self):
         self.window.settings.setValue(PREFIX + "display_mode", "overlay")

@@ -161,6 +161,7 @@ class CompanionOverlay(QWidget):
         self.back.clicked.connect(self.show_objectives)
         self.items_page = None
         self.categories = None
+        self.quests_button = None
         if items_catalog is not None:
             self.items_page = CompanionItemsPage(items_catalog)
             self.categories = QTabBar()
@@ -172,12 +173,18 @@ class CompanionOverlay(QWidget):
             self.categories.addTab("Quests")
             self.categories.addTab("Items")
             self.categories.currentChanged.connect(self._category_changed)
-            self.items_page.quests_requested.connect(lambda: self.categories.setCurrentIndex(0))
             header.addWidget(self.categories)
         header.addStretch()
+        if self.items_page is not None:
+            self.quests_button = QPushButton("← Quests")
+            self.quests_button.setAccessibleName("Return to Quests")
+            self.quests_button.clicked.connect(lambda: self.categories.setCurrentIndex(0))
+            self.quests_button.hide()
+            header.addWidget(self.quests_button)
         header.addWidget(self.back)
         panel_layout.addLayout(header)
         self.pages = QStackedWidget()
+        self.pages.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
         panel_layout.addWidget(self.pages, 1)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -486,6 +493,7 @@ class CompanionOverlay(QWidget):
     def _panel_page_changed(self):
         page = self.pages.currentWidget()
         self.categories.setVisible(page in (self.scroll, self.items_page))
+        self.quests_button.setVisible(page is self.items_page)
         if page is not self.items_page:
             self._release_search_focus()
 

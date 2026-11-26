@@ -2,9 +2,9 @@
 
 from datetime import datetime, timezone
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy,
+    QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QPushButton, QScrollArea, QSizePolicy,
     QStyle, QVBoxLayout, QWidget,
 )
 
@@ -20,7 +20,6 @@ def _label(text=""):
 
 
 class CompanionItemsPage(QWidget):
-    quests_requested = Signal()
     def __init__(self, catalog, mode="regular"):
         super().__init__()
         self.catalog = catalog
@@ -37,6 +36,21 @@ class CompanionItemsPage(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(4)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.viewport().setAutoFillBackground(False)
+        root.addWidget(self.scroll, 1)
+
+        content = QWidget()
+        content.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.content_layout = QVBoxLayout(content)
+        self.content_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+        self.content_layout.setContentsMargins(0, 0, 4, 0)
+        self.content_layout.setSpacing(4)
+        self.status = _label()
+        self.content_layout.addWidget(self.status)
         tools = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search item or short name")
@@ -47,20 +61,12 @@ class CompanionItemsPage(QWidget):
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(self._refresh)
         tools.addWidget(self.refresh_button)
-        root.addLayout(tools)
-        heading = QHBoxLayout()
-        self.status = _label()
-        heading.addWidget(self.status, 1)
-        self.quests_button = QPushButton("← Quests")
-        self.quests_button.setAccessibleName("Return to Quests")
-        self.quests_button.clicked.connect(self.quests_requested)
-        heading.addWidget(self.quests_button, alignment=Qt.AlignmentFlag.AlignTop)
-        root.insertLayout(0, heading)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scroll.viewport().setAutoFillBackground(False)
-        root.addWidget(self.scroll, 1)
+        self.content_layout.addLayout(tools)
+        self.results = QWidget()
+        self.content_layout.addWidget(self.results)
+        self.content_layout.addStretch()
+        self.scroll.setWidget(content)
+        content.setAutoFillBackground(False)
 
         self._search_timer = QTimer(self, singleShot=True, interval=120)
         self._search_timer.timeout.connect(self._apply_search)
@@ -133,20 +139,20 @@ class CompanionItemsPage(QWidget):
         self.refresh_button.setEnabled(not loading)
         bar = self.scroll.verticalScrollBar()
         position = bar.value()
-        content = QWidget()
-        content.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(0, 0, 4, 0)
+        results = QWidget()
+        results.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        layout = QVBoxLayout(results)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
         pins = self.catalog.pins(self.mode)
         search = self.search.text().strip()
         self._cards = []
         if search:
             layout.addWidget(QLabel("<b>Search Results</b>"))
-            results = self.catalog.search(self.mode, search)
-            if not results:
+            matches = self.catalog.search(self.mode, search)
+            if not matches:
                 layout.addWidget(_label("Loading item catalog…" if loading and not snapshot else "No matching cached items."))
-            for item in results:
+            for item in matches:
                 layout.addWidget(self._card(item, item["id"] in pins))
         else:
             layout.addWidget(_label("Search for an item to see its prices."))
@@ -155,9 +161,14 @@ class CompanionItemsPage(QWidget):
             layout.addWidget(_label("Pin an item from your search results."))
         for item_id, name in pins.items():
             layout.addWidget(self._card(self.catalog.item_for_pin(self.mode, item_id, name), True))
-        layout.addStretch()
-        self.scroll.setWidget(content)
-        content.setAutoFillBackground(False)
+        old_results = self.results
+        self.content_layout.replaceWidget(old_results, results)
+        old_results.hide()
+        old_results.setParent(None)
+        old_results.deleteLater()
+        self.results = results
+        self.results.show()
+        self.content_layout.activate()
         bar.setValue(position)
         self._update_prices()
         self._schedule_icons()
