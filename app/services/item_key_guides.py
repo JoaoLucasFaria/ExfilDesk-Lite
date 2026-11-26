@@ -13,6 +13,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 GUIDES_DIRECTORY = Path(__file__).resolve().parents[2] / "data" / "key_guides"
+KEY_BASELINE = GUIDES_DIRECTORY.parent / "key_wiki_baseline.json"
+KEY_FIELDS = {
+    "loot_sources": "Where to Find", "fixed_spawns": "Fixed Spawns",
+    "wiki_lock_location": "Lock Location", "behind_lock": "Behind the Lock",
+    "related_quests": "Related Quests", "notes": "Notes",
+}
 _SLUG = re.compile(r"[^a-z0-9]+")
 _ITEM_ID = re.compile(r"^[0-9a-fA-F]{24}$")
 _WIKI_PREFIX = "https://escapefromtarkov.fandom.com/wiki/"
@@ -78,7 +84,7 @@ def _validate(data: object, item_name: str) -> dict | None:
         return None
 
     review = data.get("review_status")
-    if review not in (None, "curated", "draft_auto", "provisional", "unverified"):
+    if review not in (None, "curated", "draft_auto", "provisional", "unverified", "wiki_baseline"):
         return None
     source = data.get("source", "")
     provisional = is_provisional_key_guide(data)
@@ -93,7 +99,7 @@ def _validate(data: object, item_name: str) -> dict | None:
             return None
 
     for field in (
-        "behind_lock", "loot_sources", "fixed_spawns", "notes",
+        *KEY_FIELDS,
         "relevance", "related_quests", "editorial_notes",
     ):
         value = data.get(field, [])
@@ -108,7 +114,60 @@ def _validate(data: object, item_name: str) -> dict | None:
     if not all(isinstance(ref, dict) and _valid_text(ref.get("title"), 160)
                and is_visual_reference_url(ref.get("url")) for ref in references):
         return None
+    images = data.get("images", [])
+    if not isinstance(images, list) or len(images) > 30:
+        return None
+    for image in images:
+        if not isinstance(image, dict):
+            return None
+        url, source = image.get("url"), image.get("source")
+        if not (is_visual_reference_url(url) and is_visual_reference_url(source)):
+            return None
+        if urlsplit(url).hostname != "static.wikia.nocookie.net" or not source.startswith(_WIKI_PREFIX + "File:"):
+            return None
     return data
+
+
+@lru_cache(maxsize=4)
+def _read_baseline(path, modified, size):
+    try:
+        data = json.loads(path.read_bytes())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+class KeyDetailsCatalog:
+    """Resolve the local Wiki baseline over legacy key guides."""
+
+    def __init__(self, baseline=KEY_BASELINE):
+        self.baseline = baseline
+
+    def lookup(self, item):
+        original = get_key_guide(item)
+        if not original:
+            return original
+        item_id = str(original.get("item_id") or slug_for_name(original["item_name"])).lower()
+        guide = original
+        try:
+            stat = self.baseline.stat()
+            edition = _read_baseline(self.baseline, stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            edition = {}
+        row = edition.get(item_id)
+        if isinstance(row, dict):
+            base = dict(original)
+            if is_provisional_key_guide(original):
+                base.pop("notes", None)
+                if row.get("wiki_lock_location"):
+                    for field in ("map", "lock_location", "where_to_use", "unlocks"):
+                        base.pop(field, None)
+            allowed = (*KEY_FIELDS, "images", "source", "wiki_revision", "wiki_timestamp", "wiki_rights")
+            merged = {**base, **{field: row[field] for field in allowed if field in row},
+                      "review_status": "wiki_baseline"}
+            if _validate(merged, original["item_name"]):
+                guide = merged
+        return guide
 
 
 @lru_cache(maxsize=320)

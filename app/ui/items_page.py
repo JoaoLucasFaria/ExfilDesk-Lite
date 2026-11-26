@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.ui.key_details_html import key_details_html
+from app.ui.guide_viewer import GuideDialog
 from app.services.item_browser import ITEM_ID_PATTERN, ItemBrowser
 from app.services.item_spawn_locations import ItemSpawnLocations
 from app.services.item_loot_guides import get_container_guide
@@ -66,12 +67,15 @@ class ItemsPage(QWidget):
         open_quest: Callable[[str, str], None] | None = None,
         parent: QWidget | None = None,
         *, hideout_catalog: ItemHideoutRequirements | None = None, item_thumbnails=None,
+        key_catalog=None, guide_images=None,
     ) -> None:
         super().__init__(parent)
 
         self.api = api
         self.cache = cache
         self.thumbnails = item_thumbnails
+        self.key_catalog = key_catalog
+        self.guide_images = guide_images
         cache_dir = cache.cache_dir
         self.browser = ItemBrowser(
             api,
@@ -447,7 +451,7 @@ class ItemsPage(QWidget):
 
         # Key usage and acquisition notes are curated independently of
         # the game's personal progress, and require no additional network calls.
-        parts.extend(key_details_html(item))
+        parts.extend(key_details_html(item, self.key_catalog, self.guide_images is not None))
 
         # Recorded map markers are opt-in and do not promise guaranteed loot.
         parts.extend(self._where_to_find_html(item))
@@ -1090,7 +1094,22 @@ class ItemsPage(QWidget):
             info.append("Found in Raid")
         return f"<li>{name} — {esc('; '.join(info))}</li>"
 
+    def _key_details_action(self, action: str) -> None:
+        item = self.browser.selected_item
+        if self.key_catalog is None or not isinstance(item, dict):
+            return
+        guide = self.key_catalog.lookup(item)
+        if guide is None:
+            return
+        if action == "gallery" and self.guide_images is not None and guide.get("images"):
+            dialog = GuideDialog(guide["item_name"], guide["images"], self.guide_images, self)
+            dialog.setWindowTitle(f'Key Details — {guide["item_name"]}')
+            dialog.exec()
+
     def _open_link(self, url: QUrl) -> None:
+        if url.scheme() == "key-details":
+            self._key_details_action(url.host())
+            return
         if url.scheme() == "where":
             action = url.host()
             if action in ("view-all", "view-containers", "view-loose"):

@@ -32,6 +32,7 @@ from app.services.item_catalog import ItemCatalog
 from app.models.quest_status import ACTIVE, COMPLETED, STATUS_LABELS
 from app.models.guide_catalog import GuideCatalog
 from app.services.guide_images import GuideImageCache
+from app.services.item_key_guides import KeyDetailsCatalog
 from app.ui.guide_viewer import GuideDialog
 from app.services.item_hideout_requirements import ItemHideoutRequirements
 from app.services.item_thumbnails import ItemThumbnails
@@ -268,6 +269,8 @@ class TarkovWikiLite(QMainWindow):
                 self.api, paths.cache, bundle=bundle, prefer_bundle=self.cache.prefer_bundle,
             ),
             item_thumbnails=item_thumbnails,
+            key_catalog=KeyDetailsCatalog(),
+            guide_images=self.guide_images,
         )
         self.stack.addWidget(self.items_page)
 
