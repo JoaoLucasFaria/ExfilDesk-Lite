@@ -1,13 +1,13 @@
-"""Read-only in-game Companion in an independent, non-activating Qt window."""
+"""Read-only in-game Companion in an independent, Qt window with explicit search activation."""
 
 from math import ceil
 from time import monotonic
 
-from PySide6.QtCore import QEvent, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QRect, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QPainter
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QScrollArea, QSizePolicy,
-    QSlider, QStackedWidget, QVBoxLayout, QWidget,
+    QSlider, QStackedWidget, QTabBar, QVBoxLayout, QWidget,
 )
 
 from app.branding import OVERLAY_TITLE
@@ -15,6 +15,7 @@ from app.models.guide_catalog import lookup_quest_guide
 from app.models.quest import name_of
 from app.services.companion_hotkey import CompanionHotkey
 from app.services.companion_preferences import DEFAULTS, OVERLAY_HEIGHT, RANGES
+from app.ui.companion_items_page import CompanionItemsPage
 from app.ui.quest_completion_button import QuestCompletionButton
 from app.ui.companion_window import pinned_tasks, quest_objectives
 from app.ui.guide_viewer import GuideGallery
@@ -96,7 +97,8 @@ class OverlayTab(QPushButton):
 class CompanionOverlay(QWidget):
     preferences_changed = Signal(dict)
 
-    def __init__(self, progress, cache, image_cache, preferences, *, guide_lookup=None, on_quest_completed=None):
+    def __init__(self, progress, cache, image_cache, preferences, *, guide_lookup=None, on_quest_completed=None,
+                 items_catalog=None):
         flags = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
                  | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
         super().__init__(None, flags)
@@ -126,6 +128,7 @@ class CompanionOverlay(QWidget):
         self._layout_departure = None
         self._preview_key = None
         self.gallery = None
+        self._items_selected = False
         self.hotkey = CompanionHotkey(QApplication.instance(), self.toggle)
         self.expand_timer = QTimer(self, singleShot=True)
         self.expand_timer.timeout.connect(self._expand_on_hover)
@@ -154,6 +157,20 @@ class CompanionOverlay(QWidget):
         header = QHBoxLayout()
         self.back = QPushButton("Objectives")
         self.back.clicked.connect(self.show_objectives)
+        self.items_page = None
+        self.categories = None
+        if items_catalog is not None:
+            self.items_page = CompanionItemsPage(items_catalog)
+            self.categories = QTabBar()
+            self.categories.setExpanding(False)
+            self.categories.setStyleSheet(
+                "QTabBar::tab { color: #e6ecef; padding: 4px 10px; background: #26343a; }"
+                "QTabBar::tab:selected { background: #405b47; }"
+            )
+            self.categories.addTab("Quests")
+            self.categories.addTab("Items")
+            self.categories.currentChanged.connect(self._category_changed)
+            header.addWidget(self.categories)
         header.addStretch()
         header.addWidget(self.back)
         panel_layout.addLayout(header)
@@ -164,6 +181,9 @@ class CompanionOverlay(QWidget):
         self.scroll.viewport().setAutoFillBackground(False)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.pages.addWidget(self.scroll)
+        if self.items_page is not None:
+            self.pages.addWidget(self.items_page)
+            self.pages.currentChanged.connect(self._panel_page_changed)
         self._create_quick_settings()
         divider = QFrame()
         divider.setFixedHeight(1)
@@ -188,6 +208,8 @@ class CompanionOverlay(QWidget):
 
     def open_overlay(self, mode, options, preferred_screen):
         self.mode, self.options = mode, options
+        if self.items_page is not None:
+            self.items_page.set_mode(mode)
         self.expanded_quests.clear()
         self.preferred_screen = preferred_screen.name() if preferred_screen is not None else None
         self.collapse()
@@ -333,10 +355,12 @@ class CompanionOverlay(QWidget):
     def set_mode(self, mode):
         if self.mode != mode:
             self.mode = mode
+            if self.items_page is not None:
+                self.items_page.set_mode(mode)
             self.expanded_quests.clear()
             if self.state != "collapsed":
                 self._cancel_auto_hide()
-                self.show_objectives()
+                self._show_category()
                 self._schedule_auto_hide()
 
     @staticmethod
@@ -420,12 +444,60 @@ class CompanionOverlay(QWidget):
 
     def show_objectives(self):
         self._discard_gallery()
+        self._items_selected = False
         self.state = "expanded"
         self.back.hide()
+        if self.categories is not None:
+            with QSignalBlocker(self.categories):
+                self.categories.setCurrentIndex(0)
         self.pages.setCurrentWidget(self.scroll)
         self.panel.show()
         self.reposition()
         self.refresh()
+
+    def _category_changed(self, index):
+        if index == 1:
+            self.show_items()
+        else:
+            self.show_objectives()
+
+    def _show_category(self):
+        if self._items_selected:
+            self.show_items()
+        else:
+            self.show_objectives()
+
+    def show_items(self):
+        if self.items_page is None:
+            return
+        self._discard_gallery()
+        self._items_selected = True
+        self.state = "expanded"
+        self.back.hide()
+        with QSignalBlocker(self.categories):
+            self.categories.setCurrentIndex(1)
+        self.pages.setCurrentWidget(self.items_page)
+        self.panel.show()
+        self.reposition()
+
+    def _panel_page_changed(self):
+        page = self.pages.currentWidget()
+        self.categories.setVisible(page in (self.scroll, self.items_page))
+        if page is not self.items_page:
+            self._release_search_focus()
+
+    def _release_search_focus(self, *, return_focus=True):
+        handle = self.windowHandle()
+        no_focus = Qt.WindowType.WindowDoesNotAcceptFocus
+        if self.items_page is None or handle is None or handle.flags() & no_focus:
+            return
+        self.items_page.search.clearFocus()
+        handle.setFlag(no_focus, True)
+        if return_focus and self.isVisible() and self.isActiveWindow():
+            # Setting the native flag prevents future activation but does not
+            # deactivate an already focused window on Windows.
+            self.hide()
+            self.show()
 
     def show_images(self, name, images):
         self.hover_open = False
@@ -440,7 +512,7 @@ class CompanionOverlay(QWidget):
         self.pages.setCurrentWidget(self.gallery)
         self.back.show()
 
-    def collapse(self):
+    def collapse(self, *, return_focus=True):
         self.expand_timer.stop()
         self._cancel_auto_hide()
         self._discard_gallery()
@@ -450,13 +522,14 @@ class CompanionOverlay(QWidget):
         self._layout_departure = None
         self.panel.hide()
         self.reposition()
+        self._release_search_focus(return_focus=return_focus)
 
     def toggle(self):
         if self.tab.dragging:
             return
         if self.state == "collapsed":
             self.expand_timer.stop()
-            self.show_objectives()
+            self._show_category()
         elif self.hover_open:
             self.hover_open = False
             self._cancel_auto_hide()
@@ -478,7 +551,7 @@ class CompanionOverlay(QWidget):
     def _expand_on_hover(self):
         if self.isVisible() and self.state == "collapsed" and self.tab.origin is None:
             self.hover_open = True
-            self.show_objectives()
+            self._show_category()
 
     def _owns_widget(self, widget):
         while isinstance(widget, QWidget):
@@ -493,6 +566,17 @@ class CompanionOverlay(QWidget):
         kind = event.type()
         mouse_press = (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick)
         mouse_end = (QEvent.Type.MouseButtonRelease, QEvent.Type.UngrabMouse)
+        search = self.items_page.search if self.items_page is not None else None
+        if watched is search and self.pages.currentWidget() is self.items_page:
+            if kind in mouse_press:
+                handle = self.windowHandle()
+                if handle is not None:
+                    handle.setFlag(Qt.WindowType.WindowDoesNotAcceptFocus, False)
+                    handle.requestActivate()
+                search.setFocus(Qt.FocusReason.MouseFocusReason)
+            elif kind == QEvent.Type.KeyPress and search.hasFocus():
+                self._cancel_auto_hide()
+                self._schedule_auto_hide()
         if self._owns_widget(watched):
             if kind in mouse_press:
                 self._mouse_engaged = True
@@ -552,5 +636,5 @@ class CompanionOverlay(QWidget):
     def closeEvent(self, event):
         QApplication.instance().removeEventFilter(self)
         self.hotkey.close()
-        self.collapse()
+        self.collapse(return_focus=False)
         super().closeEvent(event)

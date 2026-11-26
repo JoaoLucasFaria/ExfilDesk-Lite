@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QStackedWidget,
+    QTabBar,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -27,6 +29,7 @@ from app.services.progress_manager import ProgressManager
 from PySide6.QtCore import QSettings, QByteArray
 from app.models.guide_catalog import lookup_quest_guide
 from app.services.guide_images import GuideImageCache
+from app.ui.companion_items_page import CompanionItemsPage
 from app.ui.quest_completion_button import QuestCompletionButton
 from app.ui.guide_viewer import GuideDialog, ZoomView
 
@@ -196,6 +199,7 @@ class CompanionWindow(QWidget):
         image_cache: GuideImageCache | None = None,
         guide_lookup=None,
         on_quest_completed=None,
+        items_catalog=None,
     ) -> None:
         super().__init__()
 
@@ -261,7 +265,22 @@ class CompanionWindow(QWidget):
         # Scrollable quest list
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        root.addWidget(self.scroll, 1)
+        self.items_page = None
+        if items_catalog is None:
+            root.addWidget(self.scroll, 1)
+        else:
+            self.items_page = CompanionItemsPage(items_catalog, mode)
+            self.categories = QTabBar()
+            self.categories.addTab("Quests")
+            self.categories.addTab("Items")
+            self.categories.setExpanding(False)
+            pages = QStackedWidget()
+            pages.addWidget(self.scroll)
+            pages.addWidget(self.items_page)
+            self.categories.currentChanged.connect(pages.setCurrentIndex)
+            self.categories.currentChanged.connect(lambda index: refresh_button.setVisible(index == 0))
+            root.addWidget(self.categories)
+            root.addWidget(pages, 1)
 
         footer = QLabel(
             "Manual tracking only - no game integration"
@@ -317,6 +336,8 @@ class CompanionWindow(QWidget):
             raise ValueError("Invalid game mode.")
 
         self.mode = mode
+        if self.items_page is not None:
+            self.items_page.set_mode(mode)
         self.refresh()
 
     def refresh(self) -> None:

@@ -1,14 +1,21 @@
 """Search and personal pin persistence through the shared Companion catalog."""
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import time
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QSettings, Qt
+from PySide6.QtGui import QCursor
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from app.services.companion_items import CompanionItems, RESULT_LIMIT
+from app.services.companion_preferences import PREFIX
+from app.ui.main_window import TarkovWikiLite
 
 
 TETRIZ = "1" * 24
@@ -53,3 +60,134 @@ class CompanionItemsStorageTests(TestCase):
             reopened.set_pinned("regular", TETRIZ, tetriz["name"], False)
             self.assertEqual(open_catalog().pins("regular"), {})
             self.assertEqual(open_catalog().pins("pve"), {INTEL: intel["name"]})
+
+class CompanionItemsUiTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch("app.ui.main_window.seed_catalogs"))
+        self.api = self.enterContext(patch("app.services.tarkov_api.TarkovApi.get_json"))
+        self.window = TarkovWikiLite(sandbox_root=self.root)
+        self.addCleanup(self._close)
+        self.catalog = self.window.companion_items
+        self.prices = self.catalog.prices
+        self.ensure = self.enterContext(patch.object(self.prices, "ensure"))
+        self.enterContext(patch.object(self.catalog.thumbnails, "_download", side_effect=lambda _, done: done(None)))
+        now = datetime.now(timezone.utc)
+        for mode, price in (("regular", 85000), ("pve", 105000)):
+            self.prices._accept(mode, {"downloaded": int(time.time()), "items": {
+                TETRIZ: {"id": TETRIZ, "name": "Tetriz portable game", "shortName": "Tetriz",
+                         "price": price, "scan": (now - timedelta(hours=3)).isoformat(),
+                         "trader": {"trader": "Therapist", "price_rub": 41000}},
+                INTEL: {"id": INTEL, "name": "Intelligence folder", "shortName": "Intel", "price": None},
+            }}, "", True)
+
+    def _close(self):
+        widgets = [getattr(self.window, name, None) for name in ("overlay_window", "companion_window")]
+        self.window.close()
+        for widget in widgets:
+            if widget is not None:
+                widget.close()
+        for widget in [*widgets, self.window]:
+            if widget is not None:
+                widget.deleteLater()
+                QCoreApplication.sendPostedEvents(widget, QEvent.Type.DeferredDelete)
+
+    def _text(self, page):
+        return " ".join(label.text() for label in page.scroll.widget().findChildren(QLabel))
+
+    def _search(self, page, query):
+        page.search.setText(query)
+        page._search_timer.stop()
+        page._render()
+
+    def test_second_screen_comparison_flow_and_offline_mode_isolation(self):
+        window = self.window
+        window.open_companion_mode()
+        second = window.companion_window
+        second.categories.setCurrentIndex(1)
+        page = second.items_page
+        self.app.processEvents()
+        self.assertEqual(len(page._cards), 0)
+        self.assertIs(page.catalog.prices, window.flea_page.prices)
+        self.ensure.assert_called_once_with("regular")
+        self._search(page, "tet")
+        text = self._text(page)
+        self.assertIn("Tetriz", text)
+        self.assertIn("85,000 ₽", text)
+        self.assertIn("41,000 ₽ · Therapist", text)
+        self.assertIn("Old quote", text)
+        pin = page.scroll.widget().findChild(QPushButton)
+        self.assertEqual(pin.text(), "Pin")
+        pin.click()
+        self._search(page, "Intelligence folder")
+        text = self._text(page)
+        self.assertIn("Intelligence folder", text)
+        self.assertIn("Flea: —", text)
+        self.assertLess(text.index("Intelligence folder"), text.index("Pinned Items"))
+        self.assertIn("Tetriz", text.split("Pinned Items", 1)[1])
+        self.ensure.assert_called_once_with("regular")
+        self.prices._accept("regular", None, "Offline", True)
+        self.assertIn("Offline", page.status.text())
+        self.assertIn("85,000 ₽", self._text(page))
+        page.refresh_button.click()
+        self.ensure.assert_called_with("regular", force=True)
+
+        window.mode.setCurrentIndex(window.mode.findData("pve"))
+        self._search(page, "Tetriz")
+        self.assertIn("105,000 ₽", self._text(page))
+        self.assertEqual(self.catalog.pins("pve"), {})
+        window.mode.setCurrentIndex(window.mode.findData("regular"))
+        self._search(page, "")
+        self.assertIn("Tetriz", self._text(page))
+        page.scroll.widget().findChild(QPushButton).click()
+        self.assertEqual(self.catalog.pins("regular"), {})
+        self.assertNotIn("Tetriz", self._text(page))
+        self.assertEqual(window.progress.get_pinned_quests("regular"), [])
+        for surface in (window.items_page, window.flea_page):
+            self.assertFalse(any(button.text() in ("Pin", "Unpin") for button in surface.findChildren(QPushButton)))
+
+    def test_overlay_search_focus_and_existing_auto_hide(self):
+        window = self.window
+        window.settings.setValue(PREFIX + "display_mode", "overlay")
+        window.settings.setValue(PREFIX + "overlay/panel_width", 320)
+        window.open_companion_mode()
+        overlay = window.overlay_window
+        overlay.toggle()
+        overlay.categories.setCurrentIndex(1)
+        page = overlay.items_page
+        self.app.processEvents()
+        self.assertIs(overlay.pages.currentWidget(), page)
+        self.assertEqual(page.scroll.horizontalScrollBar().maximum(), 0)
+        QTest.mouseClick(page.search, Qt.MouseButton.LeftButton)
+        self.app.processEvents()
+        self.assertFalse(bool(overlay.windowHandle().flags() & Qt.WindowType.WindowDoesNotAcceptFocus))
+        self.assertTrue(page.search.hasFocus())
+        QTest.keyClicks(page.search, "Tetriz")
+        self.assertEqual(page.search.text(), "Tetriz")
+        overlay._cancel_auto_hide()
+        outside = overlay.geometry().bottomRight() + QPoint(20, 20)
+        with patch.object(QCursor, "pos", return_value=outside), patch(
+            "app.ui.companion_overlay.monotonic", return_value=100,
+        ) as clock:
+            overlay.leaveEvent(QEvent(QEvent.Type.Leave))
+            deadline = overlay._hide_at
+            self.assertIsNotNone(deadline)
+            clock.return_value += 0.2
+            QTest.keyClick(page.search, Qt.Key.Key_Backspace)
+            self.assertGreater(overlay._hide_at, deadline)
+            self.assertEqual(overlay.state, "expanded")
+            clock.return_value = overlay._hide_at + 0.1
+            overlay._collapse_on_leave()
+        self.assertEqual(overlay.state, "collapsed")
+        self.app.processEvents()
+        self.assertFalse(overlay.isActiveWindow())
+        self.assertTrue(bool(overlay.windowHandle().flags() & Qt.WindowType.WindowDoesNotAcceptFocus))
+        overlay.toggle()
+        self.assertIs(overlay.pages.currentWidget(), page)
+        overlay.toggle()
+        self.assertEqual(overlay.state, "collapsed")
+        self.assertEqual(self.ensure.call_count, 2)

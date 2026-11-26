@@ -1,6 +1,6 @@
 """Search market snapshots and compare gross Flea quotes with trader resale."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -9,49 +9,14 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from app.services.companion_items import best_trader_resale
 from app.services.flea_market_prices import TTL, gross_per_slot
 from app.services.item_search_index import search_index
+from app.ui.market_labels import DASH, _quote_age, _rub, _utc
 from app.ui.pmc_item_usage_panel import PmcItemUsagePanel
 
 
 PAGE_SIZE = 40
-QUOTE_AGING = timedelta(minutes=30)
-QUOTE_OLD = timedelta(hours=2)
-DASH = "—"
-
-
-def _rub(value):
-    return f"{value:,.0f} ₽" if value is not None else DASH
-
-
-def _utc(value):
-    return value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-
-
-def _quote_age(scan, now):
-    """Describe the age of a source observation in UTC."""
-    try:
-        observed = datetime.fromisoformat(scan)
-        if observed.tzinfo is None:
-            return "Age unknown", ""
-        timestamp = _utc(observed)
-        age = now - observed
-        if age < timedelta(0):
-            return "Age unknown", ""
-    except (TypeError, ValueError, OverflowError):
-        return "Age unknown", ""
-
-    minutes = int(age.total_seconds() // 60)
-    hours, minutes = divmod(minutes, 60)
-    if hours:
-        label = f"{hours} h {minutes} min ago" if minutes else f"{hours} h ago"
-    else:
-        label = f"{minutes} min ago" if minutes else "Just now"
-    if age > QUOTE_OLD:
-        return f"{timestamp}\n{label} · Old quote", "color: #f0a47d; font-weight: bold;"
-    if age > QUOTE_AGING:
-        return f"{timestamp}\n{label} · May be stale", "color: #e3c580;"
-    return f"{timestamp}\n{label}", ""
 
 
 def _plain_label(text=""):
@@ -222,10 +187,7 @@ class FleaMarketPage(QWidget):
         return list(index.items) if index is not None else []
 
     def _best_trader(self, item):
-        if "trader" in item:
-            return item["trader"]
-        offers = self.items.trader_prices.offers_for(self.mode, item["id"])
-        return offers[0] if offers else None
+        return best_trader_resale(item, self.items.trader_prices, self.mode)
 
     def _name(self, item):
         return self.item_catalog.names.get(item["id"]) or item["name"]

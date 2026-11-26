@@ -35,6 +35,7 @@ from app.services.guide_images import GuideImageCache
 from app.services.item_key_guides import KeyDetailsCatalog
 from app.ui.guide_viewer import GuideDialog
 from app.services.item_hideout_requirements import ItemHideoutRequirements
+from app.services.companion_items import CompanionItems
 from app.services.flea_market_prices import FleaMarketPrices
 from app.services.item_thumbnails import ItemThumbnails
 from app.ui.flea_market_page import FleaMarketPage
@@ -280,6 +281,10 @@ class TarkovWikiLite(QMainWindow):
             FleaMarketPrices(paths.cache, self), self.items_page, self.item_catalog,
             item_thumbnails, self.mode.currentData(),
         )
+        self.companion_items = CompanionItems(
+            self.settings, self.flea_page.prices, self.items_page.trader_prices,
+            self.items_page.browser.index, self.item_catalog, item_thumbnails, self,
+        )
         self.flea_page.item_requested.connect(self.open_item_in_items)
         self.mode.currentIndexChanged.connect(lambda: self.flea_page.set_mode(self.mode.currentData()))
         self.stack.addWidget(self.flea_page)
@@ -449,6 +454,7 @@ class TarkovWikiLite(QMainWindow):
                     self.progress, self.cache, self.guide_images, self.companion_preferences,
                     guide_lookup=self.guide_catalog.lookup,
                     on_quest_completed=self._refresh_progress_views,
+                    items_catalog=self.companion_items,
                 )
                 if self.is_sandbox:
                     self.overlay_window.setWindowTitle(f"{OVERLAY_TITLE} [SANDBOX]")
@@ -470,6 +476,7 @@ class TarkovWikiLite(QMainWindow):
                 settings=self.settings, image_cache=self.guide_images,
                 guide_lookup=self.guide_catalog.lookup,
                 on_quest_completed=self._refresh_progress_views,
+                items_catalog=self.companion_items,
             )
             self.companion_window.objective_progress_changed.connect(self.pmc_page.invalidate_needed_items)
             if self.is_sandbox:
