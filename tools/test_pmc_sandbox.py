@@ -140,13 +140,15 @@ def exercise_sandbox():
 
                     def mark(qid, status):
                         pmc._focus_quest(qid)
+                        tab = pmc.tabs.currentWidget()
                         button = pmc.status_buttons[status]
                         assert button.isEnabled()
                         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
                             button.click()
                         assert window.progress.get_state("regular", qid)["status"] == status
                         assert button.isHidden()
-                        assert pmc.tabs.currentWidget() is pmc._tables[pmc._lane(pmc.evaluations[qid])]
+                        assert pmc.tabs.currentWidget() is tab
+                        assert pmc._selected_quest_id is None
 
                     pmc._focus_quest(gated)
                     pmc.force_available_button.click()
@@ -161,6 +163,7 @@ def exercise_sandbox():
                     assert window.progress.get_quest_statuses("regular") == {}
                     mark(gated, ACTIVE)
                     assert pmc._lane(pmc.evaluations[gated]) == "Active"
+                    pmc._focus_quest(gated)
                     assert "differs" in pmc.quest_status_summary.text()
                     reopened = ProgressManager(root / "data" / "progress.db")
                     assert reopened.get_state("regular", gated)["status"] == ACTIVE
@@ -171,6 +174,7 @@ def exercise_sandbox():
                     window.open_page("my_pmc")
                     mark(gated, NOT_STARTED)
                     assert pmc._lane(pmc.evaluations[gated]) == "Available"
+                    pmc._focus_quest(gated)
                     pmc.force_unavailable_button.click()
                     assert pmc._lane(pmc.evaluations[gated]) == "Upcoming"
                     pmc.clear_override_button.click()

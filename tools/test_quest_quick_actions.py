@@ -10,7 +10,7 @@ from PySide6.QtGui import QCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
-from app.models.quest_status import ACTIVE, COMPLETED, NOT_STARTED
+from app.models.quest_status import ACTIVE, COMPLETED, FAILED, NOT_STARTED
 from app.ui.main_window import TarkovWikiLite
 from app.ui.quest_completion_button import QuestCompletionButton
 
@@ -88,6 +88,7 @@ class QuestQuickActionTests(TestCase):
 
     def test_tasks_pin_unpin_updates_home_quests_and_open_companion(self):
         self.window.open_companion_mode()
+        tab = self.pmc.tabs.currentWidget()
         self.pmc.search.setText("First")
         self.pmc.task_pin_button.click()
         self.assertIn(FIRST, self.window.home_card_panels)
@@ -97,6 +98,8 @@ class QuestQuickActionTests(TestCase):
         self.assertNotIn(FIRST, self.window.home_card_panels)
         self.assertFalse(self.window.pin_button.isChecked())
         self.assertIn("No pinned quests", self.companion_text())
+        self.assertIs(self.pmc.tabs.currentWidget(), tab)
+        self.assertEqual(self.pmc._selected_quest_id, FIRST)
         self.assertEqual(self.pmc.search.text(), "First")
         self.assertEqual(self.window.progress.get_objective_progress("regular", FIRST, OBJECTIVE), 2)
 
@@ -303,13 +306,77 @@ class QuestQuickActionTests(TestCase):
 
     def test_mypmc_status_updates_both_active_lists(self):
         self.pmc.task_pin_button.click()
-        companion = self.open_display("window")
-        self.pmc.status_buttons[COMPLETED].click()
-        self.assertNotIn(FIRST, self.window.home_card_panels)
-        self.assertIsNone(self.completion_button(companion))
-        self.pmc.status_buttons[NOT_STARTED].click()
-        self.assertIn(FIRST, self.window.home_card_panels)
-        self.assertIsNotNone(self.completion_button(companion))
+        progress = self.window.progress
+        for display in ("window", "overlay"):
+            with self.subTest(display=display):
+                companion = self.open_display(display)
+                self.pmc._focus_quest(FIRST)
+                self.pmc.status_buttons[COMPLETED].click()
+                self.assertIs(self.pmc.tabs.currentWidget(), self.pmc._tables["Active"])
+                self.assertIsNone(self.pmc._selected_quest_id)
+                self.assertNotIn(FIRST, self.window.home_card_panels)
+                self.assertIsNone(self.completion_button(companion))
+                self.assertEqual(self.window.completed_button.text(), "Mark Incomplete")
+                self.assertTrue(progress.get_state("regular", FIRST)["pinned"])
+                self.assertEqual(progress.get_state("pve", FIRST)["status"], NOT_STARTED)
+                self.pmc._focus_quest(FIRST)
+                self.pmc.status_buttons[NOT_STARTED].click()
+                self.assertIs(self.pmc.tabs.currentWidget(), self.pmc._tables["Completed"])
+                self.assertEqual(self.pmc._tables["Completed"].rowCount(), 0)
+                self.assertIsNone(self.pmc._selected_quest_id)
+                self.assertIn(FIRST, self.window.home_card_panels)
+                self.assertIsNotNone(self.completion_button(companion))
+                progress.set_quest_status("regular", FIRST, ACTIVE)
+                self.pmc.refresh()
+        self.assertEqual(progress.get_objective_progress("regular", FIRST, OBJECTIVE), 2)
+
+    def test_tasks_status_changes_keep_available_filters_and_clear_selection(self):
+        self.pmc.sections.setCurrentIndex(1)
+        self.window.show()
+        progress = self.window.progress
+        progress.set_quest_status("regular", FIRST, NOT_STARTED)
+        tasks = self.window.cache.load_tasks("regular")
+        tasks.extend({"id": f"{index:024x}", "name": f"Extra Quest {index}", "minPlayerLevel": 1}
+                     for index in range(40, 90))
+        tasks.append({"id": "nonmatching", "name": "Hidden by search", "minPlayerLevel": 1})
+        tasks.append({"id": "different-trader", "name": "Filtered Quest", "minPlayerLevel": 1, "trader": "Prapor"})
+        self.window.cache.save_tasks("regular", tasks)
+        self.pmc._visible_ids.update(task["id"] for task in tasks)
+        self.pmc.refresh()
+        self.pmc.search.setText("Quest")
+        self.pmc.trader_filter.setCurrentIndex(self.pmc.trader_filter.findData("__other__"))
+        self.pmc.show_other_faction.setChecked(True)
+        self.pmc.sort_combo.setCurrentIndex(self.pmc.sort_combo.findData("level"))
+        table = self.pmc._tables["Available"]
+        self.pmc.tabs.setCurrentWidget(table)
+        self.app.processEvents()
+        for after, destination in ((COMPLETED, "Completed"), (FAILED, "Failed"), (ACTIVE, "Active")):
+            with self.subTest(status=after):
+                progress.set_quest_status("regular", FIRST, NOT_STARTED)
+                self.pmc.refresh()
+                self.pmc._focus_quest(FIRST)
+                self.assertIs(self.pmc.tabs.currentWidget(), table)
+                original_rows = table.rowCount()
+                self.assertEqual(original_rows, 52)
+                scrollbar = table.verticalScrollBar()
+                self.assertGreater(scrollbar.maximum(), 5)
+                scrollbar.setValue(5)
+                button = self.pmc.status_buttons[after]
+                button.click()
+                self.assertIs(self.pmc.tabs.currentWidget(), table)
+                self.assertEqual(table.rowCount(), original_rows - 1)
+                self.assertEqual(self.pmc._tables[destination].item(0, 0).text(), "First Quest")
+                self.assertIsNone(self.pmc._selected_quest_id)
+                self.assertFalse(table.selectedItems())
+                self.assertIn("Select a quest", self.pmc.details.toPlainText())
+                self.assertFalse(button.isEnabled())
+                button.click()
+                self.assertEqual(progress.get_quest_statuses("regular"), {FIRST: after})
+                self.assertEqual(scrollbar.value(), 5)
+        self.assertEqual(self.pmc.search.text(), "Quest")
+        self.assertEqual(self.pmc.trader_filter.currentData(), "__other__")
+        self.assertTrue(self.pmc.show_other_faction.isChecked())
+        self.assertEqual(self.pmc.sort_combo.currentData(), "level")
 
     def test_stale_completion_rejects_unpinned_and_already_completed_rows(self):
         progress = self.window.progress

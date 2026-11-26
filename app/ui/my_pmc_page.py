@@ -1187,8 +1187,10 @@ class MyPMCPage(QWidget):
     def _render_rows(self, *_):
         query = self.search.text().strip().casefold()
         selected_id = self._selected_quest_id
-        selection = None
+        current_table = self.tabs.currentWidget()
         for title, table in self._tables.items():
+            scrollbar = table.verticalScrollBar()
+            scroll_position = scrollbar.value()
             trader_filter = self.trader_filter.currentData()
             entries = [
                 entry for entry in self._rows_for_tab(title)
@@ -1227,14 +1229,10 @@ class MyPMCPage(QWidget):
                 note = QTableWidgetItem(summary)
                 note.setToolTip(summary)
                 table.setItem(row, 2, note)
-                if entry.quest_id == selected_id:
-                    selection = table, row
+                if table is current_table and entry.quest_id == selected_id:
+                    table.selectRow(row)
+            scrollbar.setValue(scroll_position)
             table.blockSignals(False)
-        if selection is not None:
-            table, row = selection
-            with QSignalBlocker(self.tabs), QSignalBlocker(table):
-                self.tabs.setCurrentWidget(table)
-                table.selectRow(row)
         self._category_changed()
 
     def _category_changed(self, *_):
@@ -1447,12 +1445,6 @@ class MyPMCPage(QWidget):
         if updated:
             lane = self._lane(updated)
             self.task_status.setText(f"{updated.name} recorded as {STATUS_LABELS[status]}. See {lane}.")
-            if self._selected_quest_id != quest_id:
-                self._focus_quest(quest_id)
-                if self._selected_quest_id != quest_id:
-                    self.task_status.setText(
-                        self.task_status.text() + " Adjust the task filters to show this quest."
-                    )
 
     def _focus_quest(self, quest_id):
         entry = self.evaluations.get(quest_id)
