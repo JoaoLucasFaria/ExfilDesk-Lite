@@ -17,11 +17,16 @@ from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtNetwork import QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QSplitter,
     QTextBrowser,
@@ -31,6 +36,7 @@ from PySide6.QtWidgets import (
 
 from app.ui.key_details_html import key_details_html
 from app.ui.guide_viewer import GuideDialog
+from app.services.item_key_guides import KEY_FIELDS
 from app.services.item_browser import ITEM_ID_PATTERN, ItemBrowser
 from app.services.item_spawn_locations import ItemSpawnLocations
 from app.services.item_loot_guides import get_container_guide
@@ -1105,6 +1111,69 @@ class ItemsPage(QWidget):
             dialog = GuideDialog(guide["item_name"], guide["images"], self.guide_images, self)
             dialog.setWindowTitle(f'Key Details — {guide["item_name"]}')
             dialog.exec()
+        elif action == "edit":
+            self._edit_key_details(item, guide)
+        elif action == "restore" and guide.get("personal_fields"):
+            self._restore_key_details(item, guide)
+
+    def _restore_key_details(self, item: dict, guide: dict) -> None:
+        source = "Wiki baseline" if guide.get("review_status") == "wiki_baseline" else "original key guide"
+        answer = QMessageBox.question(
+            self, "Restore Wiki Details",
+            f'Restore {guide["item_name"]} from the {source} and discard its personal edits?',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.key_catalog.restore(item, guide)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Key Details", str(error))
+            return
+        self._render_details()
+
+    def _edit_key_details(self, item: dict, guide: dict) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f'Edit Key Details — {guide["item_name"]}')
+        dialog.resize(650, 580)
+        form = QFormLayout(dialog)
+        fields = {}
+        originals = {}
+        for field, label in KEY_FIELDS.items():
+            if field == "wiki_lock_location" and field not in guide:
+                value = list(dict.fromkeys(filter(None, (
+                    guide.get("where_to_use"), guide.get("lock_location"), guide.get("unlocks"),
+                ))))
+            else:
+                value = guide.get(field, [])
+            originals[field] = value
+            editor = QPlainTextEdit("\n".join(value), dialog)
+            editor.setPlaceholderText("One entry per line")
+            form.addRow(label, editor)
+            fields[field] = editor
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, parent=dialog)
+        apply = buttons.addButton("Apply Changes", QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+
+        def save():
+            changes = {}
+            for field, editor in fields.items():
+                rows = [line.strip() for line in editor.toPlainText().splitlines() if line.strip()]
+                if rows != originals[field]:
+                    changes[field] = rows
+            if changes:
+                try:
+                    self.key_catalog.apply(item, guide, changes)
+                except (OSError, ValueError) as error:
+                    QMessageBox.warning(dialog, "Key Details", str(error))
+                    return
+            dialog.accept()
+            self._render_details()
+
+        apply.clicked.connect(save)
+        dialog.exec()
 
     def _open_link(self, url: QUrl) -> None:
         if url.scheme() == "key-details":

@@ -40,23 +40,39 @@ def key_details_html(item: dict, catalog=None, gallery=False) -> list[str]:
     if guide.get("relevance"):
         parts.append(f"<p><b>Relevance:</b> {e(', '.join(guide['relevance']))}</p>")
 
+    personal_fields = guide.get("personal_fields", ())
+    if personal_fields:
+        parts.append("<p><small>Personal Edit</small></p>")
     where = guide.get("where_to_use")
     location = guide.get("lock_location")
-    for heading, entries in (
-        ("Where to Find" if catalog is not None else "Where to find", guide.get("loot_sources")),
-        ("Fixed Spawns", guide.get("fixed_spawns")),
-        ("Lock Location" if catalog is not None else "Where to use",
+    for field, heading, entries in (
+        ("loot_sources", "Where to Find" if catalog is not None else "Where to find", guide.get("loot_sources")),
+        ("fixed_spawns", "Fixed Spawns", guide.get("fixed_spawns")),
+        ("wiki_lock_location", "Lock Location" if catalog is not None else "Where to use",
          guide.get("wiki_lock_location", list(dict.fromkeys(filter(None, (where, location, guide.get("unlocks"))))))),
-        ("Behind the Lock", guide.get("behind_lock")),
-        ("Related Quests", guide.get("related_quests")),
-        ("Notes", [*guide.get("notes", []), *guide.get("editorial_notes", [])]),
+        ("behind_lock", "Behind the Lock", guide.get("behind_lock")),
+        ("related_quests", "Related Quests", guide.get("related_quests")),
+        ("notes", "Notes", guide.get("notes")),
     ):
+        if field in personal_fields:
+            heading += " <small>(Personal Edit)</small>"
         if entries:
             parts.append(f"<h4>{heading}</h4><ul>")
             parts.extend(f"<li>{e(entry)}</li>" for entry in entries)
             parts.append("</ul>")
-        elif heading in ("Where to Find", "Where to find", "Lock Location", "Behind the Lock", "Related Quests"):
+        elif field in personal_fields:
+            parts.append(f"<h4>{heading}</h4><p><small>No entries.</small></p>")
+        elif field in ("loot_sources", "behind_lock", "related_quests") or (
+            field == "wiki_lock_location" and catalog is not None
+        ):
             parts.append(f"<h4>{heading}</h4><p><small>Not documented.</small></p>")
+    if guide.get("editorial_notes"):
+        heading = "Editorial Notes" if "notes" in personal_fields else "Notes"
+        if not guide.get("notes") or heading == "Editorial Notes":
+            parts.append(f"<h4>{heading}</h4>")
+        parts.append("<ul>")
+        parts.extend(f"<li>{e(entry)}</li>" for entry in guide["editorial_notes"])
+        parts.append("</ul>")
 
     references = guide.get("visual_references", [])
     links = [
@@ -67,6 +83,11 @@ def key_details_html(item: dict, catalog=None, gallery=False) -> list[str]:
         parts.extend(("<h4>Reference images</h4><ul>", *links, "</ul>"))
     if gallery and guide.get("images"):
         parts.append(f'<p><a href="key-details://gallery">Reference Images ({len(guide["images"])})</a></p>')
+    if catalog is not None:
+        actions = ['<a href="key-details://edit">Edit Key Details</a>']
+        if personal_fields:
+            actions.append('<a href="key-details://restore">Restore Wiki Details</a>')
+        parts.append("<p>" + " &middot; ".join(actions) + "</p>")
     if not draft:
         parts.append(
             "<p><small>Community-documented information; loot is potential, "

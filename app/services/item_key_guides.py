@@ -6,6 +6,7 @@ Draft guides are explicitly marked and must not be presented as verified facts.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import re
 from functools import lru_cache
@@ -140,10 +141,22 @@ def _read_baseline(path, modified, size):
 class KeyDetailsCatalog:
     """Resolve the local Wiki baseline over legacy key guides."""
 
-    def __init__(self, baseline=KEY_BASELINE):
+    def __init__(self, baseline=KEY_BASELINE, *, profile=None):
         self.baseline = baseline
+        self.profile = profile
 
     def lookup(self, item):
+        guide = self._original(item)
+        if guide is None or self.profile is None:
+            return guide
+        changes = self._saved_changes(self._correction_path(guide))
+        if changes:
+            merged = {**guide, **changes, "personal_fields": tuple(sorted(changes))}
+            if _validate(merged, guide["item_name"]):
+                return merged
+        return guide
+
+    def _original(self, item):
         original = get_key_guide(item)
         if not original:
             return original
@@ -168,6 +181,55 @@ class KeyDetailsCatalog:
             if _validate(merged, original["item_name"]):
                 guide = merged
         return guide
+
+
+    def _correction_path(self, guide):
+        key = guide.get("item_id") or slug_for_name(guide["item_name"])
+        return self.profile / "key-details" / f"{key}.json"
+
+    @staticmethod
+    def _saved_changes(path):
+        try:
+            data = json.loads(path.read_bytes())
+        except (OSError, ValueError):
+            return {}
+        return {field: data[field] for field in KEY_FIELDS if field in data} if isinstance(data, dict) else {}
+
+    @contextmanager
+    def _edit_path(self, item, expected):
+        from PySide6.QtCore import QLockFile
+
+        guide = self._original(item)
+        if guide is None or self.profile is None:
+            raise ValueError("This key guide cannot be edited.")
+        path = self._correction_path(guide)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock = QLockFile(str(path.with_suffix(".lock")))
+        if not lock.tryLock(0):
+            raise ValueError("This key guide is being edited in another window.")
+        try:
+            if self.lookup(item) != expected:
+                raise ValueError("The key guide changed. Reopen the editor and try again.")
+            yield path
+        finally:
+            lock.unlock()
+
+    def apply(self, item, expected, changes):
+        from app.models.wiki_baseline import atomic_json
+
+        if set(changes) - KEY_FIELDS.keys():
+            raise ValueError("Invalid key guide changes.")
+        with self._edit_path(item, expected) as path:
+            if not _validate({**expected, **changes}, expected["item_name"]):
+                raise ValueError("Use up to 30 lines of 350 characters per field.")
+            atomic_json(path, {**self._saved_changes(path), **changes})
+
+    def restore(self, item, expected):
+        from app.models.wiki_baseline import atomic_json
+
+        with self._edit_path(item, expected) as path:
+            if expected.get("personal_fields"):
+                atomic_json(path, {})
 
 
 @lru_cache(maxsize=320)

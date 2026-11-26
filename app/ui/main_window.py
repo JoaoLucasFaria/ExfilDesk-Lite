@@ -269,7 +269,7 @@ class TarkovWikiLite(QMainWindow):
                 self.api, paths.cache, bundle=bundle, prefer_bundle=self.cache.prefer_bundle,
             ),
             item_thumbnails=item_thumbnails,
-            key_catalog=KeyDetailsCatalog(),
+            key_catalog=KeyDetailsCatalog(profile=paths.profile),
             guide_images=self.guide_images,
         )
         self.stack.addWidget(self.items_page)
