@@ -242,6 +242,8 @@ class CompanionItemsUiTests(TestCase):
         self.assertIn(TETRIZ, self.catalog.pins("regular"))
 
         overlay.toggle()
+        self.assertIs(overlay.pages.currentWidget(), overlay.scroll)
+        overlay.show_items()
         self.assertIs(overlay.pages.currentWidget(), page)
         QTest.mouseClick(page.search, Qt.MouseButton.LeftButton)
         QTest.keyClick(page.search, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
@@ -369,7 +371,10 @@ class CompanionItemsUiTests(TestCase):
             self.assertIs(button.parentWidget(), companion.categories.parentWidget())
             self.assertFalse(companion.items_page.isAncestorOf(button))
             self.assertGreaterEqual(button.height(), button.minimumSizeHint().height())
-            for control in (companion.categories, button):
+            controls = [companion.categories, button]
+            if hasattr(companion, "exit_button"):
+                controls.extend((companion.gear, companion.exit_button))
+            for control in controls:
                 local = control.mapTo(companion, QPoint(0, 0))
                 self.assertTrue(companion.rect().contains(QRect(local, control.size())))
                 self.assertEqual(control.visibleRegion().boundingRect(), control.rect())
@@ -471,6 +476,8 @@ class CompanionItemsUiTests(TestCase):
         field.setCurrentIndex(field.findData(2500))
         self.window.settings_page._save()
         overlay.toggle()
+        self.assertEqual(overlay.categories.currentIndex(), 0)
+        overlay.show_items()
         with patch.object(QCursor, "pos", return_value=overlay.geometry().center()) as cursor:
             QTest.mouseClick(page.search, Qt.MouseButton.LeftButton)
             cursor.return_value = overlay.geometry().bottomRight() + QPoint(20, 20)
@@ -521,6 +528,8 @@ class CompanionItemsUiTests(TestCase):
         self.assertFalse(overlay.isActiveWindow())
         self.assertTrue(bool(overlay.windowHandle().flags() & Qt.WindowType.WindowDoesNotAcceptFocus))
         overlay.toggle()
+        self.assertIs(overlay.pages.currentWidget(), overlay.scroll)
+        overlay.show_items()
         self.assertIs(overlay.pages.currentWidget(), page)
         overlay.toggle()
         self.assertEqual(overlay.state, "collapsed")

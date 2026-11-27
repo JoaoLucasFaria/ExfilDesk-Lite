@@ -184,14 +184,16 @@ class MapsCompanionTests(TestCase):
         screen = Mock()
         screen.name.return_value = "Compact"
         screen.availableGeometry.return_value = QRect(0, 0, 900, 440)
-        overlay.options.update(monitor="Compact", panel_height=45)
+        overlay.options.update(monitor="Compact", panel_height=45, vertical_position=82)
         with patch.object(QApplication, "screens", return_value=[screen]):
             overlay.reposition()
             self.app.processEvents()
+            anchor = overlay.tab.mapToGlobal(QPoint())
             for index, location in enumerate(("Customs", "Woods", "Reserve")):
                 page._open_item(page.list.item(index))
                 self.wait_for(lambda: not page.item.pixmap().isNull())
                 self.assertIn(location, page.title.text())
+                self.assertEqual(overlay.tab.mapToGlobal(QPoint()), anchor)
                 self.assertEqual(overlay.state, "expanded")
                 for control in (overlay.categories, overlay.quests_button):
                     self.assertEqual(control.visibleRegion().boundingRect(), control.rect())
@@ -236,6 +238,8 @@ class MapsCompanionTests(TestCase):
                 self.assertEqual(overlay.collapse_timer.interval(), overlay.options["auto_hide_delay"])
                 self.wait_for(lambda: overlay.state == "collapsed")
                 overlay.toggle()
+                self.app.processEvents()
+                self.assertEqual(overlay.tab.mapToGlobal(QPoint()), anchor)
                 self.assertEqual(overlay.categories.currentIndex(), 0)
                 self.assertIs(overlay.pages.currentWidget(), overlay.scroll)
                 overlay.categories.setCurrentIndex(2)
@@ -246,4 +250,6 @@ class MapsCompanionTests(TestCase):
                 self.app.sendEvent(self.window, click)
                 self.assertEqual(overlay.state, "collapsed")
                 overlay.toggle()
+                self.app.processEvents()
+                self.assertEqual(overlay.tab.mapToGlobal(QPoint()), anchor)
                 self.assertEqual(overlay.categories.currentIndex(), 0)

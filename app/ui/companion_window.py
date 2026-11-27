@@ -24,11 +24,13 @@ from PySide6.QtWidgets import (
 
 from app.branding import COMPANION_TITLE
 from app.models.quest import name_of
+from app.models.quest_status import ACTIVE, FAILED, STATUS_LABELS
 from app.services.cache_manager import CacheManager
 from app.services.progress_manager import ProgressManager
 from PySide6.QtCore import QSettings, QByteArray
 from app.models.guide_catalog import lookup_quest_guide
 from app.services.guide_images import GuideImageCache
+from app.ui import desktop_theme as theme
 from app.ui.companion_items_page import CompanionItemsPage
 from app.ui.companion_maps_page import CompanionMapsPage
 from app.ui.quest_completion_button import QuestCompletionButton
@@ -236,23 +238,23 @@ class CompanionWindow(QWidget):
 
         self._restore_visibility_preferences()
 
+        self.setObjectName("CompanionSecondScreen")
         self.setWindowTitle(COMPANION_TITLE)
         self.resize(420, 650)
         self.setMinimumSize(320, 350)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 14, 14, 14)
-        root.setSpacing(12)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(7)
 
         # Header
         header = QHBoxLayout()
 
         title = QLabel("RAID COMPANION")
-        title.setStyleSheet(
-            "color: #bdd393; font-size: 18px; font-weight: bold;"
-        )
+        title.setProperty("role", "companionHeading")
 
         self.mode_label = QLabel()
+        self.mode_label.setProperty("role", "companionMuted")
 
         refresh_button = QPushButton("Refresh")
         refresh_button.clicked.connect(self.refresh)
@@ -267,6 +269,7 @@ class CompanionWindow(QWidget):
         # Scrollable quest list
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.items_page = CompanionItemsPage(items_catalog, mode) if items_catalog is not None else None
         self.maps_page = CompanionMapsPage(map_pins) if map_pins is not None else None
         self.categories = None
@@ -310,40 +313,10 @@ class CompanionWindow(QWidget):
         footer = QLabel(
             "Manual tracking only - no game integration"
         )
-        footer.setStyleSheet(
-            "color: #82989d; font-size: 11px;"
-        )
+        footer.setProperty("role", "companionMuted")
         root.addWidget(footer)
 
-        self.setStyleSheet("""
-            QWidget {
-                background-color: #151e23;
-                color: #e6ecef;
-                font-family: 'Segoe UI';
-                font-size: 12px;
-            }
-
-            QFrame#QuestCard {
-                background-color: #22302d;
-                border: 1px solid #405348;
-                border-radius: 8px;
-            }
-
-            QPushButton, QSpinBox {
-                background-color: #2a393d;
-                border: 1px solid #4b5d60;
-                border-radius: 5px;
-                padding: 6px;
-            }
-
-            QPushButton:hover {
-                background-color: #3b5144;
-            }
-
-            QScrollArea {
-                border: none;
-            }
-        """)
+        self.setStyleSheet(theme.COMPANION_QSS)
 
         self.refresh()
 
@@ -383,7 +356,7 @@ class CompanionWindow(QWidget):
 
         container = QWidget()
         layout = QVBoxLayout(container)
-        layout.setSpacing(12)
+        layout.setSpacing(6)
 
         pinned = pinned_tasks(self.progress, self.cache, self.mode)
 
@@ -395,6 +368,7 @@ class CompanionWindow(QWidget):
             empty.setWordWrap(True)
             layout.addWidget(empty)
 
+        states = self.progress.get_quest_statuses(self.mode) if pinned else {}
         for quest_id, task in pinned:
 
             if task is None:
@@ -407,11 +381,12 @@ class CompanionWindow(QWidget):
                 continue
 
             self.add_quest_card(
-                layout, task, quest_id
+                layout, task, quest_id, states.get(quest_id)
             )
 
         layout.addStretch()
         self.scroll.setWidget(container)
+        container.setAutoFillBackground(False)
         self.scroll.verticalScrollBar().setValue(scroll_position)
 
     def _set_maps_visible(self, index, visible):
@@ -451,6 +426,7 @@ class CompanionWindow(QWidget):
         parent_layout: QVBoxLayout,
         task: dict,
         quest_id: str,
+        state=None,
     ) -> None:
         """Create a card with interactive quest objectives."""
 
@@ -458,8 +434,8 @@ class CompanionWindow(QWidget):
         card.setObjectName("QuestCard")
 
         card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(12, 12, 12, 12)
-        card_layout.setSpacing(8)
+        card_layout.setContentsMargins(8, 7, 8, 7)
+        card_layout.setSpacing(5)
 
         header = QHBoxLayout()
         card_layout.addLayout(header)
@@ -467,7 +443,7 @@ class CompanionWindow(QWidget):
         content = QWidget(card)
         layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(6)
 
         guide = self._guide_lookup(task)
         images = guide.images
@@ -488,16 +464,18 @@ class CompanionWindow(QWidget):
 
         name.setWordWrap(True)
         name.setTextFormat(Qt.TextFormat.PlainText)
-        name.setStyleSheet(
-            "color: #bdd393; font-size: 14px;"
-            "font-weight: bold;"
-        )
-
-
-        header.addWidget(name, 1)
+        name.setProperty("role", "companionTitle")
+        identity = QVBoxLayout()
+        identity.setSpacing(1)
+        identity.addWidget(name)
+        if state in (ACTIVE, FAILED):
+            status = QLabel(STATUS_LABELS[state])
+            status.setProperty("role", "companionPositive" if state == ACTIVE else "companionWarning")
+            identity.addWidget(status)
+        header.addLayout(identity, 1)
 
         collapse_button = QPushButton()
-        collapse_button.setFixedWidth(90)
+        collapse_button.setFixedWidth(64)
         header.addWidget(collapse_button)
 
         card_layout.addWidget(content)
@@ -671,9 +649,7 @@ class CompanionWindow(QWidget):
             else "REFERENCE IMAGE — CLICK TO EXPAND"
         )
 
-        caption.setStyleSheet(
-            "color: #9babad; font-size: 10px;"
-        )
+        caption.setProperty("role", "companionMuted")
         layout.addWidget(caption)
 
         preview = ResponsiveGuidePreview("Loading preview...")
@@ -686,15 +662,7 @@ class CompanionWindow(QWidget):
 
         preview.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        preview.setStyleSheet("""
-            QGraphicsView {
-                background-color: #10171b;
-                border: 1px solid #405348;
-                border-radius: 5px;
-                color: #9babad;
-                padding: 4px;
-            }
-        """)
+        preview.setProperty("role", "companionImage")
 
         preview.clicked.connect(
             lambda t=task, imgs=images:

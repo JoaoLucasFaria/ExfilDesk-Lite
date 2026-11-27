@@ -52,7 +52,7 @@ _STROKES = {
 }
 
 
-def icon(name, size=18):
+def icon(name, size=18, *, color_override=None):
     result = QIcon()
     for mode, state, color in (
         (QIcon.Mode.Normal, QIcon.State.Off, MUTED),
@@ -67,7 +67,8 @@ def icon(name, size=18):
             painter = QPainter(pixmap)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.scale(size * scale / 24, size * scale / 24)
-            painter.setPen(QPen(QColor(OLIVE if name == "brand" else color), 1.6, Qt.PenStyle.SolidLine,
+            stroke_color = color_override or (OLIVE if name == "brand" else color)
+            painter.setPen(QPen(QColor(stroke_color), 1.6, Qt.PenStyle.SolidLine,
                                 Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
             for stroke in _STROKES[name]:
                 painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in stroke]))
@@ -257,4 +258,58 @@ QListWidget#CatalogResults::item:selected, QTableWidget#CatalogResults::item:sel
     background: {OLIVE_DARK}; color: {TEXT};
 }}
 QListWidget#CatalogResults::item:selected {{ border-left: 3px solid {OLIVE}; padding-left: 3px; }}
+"""
+
+
+# The overlay paints its own adjustable background. Style its controls and
+# translucent surfaces without giving its children an opaque window fill.
+COMPANION_QSS = f"""
+QWidget#CompanionSecondScreen, QDialog#CompanionGuide {{ background-color: {BACKGROUND}; }}
+QLabel, QPushButton, QLineEdit, QSpinBox, QListWidget, QCheckBox, QTabBar {{
+    color: {TEXT}; font-family: 'Segoe UI'; font-size: 12px;
+}}
+QLabel {{ background: transparent; }}
+QLabel[role="companionHeading"] {{ color: {OLIVE}; font-weight: 700; font-size: 15px; }}
+QLabel[role="companionTitle"] {{ color: {TEXT}; font-weight: 700; font-size: 13px; }}
+QLabel[role="companionMuted"] {{ color: {MUTED}; }}
+QLabel[role="companionPositive"] {{ color: {OLIVE}; font-weight: 600; }}
+QLabel[role="companionWarning"] {{ color: {AMBER}; }}
+QScrollArea, QGraphicsView, QListWidget {{ background: transparent; border: none; }}
+QPushButton, QLineEdit, QSpinBox {{
+    background: rgba(32, 45, 50, 220); border: 1px solid {CONTROL_BORDER};
+    border-radius: 5px; padding: 3px 7px;
+}}
+QLineEdit {{ padding: 4px 6px; }}
+QPushButton:hover, QLineEdit:hover {{ background: #29383d; border-color: #718288; }}
+QPushButton:pressed, QPushButton:checked {{ background: {OLIVE_DARK}; border-color: {OLIVE}; }}
+QPushButton:focus, QLineEdit:focus, QSpinBox:focus, QListWidget:focus {{ border-color: {OLIVE}; }}
+QPushButton:disabled {{ color: {DISABLED}; border-color: {BORDER}; }}
+QPushButton[role="companionQuest"] {{ text-align: left; font-weight: 700; }}
+QPushButton[role="companionAction"] {{ color: {OLIVE}; }}
+QPushButton[role="companionExit"] {{ color: {AMBER}; }}
+QPushButton#CompanionHandle {{
+    background: #242B30; color: #E0E5E6; border: 1px solid #465057;
+    border-radius: 7px; font-size: 11px; font-weight: 700; padding: 0;
+}}
+QPushButton#CompanionHandle:hover {{ background: #30383E; border-color: #626E75; }}
+QPushButton#CompanionHandle:pressed {{ background: #1C2327; border-color: #626E75; }}
+QTabBar::tab {{
+    background: rgba(32, 45, 50, 200); color: {MUTED}; border: 1px solid {BORDER};
+    padding: 3px 8px; margin-right: 2px; border-top-left-radius: 4px; border-top-right-radius: 4px;
+}}
+QTabBar::tab:hover {{ color: {TEXT}; border-color: {CONTROL_BORDER}; }}
+QTabBar::tab:selected {{ background: {OLIVE_DARK}; color: {TEXT}; border-bottom: 2px solid {OLIVE}; }}
+QFrame#QuestCard, QFrame#CompanionItem {{
+    background: rgba(32, 45, 50, 145); border: 1px solid {BORDER}; border-radius: 6px;
+}}
+QFrame[role="companionDivider"] {{ background: {BORDER}; }}
+QListWidget#CompanionMapList::item {{
+    background: rgba(32, 45, 50, 145); border-bottom: 1px solid {BORDER}; padding: 6px 8px;
+}}
+QListWidget#CompanionMapList::item:hover {{ background: #29383d; }}
+QListWidget#CompanionMapList::item:selected {{ background: {OLIVE_DARK}; color: {TEXT}; }}
+QGraphicsView[role="companionImage"] {{ border: 1px solid {BORDER}; border-radius: 5px; }}
+QLabel[role="companionQuickValue"] {{ color: {TEXT}; font-weight: 600; }}
+QSlider::groove:horizontal {{ background: {BORDER}; height: 4px; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: {OLIVE}; width: 12px; margin: -4px 0; border-radius: 5px; }}
 """

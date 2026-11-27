@@ -97,7 +97,9 @@ class GuideGallery(QWidget):
 
 
         layout = QVBoxLayout(self)
-        layout.setSpacing(10)
+        layout.setSpacing(10 if desktop else 5)
+        if not desktop:
+            layout.setContentsMargins(6, 5, 6, 5)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -107,7 +109,7 @@ class GuideGallery(QWidget):
         content = QWidget()
         body = QVBoxLayout(content)
         body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(10)
+        body.setSpacing(10 if desktop else 5)
         self.scroll.setWidget(content)
 
         self.title = QLabel()
@@ -117,7 +119,7 @@ class GuideGallery(QWidget):
         if desktop:
             self.title.setProperty("role", "sectionTitle")
         else:
-            self.title.setStyleSheet("font-size: 19px; font-weight: bold; color: #bdd393;")
+            self.title.setProperty("role", "companionHeading")
         body.addWidget(self.title)
 
         self.description = QLabel()
@@ -125,6 +127,8 @@ class GuideGallery(QWidget):
         self.description.setWordWrap(True)
         if desktop:
             self.description.setProperty("role", "dashboardDetail")
+        if not desktop:
+            self.description.setProperty("role", "companionMuted")
         body.addWidget(self.description)
 
         self.scene = QGraphicsScene(self)
@@ -137,6 +141,8 @@ class GuideGallery(QWidget):
         if desktop:
             self.viewer.setObjectName("QuestGuideImage")
             self.viewer.setProperty("fitOnResize", True)
+        else:
+            self.viewer.setProperty("role", "companionImage")
         body.addWidget(self.viewer, 1)
 
         self.objective_section = QWidget()
@@ -147,7 +153,7 @@ class GuideGallery(QWidget):
         if desktop:
             heading.setProperty("role", "positive")
         else:
-            heading.setStyleSheet("font-size: 11px; font-weight: bold;")
+            heading.setProperty("role", "companionPositive")
         objective_layout.addWidget(heading)
         self.objective = QLabel()
         self.objective.setTextFormat(Qt.TextFormat.PlainText)
@@ -160,9 +166,13 @@ class GuideGallery(QWidget):
         self.status.setWordWrap(True)
         if desktop:
             self.status.setProperty("role", "dashboardDetail")
+        if not desktop:
+            self.status.setProperty("role", "companionMuted")
         body.addWidget(self.status)
 
         controls = QHBoxLayout()
+        if not desktop:
+            controls.setSpacing(4)
 
         previous = QPushButton("Previous")
         previous.clicked.connect(self.previous_image)
@@ -210,43 +220,12 @@ class GuideGallery(QWidget):
             self.scroll.setStyleSheet("QScrollArea { background: transparent; }")
             content.setStyleSheet("background: transparent;")
             self.scroll.viewport().setAutoFillBackground(False)
-            self.viewer.setStyleSheet("background: transparent; border: none;")
             self.viewer.setBackgroundBrush(QColor(0, 0, 0, 0))
             self.viewer.viewport().setAutoFillBackground(False)
-            self.setStyleSheet("QLabel { color: white; } QPushButton { background: #263238; }")
         elif not desktop:
-            self._style_second_screen()
+            self.setStyleSheet(theme.COMPANION_QSS)
 
         self.show_image()
-
-    def _style_second_screen(self):
-        self.setStyleSheet("""
-            QDialog {
-                background: #151e23;
-                color: #e6ecef;
-            }
-
-            QLabel {
-                color: #e6ecef;
-            }
-
-            QGraphicsView {
-                background: #10171b;
-                border: 1px solid #405348;
-            }
-
-            QPushButton {
-                background: #263238;
-                color: #e6ecef;
-                border: 1px solid #405348;
-                border-radius: 5px;
-                padding: 8px 12px;
-            }
-
-            QPushButton:hover {
-                background: #3b5144;
-            }
-        """)
 
     def refresh_metadata(self):
         image = self.images[self.index]
@@ -374,6 +353,9 @@ class GuideDialog(QDialog):
         self.resize(950, 680)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        if not desktop:
+            self.setObjectName("CompanionGuide")
+            self.setStyleSheet(theme.COMPANION_QSS)
         if desktop:
             self.setStyleSheet(theme.DESKTOP_QSS)
             layout.setContentsMargins(12, 10, 12, 10)

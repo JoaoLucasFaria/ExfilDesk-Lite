@@ -26,13 +26,6 @@ class CompanionItemsPage(QWidget):
         self.mode = mode
         self._cards = []
         self._placeholder = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
-        self.setStyleSheet("""
-            QLineEdit { color: #e6ecef; background: #26343a; border: 1px solid #4b5d60;
-                        border-radius: 4px; padding: 4px; }
-            QFrame#CompanionItem { background: rgba(40, 60, 62, 140);
-                                  border: 1px solid #405348; border-radius: 5px; }
-            QFrame#CompanionItem QLabel { background: transparent; }
-        """)
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(4)
@@ -50,6 +43,7 @@ class CompanionItemsPage(QWidget):
         self.content_layout.setContentsMargins(0, 0, 4, 0)
         self.content_layout.setSpacing(4)
         self.status = _label()
+        self.status.setProperty("role", "companionMuted")
         self.content_layout.addWidget(self.status)
         tools = QHBoxLayout()
         self.search = QLineEdit()
@@ -148,7 +142,9 @@ class CompanionItemsPage(QWidget):
         search = self.search.text().strip()
         self._cards = []
         if search:
-            layout.addWidget(QLabel("<b>Search Results</b>"))
+            heading = _label("Search Results")
+            heading.setProperty("role", "companionHeading")
+            layout.addWidget(heading)
             matches = self.catalog.search(self.mode, search)
             if not matches:
                 layout.addWidget(_label("Loading item catalog…" if loading and not snapshot else "No matching cached items."))
@@ -156,7 +152,9 @@ class CompanionItemsPage(QWidget):
                 layout.addWidget(self._card(item, item["id"] in pins))
         else:
             layout.addWidget(_label("Search for an item to see its prices."))
-        layout.addWidget(QLabel("<b>Pinned Items</b>"))
+        heading = _label("Pinned Items")
+        heading.setProperty("role", "companionHeading")
+        layout.addWidget(heading)
         if not pins:
             layout.addWidget(_label("Pin an item from your search results."))
         for item_id, name in pins.items():
@@ -177,7 +175,8 @@ class CompanionItemsPage(QWidget):
         card = QFrame()
         card.setObjectName("CompanionItem")
         row = QHBoxLayout(card)
-        row.setContentsMargins(5, 3, 5, 3)
+        row.setContentsMargins(6, 4, 6, 4)
+        row.setSpacing(6)
         icon = QLabel()
         icon.setFixedSize(28, 28)
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -186,20 +185,27 @@ class CompanionItemsPage(QWidget):
         text.setSpacing(0)
         name = self.catalog.name(item)
         title = _label(name)
-        title.setStyleSheet("font-weight: bold;")
+        title.setProperty("role", "companionTitle")
         title.setToolTip(name)
         text.addWidget(title)
-        prices = _label()
-        text.addWidget(prices)
+        flea = _label()
+        flea.setProperty("role", "companionPositive")
+        text.addWidget(flea)
+        trader_price = _label()
+        trader_price.setProperty("role", "companionMuted")
+        text.addWidget(trader_price)
         age = _label()
+        age.setProperty("role", "companionWarning")
         text.addWidget(age)
         row.addLayout(text, 1)
         pin = QPushButton("Unpin" if pinned else "Pin")
+        if pinned:
+            pin.setProperty("role", "companionAction")
         pin.setToolTip(f"{pin.text()} {name}")
         pin.setAccessibleName(pin.toolTip())
         pin.clicked.connect(lambda: self._toggle_pin(item["id"], name, not pinned))
         row.addWidget(pin, alignment=Qt.AlignmentFlag.AlignTop)
-        self._cards.append((card, item, icon, prices, age))
+        self._cards.append((card, item, icon, flea, trader_price, age))
         return card
 
     def _toggle_pin(self, item_id, name, enabled):
@@ -211,10 +217,11 @@ class CompanionItemsPage(QWidget):
 
     def _update_prices(self):
         now = datetime.now(timezone.utc)
-        for _card, item, _icon, prices, age in self._cards:
+        for _card, item, _icon, flea, trader_price, age in self._cards:
             trader = self.catalog.best_trader(self.mode, item)
             trader_value = f"{_rub(trader['price_rub'])} · {trader['trader']}" if trader else _rub(None)
-            prices.setText(f"Flea: {_rub(item.get('price'))}\nBest Trader: {trader_value}")
+            flea.setText(f"Flea: {_rub(item.get('price'))}")
+            trader_price.setText(f"Best Trader: {trader_value}")
             description, style = _quote_age(item.get("scan"), now)
             stale = description.rsplit(" · ", 1)[-1] if style else ""
             if item.get("price") is not None and description == "Age unknown":
@@ -231,7 +238,7 @@ class CompanionItemsPage(QWidget):
         if not self.isVisible():
             return
         viewport = self.scroll.viewport()
-        for card, item, icon, _prices, _age in self._cards:
+        for card, item, icon, _flea, _trader_price, _age in self._cards:
             if not viewport.rect().intersects(card.rect().translated(card.mapTo(viewport, card.rect().topLeft()))):
                 continue
             image = self.catalog.thumbnails.request(item["id"])

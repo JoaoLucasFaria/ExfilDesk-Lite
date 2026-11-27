@@ -77,12 +77,139 @@ class OverlayTests(TestCase):
         self.assertIs(window.companion_window, second)
         self.assertTrue(second.isVisible())
 
+    def test_compact_handle_mirrors_and_excludes_empty_gutter(self):
+        window = self.open_window()
+        window.companion_preferences.save({"display_mode": "overlay", "overlay/panel_width": 320,
+                                           "overlay/panel_height": 30})
+        window.open_companion_mode()
+        overlay = window.overlay_window
+        self.addCleanup(overlay.close)
+        for side in ("left", "right"):
+            with self.subTest(side=side):
+                overlay.options["position"] = side
+                overlay.reposition()
+                self.app.processEvents()
+                self.assertEqual(overlay.tab.size(), overlay.size())
+                self.assertEqual(overlay.tab.points_right, side == "left")
+                overlay.tab.click()
+                self.app.processEvents()
+                self.assertEqual((overlay.tab.width(), overlay.tab.height()), (34, 86))
+                self.assertEqual(overlay.tab.points_right, side == "right")
+                self.assertGreater(overlay.tab.y(), 0)
+                self.assertLess(abs(overlay.rect().center().y() - overlay.tab.geometry().center().y()), 2)
+                edge = 0 if side == "left" else overlay.width() - overlay.tab.width()
+                self.assertEqual(overlay.tab.x(), edge)
+
+                gutter = overlay.mapToGlobal(QPoint(edge + 16, 2))
+                handle = overlay.tab.mapToGlobal(overlay.tab.rect().center())
+                panel = overlay.panel.mapToGlobal(overlay.panel.rect().center())
+                self.assertTrue(overlay.geometry().contains(gutter))
+                self.assertFalse(overlay._contains_pointer(gutter))
+                image = overlay.grab().toImage()
+                self.assertEqual(image.pixelColor(QPoint(edge + 16, 2) * image.devicePixelRatio()).alpha(), 0)
+                self.assertTrue(overlay._contains_pointer(handle))
+                self.assertTrue(overlay._contains_pointer(panel))
+                with patch("app.ui.companion_overlay.QCursor.pos", return_value=gutter) as cursor:
+                    overlay.leaveEvent(QEvent(QEvent.Type.Leave))
+                    self.assertTrue(overlay.collapse_timer.isActive())
+                    cursor.return_value = handle
+                    overlay.enterEvent(QEnterEvent(QPointF(), QPointF(), QPointF(handle)))
+                    self.assertFalse(overlay.collapse_timer.isActive())
+                overlay.tab.click()
+                self.assertEqual(overlay.state, "collapsed")
+
+    def test_handle_anchor_survives_content_height_and_ten_transitions(self):
+        window = self.open_window()
+        window.companion_preferences.save({"display_mode": "overlay", "overlay/panel_width": 320})
+        tasks = [
+            {"id": str(i), "name": f"Quest {i}", "objectives": [
+                {"description": "Long objective " * 35},
+            ]}
+            for i in range(3)
+        ]
+        window.cache.save_tasks("regular", tasks)
+        for task in tasks:
+            window.progress.set_pinned("regular", task["id"], True)
+        window.open_companion_mode()
+        overlay = window.overlay_window
+        self.addCleanup(overlay.close)
+        screen = Mock()
+        screen.name.return_value = "Compact anchor fixture"
+        area = QRect(-480, -180, 480, 280)
+        screen.availableGeometry.return_value = area
+
+        def position():
+            self.app.processEvents()
+            return overlay.tab.mapToGlobal(QPoint())
+
+        with patch.object(QApplication, "screens", return_value=[screen]):
+            overlay.options["monitor"] = screen.name()
+            for side, vertical in (("left", 2), ("right", 85)):
+                with self.subTest(side=side):
+                    overlay.options.update(position=side, vertical_position=vertical, panel_height=30)
+                    overlay.reposition()
+                    anchor = position()
+                    self.assertEqual(anchor.y(), area.top() + (area.height() - 86) * vertical // 100)
+                    for _ in range(10):
+                        overlay.tab.click()
+                        self.assertEqual(overlay.categories.currentIndex(), 0)
+                        self.assertEqual(position(), anchor)
+                        overlay.tab.click()
+                        self.assertEqual(position(), anchor)
+                    overlay.tab.click()
+                    titles = [button for button in overlay.scroll.widget().findChildren(QPushButton)
+                              if button.property("quest_id")]
+                    self.assertEqual(len(titles), 3)
+                    titles[0].click()
+                    self.assertEqual(position(), anchor)
+                    overlay.show_items()
+                    self.assertEqual(position(), anchor)
+                    overlay.options["panel_height"] = 70
+                    overlay.reposition()
+                    self.assertEqual(position(), anchor)
+                    overlay.tab.click()
+                    self.assertEqual(position(), anchor)
+                    overlay.tab.click()
+                    self.assertEqual(overlay.categories.currentIndex(), 0)
+                    self.assertEqual(position(), anchor)
+                    overlay.tab.click()
+
+    def test_quest_progress_and_translucent_scroll_surfaces(self):
+        window = self.open_window()
+        window.companion_preferences.save({"display_mode": "overlay", "background_opacity": 35})
+        window.cache.save_tasks("regular", [{
+            "id": "fixture", "name": "Pinned quest",
+            "objectives": [{"id": "delivery", "description": "Collect markers.", "count": 3}],
+        }])
+        window.progress.set_pinned("regular", "fixture", True)
+        window.progress.set_quest_status("regular", "fixture", "active")
+        window.progress.set_objective_progress("regular", "fixture", "delivery", 1)
+
+        window.open_companion_mode()
+        overlay = window.overlay_window
+        self.addCleanup(overlay.close)
+        overlay.toggle()
+        content = overlay.scroll.widget()
+        self.assertFalse(content.autoFillBackground())
+        self.assertFalse(overlay.scroll.viewport().autoFillBackground())
+        title = next(button for button in content.findChildren(QPushButton) if button.property("quest_id"))
+        labels = content.findChildren(QLabel)
+        self.assertTrue(any(label.text() == "Active" and label.isVisible() for label in labels))
+        title.click()
+        self.assertTrue(any(label.text() == "Collect markers.  ·  1/3" and label.isVisible() for label in labels))
+        self.assertFalse(overlay.quick.widget().autoFillBackground())
+
+        point = content.mapTo(overlay, QPoint(content.width() // 2, content.height() - 8))
+        image = overlay.grab().toImage()
+        point *= image.devicePixelRatio()
+        self.assertLess(image.pixelColor(point).alpha(), 255)
+
     def test_quests_states_and_gallery_offline(self):
         window = self.open_window()
         window.companion_preferences.save({"display_mode": "overlay"})
         window.open_companion_mode()
         overlay = window.overlay_window
-        self.assertEqual((overlay.width(), overlay.height()), (28, 92))
+        self.assertEqual((overlay.width(), overlay.height()), (34, 86))
         overlay.tab.click()
         self.assertIn("No pinned quests", overlay.scroll.widget().findChild(QLabel).text())
         rows = [
@@ -144,7 +271,7 @@ class OverlayTests(TestCase):
         overlay.tab.click()
         self.app.processEvents()
         self.assertEqual(overlay.state, "collapsed")
-        self.assertEqual((overlay.width(), overlay.height()), (28, 92))
+        self.assertEqual((overlay.width(), overlay.height()), (34, 86))
         overlay.close()
         self.assertFalse(overlay.isVisible())
         window.open_companion_mode()
@@ -307,9 +434,19 @@ class OverlayTests(TestCase):
             drag(-790, 120)
             self.assertEqual(overlay.geometry().left(), -800)
             self.assertEqual(overlay.options["position"], "left")
-            self.assertEqual(window.companion_preferences.overlay_options()["vertical_position"], 19)
-            window.open_companion_mode()
-            self.assertEqual(overlay.geometry().left(), -800)
+            self.assertEqual(window.companion_preferences.overlay_options()["vertical_position"], 18)
+            self.app.processEvents()
+            anchor = overlay.tab.mapToGlobal(QPoint())
+            overlay.tab.click()
+            self.app.processEvents()
+            self.assertEqual(overlay.tab.mapToGlobal(QPoint()), anchor)
+            overlay.tab.click()
+            overlay.close()
+            reopened = self.open_window()
+            reopened.open_companion_mode()
+            self.addCleanup(reopened.overlay_window.close)
+            self.app.processEvents()
+            self.assertEqual(reopened.overlay_window.tab.mapToGlobal(QPoint()), anchor)
         self.assertEqual(window.companion_preferences.window_options()["panel_width"], 490)
         self.assertEqual(window.settings_page._placements["overlay"]["monitor"], "Secondary")
 
@@ -397,7 +534,9 @@ class OverlayTests(TestCase):
         self.assertFalse(viewer.viewport().autoFillBackground())
         point = viewer.viewport().mapTo(overlay, QPoint(6, 6))
         self.assertEqual(overlay.grab().toImage().pixelColor(point).alpha(), 76)
-        self.assertIn("background: #263238", overlay.gallery.styleSheet())
+        control = overlay.gallery.next_button
+        point = control.mapTo(overlay, QPoint(6, control.height() // 2))
+        self.assertGreater(overlay.grab().toImage().pixelColor(point).alpha(), 76)
         cursor = overlay.back.mapToGlobal(overlay.back.rect().center())
         with patch("app.ui.companion_overlay.QCursor.pos", return_value=cursor):
             overlay.back.click()
@@ -407,7 +546,11 @@ class OverlayTests(TestCase):
         with patch.object(window.guide_images, "load"):
             second_screen = GuideDialog("Quest", [{"title": "Image", "description": "", "url": "fixture"}],
                                         window.guide_images)
-        self.assertIn("background: #10171b", second_screen.gallery.styleSheet())
+        second_screen.show()
+        self.app.processEvents()
+        viewport = second_screen.gallery.viewer.viewport()
+        point = viewport.mapTo(second_screen, QPoint(6, 6))
+        self.assertEqual(second_screen.grab().toImage().pixelColor(point).alpha(), 255)
         second_screen.close()
         reopened = self.open_window()
         self.assertEqual(reopened.companion_preferences.overlay_options()["gallery_background_opacity"], 30)

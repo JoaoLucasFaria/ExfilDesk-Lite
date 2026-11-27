@@ -5,7 +5,7 @@ from collections import Counter
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap, QTransform
 from PySide6.QtWidgets import (
-    QGraphicsPixmapItem, QGraphicsScene, QLabel, QListWidget, QListWidgetItem,
+    QGraphicsPixmapItem, QGraphicsScene, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
     QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -33,11 +33,8 @@ class CompanionMapsPage(QWidget):
         self.list = QListWidget()
         self.list.setAccessibleName("Pinned Maps")
         self.list.setWordWrap(True)
-        self.list.setStyleSheet(
-            "QListWidget { background: #151e23; color: #e6ecef; border: none; }"
-            "QListWidget::item { padding: 6px; }"
-            "QListWidget::item:hover, QListWidget::item:selected { background: #405b47; }"
-        )
+        self.list.setObjectName("CompanionMapList")
+        self.list.viewport().setAutoFillBackground(False)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.itemClicked.connect(self._open_item)
         self.list.itemActivated.connect(self._open_item)
@@ -46,30 +43,41 @@ class CompanionMapsPage(QWidget):
         self.preview = QWidget()
         layout = QVBoxLayout(self.preview)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        header = QHBoxLayout()
+        header.setSpacing(6)
         self.back = QPushButton("Back to Pinned Maps")
+        self.back.setProperty("role", "companionAction")
         self.back.clicked.connect(self.reset)
-        layout.addWidget(self.back, alignment=Qt.AlignmentFlag.AlignLeft)
+        header.addWidget(self.back)
         self.title = QLabel()
+        self.title.setProperty("role", "companionTitle")
         self.credit = QLabel()
+        self.credit.setProperty("role", "companionMuted")
         for label in (self.title, self.credit):
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
-            layout.addWidget(label)
+        header.addWidget(self.title, 1)
+        layout.addLayout(header)
         self.body = QStackedWidget()
         self.body.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         layout.addWidget(self.body, 1)
         self.status = QLabel()
         self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status.setWordWrap(True)
+        self.status.setProperty("role", "companionMuted")
         self.body.addWidget(self.status)
         self.scene = QGraphicsScene(self)
         self.item = QGraphicsPixmapItem()
         self.item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
         self.scene.addItem(self.item)
         self.view = MapView(self.scene)
+        self.view.setProperty("role", "companionImage")
+        self.view.viewport().setAutoFillBackground(False)
         self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.body.addWidget(self.view)
+        layout.addWidget(self.credit)
         self.pages.addWidget(self.preview)
         pins.changed.connect(self.refresh)
         self.refresh()

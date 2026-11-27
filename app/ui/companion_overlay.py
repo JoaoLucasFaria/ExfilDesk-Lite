@@ -3,18 +3,20 @@
 from math import ceil
 from time import monotonic
 
-from PySide6.QtCore import QEvent, QRect, QSignalBlocker, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QPainter
+from PySide6.QtCore import QEvent, QPointF, QRect, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QIcon, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QScrollArea, QSizePolicy,
-    QSlider, QStackedWidget, QTabBar, QVBoxLayout, QWidget,
+    QSlider, QStackedWidget, QStyle, QStyleOptionButton, QStylePainter, QTabBar, QVBoxLayout, QWidget,
 )
 
 from app.branding import OVERLAY_TITLE
 from app.models.guide_catalog import lookup_quest_guide
 from app.models.quest import name_of
+from app.models.quest_status import ACTIVE, FAILED, STATUS_LABELS
 from app.services.companion_hotkey import CompanionHotkey
 from app.services.companion_preferences import DEFAULTS, OVERLAY_HEIGHT, RANGES
+from app.ui import desktop_theme as theme
 from app.ui.companion_items_page import CompanionItemsPage
 from app.ui.companion_maps_page import CompanionMapsPage
 from app.ui.quest_completion_button import QuestCompletionButton
@@ -22,8 +24,13 @@ from app.ui.companion_window import pinned_tasks, quest_objectives
 from app.ui.guide_viewer import GuideGallery
 
 
-TAB_WIDTH = 28
-TAB_HEIGHT = 92
+TAB_WIDTH = 34
+TAB_HEIGHT = 86
+
+
+def handle_top(area, options):
+    travel = max(0, area.height() - TAB_HEIGHT)
+    return area.top() + travel * options["vertical_position"] // 100
 
 
 def overlay_geometry(area, options, state):
@@ -32,9 +39,13 @@ def overlay_geometry(area, options, state):
     else:
         width = max(650, options["panel_width"]) if state == "images" else options["panel_width"]
         height = area.height() * options.get("panel_height", OVERLAY_HEIGHT) // 100
-    width, height = min(width, area.width()), min(height, area.height())
+    width = min(width, area.width())
+    height = min(max(TAB_HEIGHT, height), area.height())
     left = area.left() if options["position"] == "left" else area.left() + area.width() - width
-    top = area.top() + (area.height() - height) * options["vertical_position"] // 100
+    # Center the panel on the fixed handle when it fits. Near a work-area
+    # edge, clamp the panel and let the handle sit off-center inside it.
+    centered_top = handle_top(area, options) - (height - min(TAB_HEIGHT, height)) // 2
+    top = min(max(area.top(), centered_top), area.top() + area.height() - height)
     return QRect(left, top, width, height)
 
 
@@ -64,6 +75,36 @@ class OverlayTab(QPushButton):
         super().__init__("PMC")
         self.origin = None
         self.dragging = False
+        self.points_right = True
+        self.brand_icon = theme.icon("brand", 16, color_override="#C6CFD2")
+
+    def set_direction(self, points_right):
+        if self.points_right != points_right:
+            self.points_right = points_right
+            self.update()
+
+    def paintEvent(self, event):
+        painter = QStylePainter(self)
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        option.text = ""
+        painter.drawControl(QStyle.ControlElement.CE_PushButton, option)
+        center = self.rect().center()
+        self.brand_icon.paint(painter, QRect(center.x() - 7, center.y() - 24, 16, 16),
+                              mode=QIcon.Mode.Active if self.underMouse() else QIcon.Mode.Normal)
+
+        painter.setPen(QColor("#E0E5E6"))
+        text_rect = QRect(0, center.y() - 7, self.width(), 16)
+        painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, self.text())
+
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor("#A0AAAD"), 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                            Qt.PenJoinStyle.RoundJoin))
+        direction = 1 if self.points_right else -1
+        x, y = self.width() / 2, center.y() + 20
+        painter.drawPolyline(QPolygonF([QPointF(x - 2 * direction, y - 4),
+                                       QPointF(x + 2 * direction, y),
+                                       QPointF(x - 2 * direction, y + 4)]))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -106,13 +147,7 @@ class CompanionOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowTitle(OVERLAY_TITLE)
-        self.setStyleSheet("""
-            QLabel, QPushButton, QScrollArea, QGraphicsView { color: white; }
-            QScrollArea, QGraphicsView { border: none; background: transparent; }
-            QPushButton { background: rgba(32,32,32,200); border: 1px solid #555; padding: 3px; }
-            QPushButton:hover { background: #484848; }
-            QPushButton:disabled { color: #aaa; }
-        """)
+        self.setStyleSheet(theme.COMPANION_QSS)
         self.progress, self.cache, self.image_cache = progress, cache, image_cache
         self._on_quest_completed = on_quest_completed or self.refresh
         self.preferences = preferences
@@ -145,19 +180,26 @@ class CompanionOverlay(QWidget):
         self.tab = OverlayTab()
         self.tab.setAccessibleName("Open or collapse In-Game Companion")
         self.tab.setFixedWidth(TAB_WIDTH)
-        self.tab.setStyleSheet("padding: 0; font-size: 10px;")
-        self.tab.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        self.tab.setObjectName("CompanionHandle")
+        self.tab.setFixedHeight(TAB_HEIGHT)
         self.tab.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.tab.clicked.connect(self.toggle)
         self.tab.pressed.connect(self.expand_timer.stop)
         self.tab.drag_moved.connect(self._drag_tab)
         self.tab.drag_finished.connect(self._drop_tab)
-        self.row.addWidget(self.tab)
+        self.handle_layout = QVBoxLayout()
+        self.handle_layout.setSpacing(0)
+        self.handle_layout.setContentsMargins(0, 0, 0, 0)
+        self.handle_layout.addWidget(self.tab)
+        self.handle_layout.addStretch()
+        self.row.addLayout(self.handle_layout)
         self.panel = QWidget()
         self.row.addWidget(self.panel, 1)
         panel_layout = QVBoxLayout(self.panel)
         panel_layout.setContentsMargins(8, 6, 8, 6)
+        panel_layout.setSpacing(5)
         header = QHBoxLayout()
+        header.setSpacing(4)
         self.back = QPushButton("Objectives")
         self.back.clicked.connect(self.show_objectives)
         self.items_page = CompanionItemsPage(items_catalog) if items_catalog is not None else None
@@ -168,10 +210,6 @@ class CompanionOverlay(QWidget):
         if self.items_page is not None or self.maps_page is not None:
             self.categories = QTabBar()
             self.categories.setExpanding(False)
-            self.categories.setStyleSheet(
-                "QTabBar::tab { color: #e6ecef; padding: 4px 10px; background: #26343a; }"
-                "QTabBar::tab:selected { background: #405b47; }"
-            )
             self.categories.addTab("Quests")
             if self.items_page is not None:
                 self.categories.addTab("Items")
@@ -207,16 +245,17 @@ class CompanionOverlay(QWidget):
         self._create_quick_settings()
         divider = QFrame()
         divider.setFixedHeight(1)
-        divider.setStyleSheet("background: #444;")
+        divider.setProperty("role", "companionDivider")
         panel_layout.addWidget(divider)
         footer = QHBoxLayout()
-        self.gear = QPushButton(chr(0x2699))
+        self.gear = QPushButton(theme.icon("settings", 16), "")
         self.gear.setAccessibleName("Quick settings")
         self.gear.setToolTip("Quick settings")
         self.gear.clicked.connect(self._toggle_quick_settings)
         footer.addWidget(self.gear)
         footer.addStretch()
         self.exit_button = QPushButton("Exit Companion")
+        self.exit_button.setProperty("role", "companionExit")
         self.exit_button.setToolTip("Close the overlay. Open it again from Home.")
         self.exit_button.clicked.connect(self.close)
         footer.addWidget(self.exit_button)
@@ -247,14 +286,20 @@ class CompanionOverlay(QWidget):
         requested = self.options.get("monitor") or self.preferred_screen
         screen = next((screen for screen in screens if screen.name() == requested), QApplication.primaryScreen())
         if screen is not None and self.options:
-            self.row.setDirection(QHBoxLayout.Direction.LeftToRight if self.options["position"] == "left"
+            left = self.options["position"] == "left"
+            self.row.setDirection(QHBoxLayout.Direction.LeftToRight if left
                                   else QHBoxLayout.Direction.RightToLeft)
-            bounds = overlay_geometry(screen.availableGeometry(), self.options, self.state)
+            self.tab.set_direction(left == (self.state == "collapsed"))
+            area = screen.availableGeometry()
+            bounds = overlay_geometry(area, self.options, self.state)
             cursor = QCursor.pos()
             if self.isVisible() and self.geometry().contains(cursor) and not bounds.contains(cursor):
                 # A layout change such as returning from Images can uncover a stationary cursor.
                 self._layout_departure = cursor
+            self.tab.setFixedHeight(min(TAB_HEIGHT, bounds.height()))
+            self.handle_layout.setContentsMargins(0, handle_top(area, self.options) - bounds.top(), 0, 0)
             self.setGeometry(bounds)
+            self.row.activate()
 
     def _drag_tab(self, point, offset):
         if self.state != "collapsed":
@@ -285,9 +330,11 @@ class CompanionOverlay(QWidget):
     def _create_quick_settings(self):
         self.quick = QScrollArea()
         self.quick.setWidgetResizable(True)
+        self.quick.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.quick.viewport().setAutoFillBackground(False)
         contents = QWidget()
         self.quick.setWidget(contents)
+        contents.setAutoFillBackground(False)
         layout = QVBoxLayout(contents)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(3)
@@ -299,6 +346,7 @@ class CompanionOverlay(QWidget):
             ("panel_height", "Panel Height Limit", "%"),
         ):
             label = self._label(title)
+            label.setProperty("role", "companionQuickValue")
             slider = QSlider(Qt.Orientation.Horizontal)
             slider.setAccessibleName(title)
             slider.valueChanged.connect(lambda value, text=title, suffix=unit, target=label:
@@ -311,6 +359,7 @@ class CompanionOverlay(QWidget):
             self.quick_sliders[key] = slider
         self.quick_message = self._label("")
         apply = QPushButton("Apply")
+        apply.setProperty("role", "companionAction")
         apply.clicked.connect(self._apply_quick_settings)
         layout.addWidget(apply)
         layout.addWidget(self.quick_message)
@@ -370,9 +419,9 @@ class CompanionOverlay(QWidget):
         return max(1, opacity * 255 // 100)
 
     def paintEvent(self, event):
-        if self.options:
+        if self.options and not self.panel.isHidden():
             painter = QPainter(self)
-            painter.fillRect(self.rect(), QColor(0, 0, 0, self._background_alpha()))
+            painter.fillRect(self.panel.geometry(), QColor(0, 0, 0, self._background_alpha()))
 
     def set_mode(self, mode):
         if self.mode != mode:
@@ -404,27 +453,43 @@ class CompanionOverlay(QWidget):
         self.expanded_quests.intersection_update(quest_id for quest_id, _ in rows)
         if not rows:
             layout.addWidget(self._label("No pinned quests. Pin a quest in Quests or My PMC Tasks."))
+        states = self.progress.get_quest_statuses(self.mode) if rows else {}
         for quest_id, task in rows:
             if task is None:
                 layout.addWidget(self._label(f"Quest {quest_id[:8]} - cached data unavailable."))
                 continue
             name = name_of(task.get("name"))
             title = QPushButton()
-            title.setStyleSheet("text-align: left; font-weight: bold;")
+            title.setProperty("role", "companionQuest")
+            title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             title.setCheckable(True)
             title.setToolTip(name)
             title.setProperty("quest_id", quest_id)
-            layout.addWidget(title)
+            header = QHBoxLayout()
+            header.setSpacing(6)
+            header.addWidget(title, 1)
+            state = states.get(quest_id)
+            if state in (ACTIVE, FAILED):
+                badge = self._label(STATUS_LABELS[state])
+                badge.setProperty("role", "companionPositive" if state == ACTIVE else "companionWarning")
+                header.addWidget(badge)
+            layout.addLayout(header)
             details = QWidget()
             details_layout = QVBoxLayout(details)
             details_layout.setContentsMargins(10, 2, 0, 5)
             details_layout.setSpacing(3)
-            descriptions = [
-                row["description"] for row in quest_objectives(task)
-                if isinstance(row.get("description"), str) and row["description"].strip()
-            ]
-            for description in descriptions or ["Objective text unavailable."]:
-                details_layout.addWidget(self._label(description))
+            objectives = []
+            for row in quest_objectives(task):
+                description = row.get("description")
+                if not isinstance(description, str) or not description.strip():
+                    continue
+                label = self._label(description)
+                details_layout.addWidget(label)
+                count, objective_id = row.get("count"), row.get("id")
+                if isinstance(count, (int, float)) and 1 < count < float("inf") and objective_id:
+                    objectives.append((label, description, str(objective_id), int(count)))
+            if not details_layout.count():
+                details_layout.addWidget(self._label("Objective text unavailable."))
             guide = self._guide_lookup(task)
             images = guide.images
             if images:
@@ -438,18 +503,23 @@ class CompanionOverlay(QWidget):
             layout.addWidget(details)
             expanded = quest_id in self.expanded_quests
             title.setChecked(expanded)
-            self._show_quest_details(expanded, quest_id, name, title, details)
-            title.toggled.connect(lambda checked, key=quest_id, n=name, button=title, section=details:
-                                  self._show_quest_details(checked, key, n, button, section))
+            self._show_quest_details(expanded, quest_id, name, title, details, objectives)
+            title.toggled.connect(lambda checked, key=quest_id, n=name, button=title, section=details, counters=objectives:
+                                  self._show_quest_details(checked, key, n, button, section, counters))
         layout.addStretch()
         old_content = self.scroll.takeWidget()
         if old_content is not None:
             old_content.hide()
             old_content.deleteLater()
         self.scroll.setWidget(content)
+        content.setAutoFillBackground(False)
         self.scroll.verticalScrollBar().setValue(scroll_position)
 
-    def _show_quest_details(self, expanded, quest_id, name, button, details):
+    def _show_quest_details(self, expanded, quest_id, name, button, details, objectives):
+        if expanded and objectives:
+            saved = self.progress.get_quest_objective_progress(self.mode, quest_id)
+            for label, description, objective_id, count in objectives:
+                label.setText(f"{description}  ·  {saved.get(objective_id, 0)}/{count}")
         button.setText(("- " if expanded else "+ ") + name)
         details.setVisible(expanded)
         if expanded:
@@ -569,10 +639,13 @@ class CompanionOverlay(QWidget):
         self._mouse_engaged = False
         self._layout_departure = None
         self.panel.hide()
-        if self.maps_page is not None and self.categories.currentIndex() == self._maps_index:
+        self._items_selected = False
+        if self.categories is not None:
+            was_showing_maps = self.pages.currentWidget() is self.maps_page
             with QSignalBlocker(self.categories):
                 self.categories.setCurrentIndex(0)
-            self.pages.setCurrentWidget(self.scroll)
+            if was_showing_maps:
+                self.pages.setCurrentWidget(self.scroll)
         self.reposition()
         self._release_search_focus(return_focus=return_focus)
 
@@ -588,9 +661,14 @@ class CompanionOverlay(QWidget):
         else:
             self.collapse()
 
+    def _contains_pointer(self, point):
+        local = self.mapFromGlobal(point)
+        return (self.tab.geometry().contains(local)
+                or (not self.panel.isHidden() and self.panel.geometry().contains(local)))
+
     def enterEvent(self, event):
         super().enterEvent(event)
-        if self.state != "collapsed" and not self.geometry().contains(QCursor.pos()):
+        if self.state != "collapsed" and not self._contains_pointer(QCursor.pos()):
             return
         self._layout_departure = None
         self._cancel_auto_hide()
@@ -607,7 +685,7 @@ class CompanionOverlay(QWidget):
         handle = self.windowHandle()
         if (self.items_page is not None and self.pages.currentWidget() is self.items_page
                 and handle is not None and not handle.flags() & Qt.WindowType.WindowDoesNotAcceptFocus
-                and not self.geometry().contains(cursor)):
+                and not self._contains_pointer(cursor)):
             # Native activation during a search click can lose its Qt mouse
             # release. True departure ends the press; actual grabs still guard auto-hide.
             self._mouse_engaged = False
@@ -672,7 +750,7 @@ class CompanionOverlay(QWidget):
         return False
 
     def _interaction_active(self, cursor, exclude=None):
-        if self.geometry().contains(cursor) or self._mouse_engaged or self.tab.origin is not None:
+        if self._contains_pointer(cursor) or self._mouse_engaged or self.tab.origin is not None:
             return True
         for widget in (QApplication.activePopupWidget(), QApplication.activeModalWidget(), QWidget.mouseGrabber()):
             if widget is not exclude and self._owns_widget(widget):
@@ -686,7 +764,7 @@ class CompanionOverlay(QWidget):
             self.search_cursor_timer.stop()
             return
         cursor = QCursor.pos()
-        if self.geometry().contains(cursor):
+        if self._contains_pointer(cursor):
             self._cancel_auto_hide()
             return
         self._end_departed_search_press(cursor)
