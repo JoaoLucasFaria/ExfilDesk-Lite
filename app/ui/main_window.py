@@ -40,12 +40,14 @@ from app.services.companion_items import CompanionItems
 from app.services.flea_market_prices import FleaMarketPrices
 from app.services.item_thumbnails import ItemThumbnails
 from app.ui.flea_market_page import FleaMarketPage
+from app.ui import desktop_theme as theme
 from app.ui.maps_page import MapsPage
 from app.ui.maps_tab import MapsTab
 from app.ui.items_page import ItemsPage
 from app.ui.my_pmc_page import MyPMCPage
 from app.ui.settings_page import SettingsPage
 from app.ui.onboarding_page import OnboardingPage
+from app.ui.windows_caption import apply_dark_caption
 
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtCore import QSettings, QSignalBlocker, Qt
@@ -55,7 +57,6 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QApplication,
     QStackedWidget,
-    QStyle,
     QComboBox,
     QHBoxLayout,
     QLabel,
@@ -199,55 +200,47 @@ class TarkovWikiLite(QMainWindow):
         sidebar.setFixedWidth(205)
 
         sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(15, 22, 15, 16)
-        sidebar_layout.setSpacing(8)
+        sidebar_layout.setContentsMargins(12, 17, 12, 13)
+        sidebar_layout.setSpacing(5)
 
-        logo = QLabel(APP_NAME)
-        logo.setStyleSheet("""
-            color: #bdd393;
-            font-size: 20px;
-            font-weight: bold;
-            padding-bottom: 12px;
-        """)
-        sidebar_layout.addWidget(logo)
+        brand = QWidget()
+        brand.setObjectName("BrandBlock")
+        brand_layout = QHBoxLayout(brand)
+        brand_layout.setContentsMargins(5, 0, 0, 3)
+        brand_layout.setSpacing(theme.SMALL)
+        mark = QLabel()
+        mark.setPixmap(theme.icon("brand", 34).pixmap(34, 34))
+        brand_layout.addWidget(mark)
+        brand_text = QVBoxLayout()
+        brand_text.setSpacing(1)
+        name, edition = APP_NAME.split(" · ", 1)
+        brand_text.addWidget(self._theme_label(name, "brand"))
+        brand_text.addWidget(self._theme_label(edition, "brandEdition"))
+        brand_layout.addLayout(brand_text, 1)
+        sidebar_layout.addWidget(brand)
         if self.is_sandbox:
-            indicator = QLabel("PMC SANDBOX\nTemporary profile")
-            indicator.setStyleSheet("color: #ffd37a; font-weight: bold; padding-bottom: 8px;")
-            sidebar_layout.addWidget(indicator)
+            indicator = self._theme_label("PMC SANDBOX · Temporary", "sandboxBadge")
+            indicator.setToolTip("Temporary profile")
+            sidebar_layout.addWidget(indicator, alignment=Qt.AlignmentFlag.AlignLeft)
+        sidebar_layout.addSpacing(8)
+        sidebar_layout.addWidget(self._theme_divider())
+        sidebar_layout.addSpacing(5)
 
-        navigation = [
-            ("home", "⌂  Home"),
-            ("my_pmc", "*  My PMC"),
-            ("quests", "☷  Quests"),
-            ("items", "▣  Items"),
-            ("flea", "$  Flea Market"),
-            ("maps", "Maps"),
-            ("settings", "Settings"),
-        ]
+        for page_id, text in theme.NAVIGATION:
+            if page_id == "settings":
+                continue
+            sidebar_layout.addWidget(self._nav_button(page_id, text))
 
-        for page_id, text in navigation:
-            button = QPushButton(text)
-            button.setObjectName("NavButton")
-            button.setCheckable(True)
-            button.setMinimumHeight(44)
-
-            button.clicked.connect(
-                lambda checked=False, target=page_id:
-                    self.open_page(target)
-            )
-
-            sidebar_layout.addWidget(button)
-            self.nav_buttons[page_id] = button
-
+        sidebar_layout.addSpacing(6)
         companion = QPushButton("Open Companion")
         companion.setObjectName("CompanionAction")
-        companion.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon))
-        companion.setMinimumHeight(44)
+        companion.setIcon(theme.icon("companion"))
+        companion.setMinimumHeight(38)
         companion.clicked.connect(self.open_companion_mode)
-
-        settings_index = sidebar_layout.indexOf(self.nav_buttons["settings"])
-        sidebar_layout.insertWidget(settings_index, companion)
-        sidebar_layout.insertStretch(settings_index + 1)
+        sidebar_layout.addWidget(companion)
+        sidebar_layout.addStretch()
+        sidebar_layout.addWidget(self._theme_divider())
+        sidebar_layout.addWidget(self._nav_button("settings", "Settings"))
 
         root_layout.addWidget(sidebar)
 
@@ -341,91 +334,7 @@ class TarkovWikiLite(QMainWindow):
             for button in self.nav_buttons.values():
                 button.setEnabled(False)
 
-        # Global dark theme
-        self.setStyleSheet("""
-            QWidget {
-                background-color: #12191d;
-                color: #e6ecef;
-                font-family: 'Segoe UI';
-                font-size: 13px;
-            }
-
-            QWidget#Sidebar {
-                background-color: #192328;
-                border-right: 1px solid #344148;
-            }
-
-            QPushButton#NavButton, QPushButton#CompanionAction {
-                background-color: transparent;
-                border: none;
-                border-radius: 7px;
-                padding: 12px;
-                text-align: left;
-                color: #aab9bd;
-                font-weight: 500;
-            }
-
-            QPushButton#NavButton:hover, QPushButton#CompanionAction:hover {
-                background-color: #2b393a;
-                color: #ffffff;
-            }
-
-            QPushButton#CompanionAction {
-                color: #bdd393;
-            }
-
-            QPushButton#NavButton:checked {
-                background-color: #405b47;
-                color: #ffffff;
-                font-weight: bold;
-            }
-
-            QFrame#HomeOverview {
-                background-color: #1b252b;
-                border: 1px solid #344148;
-                border-radius: 8px;
-            }
-
-            QFrame#HomeOverview QLabel {
-                background-color: transparent;
-            }
-
-            QLineEdit, QComboBox, QPushButton {
-                background-color: #263238;
-                border: 1px solid #41545b;
-                border-radius: 6px;
-                padding: 9px;
-            }
-
-            QListWidget, QTextBrowser {
-                background-color: #1b252b;
-                border: 1px solid #41545b;
-                border-radius: 6px;
-                padding: 8px;
-            }
-
-            QListWidget::item {
-                padding: 6px;
-            }
-
-            QListWidget::item:selected {
-                background-color: #426146;
-            }
-
-            QPushButton#PinnedQuest {
-                background-color: #25342f;
-                border: 1px solid #3d5045;
-                border-radius: 7px;
-                padding: 11px;
-                text-align: left;
-                color: #dce9d1;
-            }
-
-            QPushButton#PinnedQuest:hover {
-                background-color: #344d3b;
-                border: 1px solid #91ad82;
-            }
-        """)
+        self.setStyleSheet(theme.DESKTOP_QSS)
 
         if self._onboarding_pending:
             self.open_page("onboarding")
@@ -507,6 +416,10 @@ class TarkovWikiLite(QMainWindow):
         if first_open or options != self._applied_companion_options:
             self._place_companion(companion, options, first_open)
             self._applied_companion_options = options
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        apply_dark_caption(self, theme.BACKGROUND, theme.TEXT)
 
     def closeEvent(self, event):
         overlay = getattr(self, "overlay_window", None)
@@ -649,7 +562,7 @@ class TarkovWikiLite(QMainWindow):
                 "No pinned quests yet. Pin one in Quests or My PMC Tasks."
             )
             empty.setWordWrap(True)
-            empty.setStyleSheet("color: #82989d;")
+            empty.setProperty("role", "empty")
             self.home_pins_layout.addWidget(empty)
             return
 
@@ -677,21 +590,13 @@ class TarkovWikiLite(QMainWindow):
 
             card = QFrame()
             card.setObjectName("HomeQuestCard")
-            card.setStyleSheet("""
-                QFrame#HomeQuestCard {
-                    background-color: #1b252b;
-                    border: 1px solid #405348;
-                    border-radius: 8px;
-                }
-            """)
-
             card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(8, 8, 8, 8)
+            card_layout.setContentsMargins(3, 3, 3, 3)
             card_layout.setSpacing(4)
 
             button = QPushButton()
             button.setObjectName("PinnedQuest")
-            button.setMinimumHeight(68)
+            button.setMinimumHeight(49)
             button.setSizePolicy(
                 QSizePolicy.Policy.Expanding,
                 QSizePolicy.Policy.Fixed
@@ -741,7 +646,7 @@ class TarkovWikiLite(QMainWindow):
 
             arrow = "▼" if expanded else "▶"
             button.setText(
-                f"{arrow}  [PIN]  {name}\n{summary}"
+                f"{arrow}  {name}\n     {summary}"
             )
 
     def build_home_quest_details(
@@ -773,9 +678,7 @@ class TarkovWikiLite(QMainWindow):
         trader = QLabel(
             f"TRADER: {get_trader_name(task.get('trader'))}"
         )
-        trader.setStyleSheet(
-            "color: #bdd393; font-weight: bold;"
-        )
+        trader.setProperty("role", "sectionTitle")
         layout.addWidget(trader)
 
         description = (
@@ -803,9 +706,7 @@ class TarkovWikiLite(QMainWindow):
             layout.addWidget(description_label)
 
         objective_title = QLabel("OBJECTIVES")
-        objective_title.setStyleSheet(
-            "color: #bdd393; font-weight: bold;"
-        )
+        objective_title.setProperty("role", "sectionTitle")
         layout.addWidget(objective_title)
 
         objectives = task.get("objectives") or []
@@ -950,6 +851,29 @@ class TarkovWikiLite(QMainWindow):
             f"Recorded quests  ·  {counts[ACTIVE]} active  ·  {counts[COMPLETED]} completed"
         )
 
+    @staticmethod
+    def _theme_label(text, role):
+        label = QLabel(text)
+        label.setProperty("role", role)
+        return label
+
+    @staticmethod
+    def _theme_divider():
+        line = QFrame()
+        line.setProperty("role", "divider")
+        line.setFixedHeight(1)
+        return line
+
+    def _nav_button(self, page_id, text):
+        button = QPushButton(text)
+        button.setObjectName("NavButton")
+        button.setIcon(theme.icon(page_id))
+        button.setCheckable(True)
+        button.setMinimumHeight(38)
+        button.clicked.connect(lambda _checked=False: self.open_page(page_id))
+        self.nav_buttons[page_id] = button
+        return button
+
     def _create_home_page(self) -> QWidget:
         """Show the active PMC profile and keep pinned quests within reach."""
         self.home_expanded_quest_id = None
@@ -962,87 +886,97 @@ class TarkovWikiLite(QMainWindow):
         page.setFrameShape(QFrame.Shape.NoFrame)
 
         content = QWidget()
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(10)
+        shell = QHBoxLayout(content)
+        shell.setContentsMargins(theme.PAGE_PADDING, theme.PAGE_PADDING, theme.PAGE_PADDING, theme.PAGE_PADDING)
+        dashboard = QWidget()
+        dashboard.setMaximumWidth(theme.DASHBOARD_MAX_WIDTH)
+        shell.addStretch()
+        shell.addWidget(dashboard, 1)
+        shell.addStretch()
+        layout = QVBoxLayout(dashboard)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(theme.SPACING)
         layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
 
-        title = QLabel(APP_NAME)
+        hero = QFrame()
+        hero.setObjectName("HomeHero")
+        hero_layout = QHBoxLayout(hero)
+        hero_layout.setContentsMargins(23, 17, 22, 18)
+        introduction = QVBoxLayout()
+        introduction.setSpacing(4)
+        title = self._theme_label(APP_NAME, "pageTitle")
         title.setWordWrap(True)
-        title.setStyleSheet("font-size: 25px; font-weight: bold; color: #dce9d1;")
-        layout.addWidget(title)
-
-        slogan = QLabel("Your lightweight companion, from raid to exfil.")
+        introduction.addWidget(title)
+        slogan = self._theme_label("Your lightweight companion, from raid to exfil.", "dashboardDetail")
         slogan.setWordWrap(True)
-        slogan.setStyleSheet("color: #a3b2b3;")
-        layout.addWidget(slogan)
+        introduction.addWidget(slogan)
+        hero_layout.addLayout(introduction, 1)
+        mark = QLabel()
+        mark.setPixmap(theme.icon("brand", 53).pixmap(53, 53))
+        hero_layout.addWidget(mark, alignment=Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(hero)
 
-        self.home_setup_hint = QLabel()
+        self.home_setup_hint = self._theme_label("", "status")
         self.home_setup_hint.setWordWrap(True)
-        self.home_setup_hint.setStyleSheet("color: #a3b2b3;")
         self.home_setup_hint.hide()
         layout.addWidget(self.home_setup_hint)
 
         overview = QFrame()
-        overview.setObjectName("HomeOverview")
-        overview_layout = QHBoxLayout(overview)
-        overview_layout.setContentsMargins(14, 10, 14, 10)
-        details = QVBoxLayout()
-        details.setSpacing(4)
-        summary_title = QLabel("My PMC")
-        summary_title.setStyleSheet("color: #bdd393; font-weight: bold;")
-        details.addWidget(summary_title)
-        self.home_pmc_identity = QLabel()
+        overview.setProperty("role", "card")
+        overview_layout = QVBoxLayout(overview)
+        padding = theme.CARD_PADDING
+        overview_layout.setContentsMargins(padding, theme.SPACING, padding, theme.SPACING)
+        overview_layout.setSpacing(theme.SMALL)
+        header = QHBoxLayout()
+        header.addWidget(self._theme_label("My PMC", "sectionTitle"))
+        header.addStretch()
+        open_pmc = QPushButton("Open My PMC")
+        open_pmc.setProperty("role", "primary")
+        open_pmc.clicked.connect(lambda: self.open_page("my_pmc"))
+        header.addWidget(open_pmc)
+        overview_layout.addLayout(header)
+
+        self.home_pmc_identity = self._theme_label("", "identity")
         self.home_pmc_identity.setTextFormat(Qt.TextFormat.PlainText)
         self.home_pmc_identity.setWordWrap(True)
-        details.addWidget(self.home_pmc_identity)
-        self.home_pmc_progress = QLabel()
+        overview_layout.addWidget(self.home_pmc_identity)
+        self.home_pmc_progress = self._theme_label("", "dashboardDetail")
         self.home_pmc_progress.setWordWrap(True)
-        self.home_pmc_progress.setStyleSheet("color: #a3b2b3; font-size: 12px;")
-        details.addWidget(self.home_pmc_progress)
-        overview_layout.addLayout(details, 1)
-        open_pmc = QPushButton("Open My PMC")
-        open_pmc.clicked.connect(lambda: self.open_page("my_pmc"))
-        overview_layout.addWidget(open_pmc)
+        overview_layout.addWidget(self.home_pmc_progress)
         layout.addWidget(overview)
 
-        pinned_title = QLabel("Pinned quests")
-        pinned_title.setStyleSheet("""
-            color: #bdd393;
-            font-size: 15px;
-            font-weight: bold;
-            margin-top: 10px;
-        """)
-        layout.addWidget(pinned_title)
+        shortcuts = QHBoxLayout()
+        shortcuts.setSpacing(theme.SMALL)
+        self.home_shortcuts = {}
+        for key, text in (*theme.NAVIGATION[2:6], ("companion", "Companion")):
+            button = QPushButton(text)
+            button.setIcon(theme.icon(key))
+            if key == "companion":
+                button.clicked.connect(self.open_companion_mode)
+            else:
+                button.clicked.connect(lambda _checked=False, target=key: self.open_page(target))
+            shortcuts.addWidget(button, 1)
+            self.home_shortcuts[key] = button
+        layout.addLayout(shortcuts)
 
-        self.home_pins_info = QLabel(
-            "Loading pinned quests..."
-        )
-        self.home_pins_info.setStyleSheet(
-            "color: #9babad; font-size: 12px;"
-        )
-        layout.addWidget(self.home_pins_info)
+        layout.addSpacing(5)
+        layout.addWidget(self._theme_divider())
+        pinned_header = QHBoxLayout()
+        pinned_header.addWidget(self._theme_label("Pinned quests", "sectionTitle"))
+        pinned_header.addStretch()
+        self.home_pins_info = self._theme_label("Loading pinned quests...", "dashboardDetail")
+        pinned_header.addWidget(self.home_pins_info)
+        layout.addLayout(pinned_header)
 
         self.home_pins_container = QWidget()
-        self.home_pins_layout = QVBoxLayout(
-            self.home_pins_container
-        )
-        self.home_pins_layout.setContentsMargins(
-            0, 0, 0, 0
-        )
-        self.home_pins_layout.setSpacing(10)
-        self.home_pins_layout.setSizeConstraint(
-            QLayout.SizeConstraint.SetMinimumSize
-        )
-
+        self.home_pins_layout = QVBoxLayout(self.home_pins_container)
+        self.home_pins_layout.setContentsMargins(0, 0, 0, 0)
+        self.home_pins_layout.setSpacing(theme.SMALL)
+        self.home_pins_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         layout.addWidget(self.home_pins_container)
-
         layout.addStretch()
         page.setWidget(content)
-
         return page
-
-
 
     def _create_quests_page(self) -> QWidget:
         """Create the quest browser page."""

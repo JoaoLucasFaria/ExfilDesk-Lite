@@ -1,0 +1,158 @@
+"""Hybrid Lite Tactical styles and lightweight icons for the desktop shell."""
+
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
+
+BACKGROUND = "#12191d"
+SURFACE = "#192328"
+RAISED = "#202d32"
+BORDER = "#34454b"
+CONTROL_BORDER = "#52666e"
+TEXT = "#edf2ef"
+MUTED = "#a9bbc1"
+OLIVE = "#bdd393"
+OLIVE_DARK = "#405b47"
+AMBER = "#e0b47c"
+DISABLED = "#829196"
+
+SMALL = 8
+SPACING = 12
+CARD_PADDING = 18
+PAGE_PADDING = 24
+DASHBOARD_MAX_WIDTH = 1360
+
+NAVIGATION = (
+    ("home", "Home"), ("my_pmc", "My PMC"), ("quests", "Quests"),
+    ("items", "Items"), ("flea", "Flea Market"), ("maps", "Maps"),
+    ("settings", "Settings"),
+)
+
+# Each stroke uses the same 24-unit viewbox. Render once per button, including
+# high-DPI and disabled states.
+_STROKES = {
+    "brand": (((4, 7), (12, 3), (20, 7), (20, 15), (12, 21), (4, 15), (4, 7)),
+              ((8, 14), (12, 10), (16, 14))),
+    "home": (((3, 11), (12, 4), (21, 11)), ((6, 10), (6, 20), (18, 20), (18, 10)),
+             ((10, 20), (10, 14), (14, 14), (14, 20))),
+    "my_pmc": (((5, 6), (12, 3), (19, 6), (18, 15), (12, 21), (6, 15), (5, 6)),
+               ((9, 12), (11, 14), (15, 9))),
+    "quests": (((6, 4), (16, 4), (19, 7), (19, 20), (6, 20), (6, 4)),
+               ((9, 9), (15, 9)), ((9, 13), (16, 13)), ((9, 16), (14, 16))),
+    "items": (((4, 8), (12, 4), (20, 8), (20, 16), (12, 20), (4, 16), (4, 8), (12, 12), (20, 8)),
+              ((12, 12), (12, 20))),
+    "flea": (((4, 8), (20, 8), (16, 4)), ((20, 16), (4, 16), (8, 20))),
+    "maps": (((4, 7), (9, 4), (15, 7), (20, 4), (20, 17), (15, 20), (9, 17), (4, 20), (4, 7)),
+             ((9, 4), (9, 17)), ((15, 7), (15, 20))),
+    "companion": (((3, 5), (21, 5), (21, 17), (3, 17), (3, 5)),
+                  ((8, 21), (16, 21)), ((12, 17), (12, 21)), ((7, 12), (10, 12), (12, 9), (15, 12), (17, 12))),
+    "settings": (((5, 6), (19, 6)), ((5, 12), (19, 12)), ((5, 18), (19, 18)),
+                 ((9, 4), (9, 8)), ((15, 10), (15, 14)), ((10, 16), (10, 20))),
+}
+
+
+def icon(name, size=18):
+    result = QIcon()
+    for mode, state, color in (
+        (QIcon.Mode.Normal, QIcon.State.Off, MUTED),
+        (QIcon.Mode.Active, QIcon.State.Off, OLIVE),
+        (QIcon.Mode.Normal, QIcon.State.On, OLIVE),
+        (QIcon.Mode.Disabled, QIcon.State.Off, DISABLED),
+        (QIcon.Mode.Disabled, QIcon.State.On, DISABLED),
+    ):
+        for scale in (1, 2):
+            pixmap = QPixmap(size * scale, size * scale)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.scale(size * scale / 24, size * scale / 24)
+            painter.setPen(QPen(QColor(OLIVE if name == "brand" else color), 1.6, Qt.PenStyle.SolidLine,
+                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            for stroke in _STROKES[name]:
+                painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in stroke]))
+            painter.end()
+            pixmap.setDevicePixelRatio(scale)
+            result.addPixmap(pixmap, mode, state)
+    return result
+
+
+DESKTOP_QSS = f"""
+QWidget {{ background-color: {BACKGROUND}; color: {TEXT}; font-family: 'Segoe UI'; font-size: 13px; }}
+QLabel {{ background-color: transparent; }}
+QLabel[role="pageTitle"] {{ color: {TEXT}; font-size: 32px; font-weight: 700; }}
+QLabel[role="sectionTitle"] {{ color: {TEXT}; font-size: 17px; font-weight: 600; }}
+QLabel[role="muted"] {{ color: {MUTED}; }}
+QLabel[role="dashboardDetail"] {{ color: {MUTED}; font-size: 14px; }}
+QLabel[role="identity"] {{ color: {TEXT}; font-size: 18px; font-weight: 600; }}
+QLabel[role="status"] {{ color: {AMBER}; }}
+QLabel[role="sandboxBadge"] {{
+    color: {AMBER}; background-color: #2a2821; border: 1px solid #534636;
+    border-radius: 4px; padding: 2px 5px; font-size: 11px;
+}}
+QLabel[role="brand"] {{ color: {TEXT}; font-size: 15px; font-weight: 700; }}
+QLabel[role="brandEdition"] {{ color: {OLIVE}; font-size: 11px; font-weight: 700; }}
+QLabel[role="empty"] {{ color: {MUTED}; padding: 13px 15px; }}
+QFrame[role="divider"] {{ background-color: {BORDER}; }}
+
+QWidget#Sidebar {{ background-color: {SURFACE}; border-right: 1px solid {BORDER}; }}
+QWidget#Sidebar QWidget#BrandBlock {{ background-color: transparent; }}
+QPushButton, QLineEdit, QComboBox {{
+    background-color: {RAISED}; border: 1px solid {CONTROL_BORDER};
+    border-radius: 6px; padding: 7px 10px;
+}}
+QComboBox {{ padding-right: 24px; }}
+QComboBox::drop-down {{ width: 21px; subcontrol-origin: padding; subcontrol-position: top right; }}
+QComboBox QAbstractItemView {{ background-color: {SURFACE}; selection-background-color: {OLIVE_DARK}; }}
+QLineEdit {{ placeholder-text-color: {MUTED}; }}
+QPushButton:hover, QLineEdit:hover, QComboBox:hover {{ background-color: #29383d; border-color: #718288; }}
+QPushButton:checked, QPushButton:pressed {{ background-color: {OLIVE_DARK}; color: {TEXT}; }}
+QPushButton[role="primary"] {{ background-color: {OLIVE}; color: {BACKGROUND}; border-color: {OLIVE}; font-weight: 600; }}
+QPushButton[role="primary"]:hover {{ background-color: #cfdfa9; color: {BACKGROUND}; }}
+QPushButton[role="primary"]:pressed {{ background-color: #a8bd82; }}
+QPushButton#NavButton, QPushButton#CompanionAction {{
+    color: {MUTED}; background-color: transparent; text-align: left; font-size: 14px;
+    border: 1px solid transparent; border-radius: 6px; padding: 7px 9px;
+}}
+QPushButton#NavButton:hover, QPushButton#CompanionAction:hover {{ color: {TEXT}; background-color: #2a383d; }}
+QPushButton#NavButton:checked {{
+    color: {TEXT}; background-color: #2d4036; border-color: {OLIVE_DARK};
+    border-left: 3px solid {OLIVE}; padding-left: 7px; font-weight: 600;
+}}
+QPushButton#CompanionAction {{ color: {OLIVE}; background-color: transparent; border-color: #63765f; }}
+QPushButton#CompanionAction:hover {{ color: {OLIVE}; background-color: #293537; border-color: {OLIVE}; }}
+
+QFrame[role="card"], QFrame#HomeQuestCard {{
+    background-color: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px;
+}}
+QFrame#HomeHero {{
+    background-color: #1d2b29; border: 1px solid #42574a;
+    border-left: 3px solid {OLIVE}; border-radius: 8px;
+}}
+QFrame#HomeQuestCard QWidget {{ background-color: transparent; }}
+QFrame#HomeQuestCard QPushButton {{ background-color: {RAISED}; }}
+QFrame#HomeQuestCard QPushButton:hover {{ background-color: #29383d; }}
+QFrame#HomeQuestCard QPushButton#PinnedQuest {{
+    text-align: left; color: {TEXT}; background-color: transparent;
+    border: 1px solid transparent; padding: 7px 11px; font-size: 14px;
+}}
+QFrame#HomeQuestCard QPushButton#PinnedQuest:hover {{ background-color: #293b33; }}
+QFrame#HomeQuestCard QPushButton#PinnedQuest:focus {{ border-color: {OLIVE}; }}
+
+QListWidget, QTextBrowser, QTableView {{
+    background-color: {SURFACE}; alternate-background-color: {RAISED};
+    border: 1px solid {BORDER}; border-radius: 6px;
+    selection-background-color: #365041; selection-color: {TEXT};
+}}
+QListWidget::item {{ padding: 6px; }}
+QListWidget::item:hover:!selected, QTableView::item:hover:!selected {{ background-color: #2a383d; }}
+QHeaderView::section {{
+    background-color: {RAISED}; color: {MUTED}; padding: 6px 8px;
+    border: none; border-bottom: 1px solid {BORDER};
+}}
+QPushButton:focus, QLineEdit:focus, QComboBox:focus,
+QPushButton#NavButton:focus, QPushButton#CompanionAction:focus,
+QListWidget:focus, QTableView:focus {{ border-color: {OLIVE}; }}
+QPushButton:disabled, QLineEdit:disabled, QComboBox:disabled,
+QPushButton#NavButton:disabled, QPushButton#CompanionAction:disabled {{
+    color: {DISABLED}; background-color: {SURFACE}; border-color: {BORDER};
+}}
+"""
