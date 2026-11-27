@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -28,12 +29,13 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QSplitter,
     QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
 
+from app.ui import desktop_theme as theme
+from app.ui.quests_presentation import QuestBrowserSplitter
 from app.ui.key_details_html import key_details_html
 from app.ui.guide_viewer import GuideDialog
 from app.services.item_key_guides import KEY_FIELDS
@@ -123,22 +125,16 @@ class ItemsPage(QWidget):
         self._image_errors: list[str] = []
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(24, 24, 24, 20)
-        root.setSpacing(12)
-
-        title = QLabel("ITEMS")
-        title.setStyleSheet(
-            "font-size: 24px; font-weight: bold; color: #bdd393;"
-        )
-        root.addWidget(title)
-
-        subtitle = QLabel(
-            "Browse item data and quest requirements. "
-            "Personal stash planning belongs in My PMC."
-        )
-        subtitle.setStyleSheet("color: #9babad; font-size: 12px;")
-        subtitle.setWordWrap(True)
-        root.addWidget(subtitle)
+        root.setContentsMargins(22, 18, 22, 18)
+        root.setSpacing(8)
+        banner = QFrame()
+        banner.setProperty("role", "card")
+        banner_layout = QVBoxLayout(banner)
+        banner_layout.setContentsMargins(12, 8, 12, 8)
+        banner_layout.setSpacing(5)
+        title = QLabel("Items")
+        title.setProperty("role", "sectionTitle")
+        banner_layout.addWidget(title)
 
         toolbar = QHBoxLayout()
         self.search_input = QLineEdit()
@@ -155,7 +151,8 @@ class ItemsPage(QWidget):
 
         self.refresh_button = QPushButton("Refresh")
         toolbar.addWidget(self.refresh_button)
-        root.addLayout(toolbar)
+        banner_layout.addLayout(toolbar)
+        root.addWidget(banner)
 
         self.search_timer = QTimer(self)
         self.search_timer.setSingleShot(True)
@@ -165,7 +162,7 @@ class ItemsPage(QWidget):
         self.refresh_button.clicked.connect(self._start_search)
         self.mode_combo.currentIndexChanged.connect(self._render_details)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter = QuestBrowserSplitter(Qt.Orientation.Horizontal)
         splitter.setChildrenCollapsible(False)
 
         left = QWidget()
@@ -174,10 +171,16 @@ class ItemsPage(QWidget):
         left_layout.setSpacing(8)
 
         self.results_status = QLabel("Open Items to search the item catalog.")
-        self.results_status.setStyleSheet("color: #9babad;")
+        self.results_status.setProperty("role", "muted")
+        self.results_status.setWordWrap(True)
         left_layout.addWidget(self.results_status)
 
         self.items_list = QListWidget()
+        self.items_list.setObjectName("CatalogResults")
+        self.items_list.setAccessibleName("Item search results")
+        self.items_list.setMouseTracking(True)
+        self.items_list.setAlternatingRowColors(True)
+        self.items_list.setMinimumHeight(72)
         self.items_list.currentItemChanged.connect(self._select_item)
         left_layout.addWidget(self.items_list, 1)
 
@@ -194,19 +197,17 @@ class ItemsPage(QWidget):
         left_layout.addLayout(pagination)
         splitter.addWidget(left)
 
-        right = QWidget()
+        right = QFrame()
+        right.setProperty("role", "card")
         right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setContentsMargins(8, 8, 8, 8)
         right_layout.setSpacing(10)
 
         header = QHBoxLayout()
         self.image_label = QLabel("No image")
-        self.image_label.setFixedSize(152, 152)
+        self.image_label.setFixedSize(84, 84)
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image_label.setStyleSheet(
-            "background: #1b252b; border: 1px solid #41545b; "
-            "border-radius: 7px; color: #82989d;"
-        )
+        self.image_label.setProperty("role", "catalogImage")
         header.addWidget(self.image_label)
 
         self.item_title = QLabel("Select an item")
@@ -215,13 +216,13 @@ class ItemsPage(QWidget):
         self.item_title.setAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
-        self.item_title.setStyleSheet(
-            "font-size: 19px; font-weight: bold; color: #dce9d1;"
-        )
+        self.item_title.setProperty("role", "identity")
         header.addWidget(self.item_title, 1)
         right_layout.addLayout(header)
 
         self.details = QTextBrowser()
+        self.details.document().setDefaultStyleSheet(theme.CATALOG_DETAIL_CSS)
+        self.details.setMinimumHeight(64)
         self.details.setOpenLinks(False)
         self.details.setOpenExternalLinks(False)
         self.details.anchorClicked.connect(self._open_link)
@@ -237,7 +238,7 @@ class ItemsPage(QWidget):
         root.addWidget(splitter, 1)
 
         self.status = QLabel("Data is loaded on demand from the public API.")
-        self.status.setStyleSheet("color: #82989d; font-size: 11px;")
+        self.status.setProperty("role", "muted")
         self.status.setWordWrap(True)
         root.addWidget(self.status)
         self._update_pagination()
@@ -325,7 +326,8 @@ class ItemsPage(QWidget):
             self.status.setText("Could not retrieve item search results.")
         else:
             count = self.items_list.count()
-            self.results_status.setText(f"{count} items on this page")
+            noun = "item" if count == 1 else "items"
+            self.results_status.setText(f"{count} {noun} on this page" if count else "No matching items")
             index = self.browser.index
             if index is not None and index.loading:
                 self.status.setText(
@@ -344,6 +346,7 @@ class ItemsPage(QWidget):
             if count:
                 self.items_list.setCurrentRow(0)
             else:
+                self._clear_image()
                 self.item_title.setText("No items found")
                 self.details.setHtml("<p>No items match this search.</p>")
         self._update_pagination()
@@ -454,6 +457,9 @@ class ItemsPage(QWidget):
                 parts.append(
                     f'<p><a href="{esc(wiki)}">Open original wiki page</a></p>'
                 )
+
+        if parts:
+            parts.insert(0, "<h3>Overview</h3>")
 
         # Key usage and acquisition notes are curated independently of
         # the game's personal progress, and require no additional network calls.
@@ -747,9 +753,9 @@ class ItemsPage(QWidget):
         required = ", ".join(self._ingredient_html(x) for x in recipe["required"])
         rewards = ", ".join(self._ingredient_html(x) for x in recipe["rewards"])
         return (
-            f"<li>{head}<br>"
-            f"<small>Requires:</small> {required}<br>"
-            f"<small>Gives:</small> {rewards}</li>"
+            f'<p style="margin: 0 0 7px 10px;">{head}<br>'
+            f"<b>Requires:</b> {required}<br>"
+            f'<b style="color: {theme.OLIVE};">Gives:</b> {rewards}</p>'
         )
 
     def _recipe_html(self, item_id: str, mode: str) -> list[str]:
@@ -780,15 +786,13 @@ class ItemsPage(QWidget):
             if state == "empty":
                 continue
             recipes = self.recipes.recipes_for(mode, kind, item_id, side)
-            parts.append(f"<h4>{esc(title)} ({len(recipes)})</h4>")
+            parts.append(f'<h4 style="margin-top: 10px;">{esc(title)} ({len(recipes)})</h4>')
             if not recipes:
                 parts.append("<p><small>None found in this mode.</small></p>")
                 continue
             limit = len(recipes) if self._recipe_show_all else 12
-            parts.append("<ul>")
             for recipe in recipes[:limit]:
                 parts.append(self._single_recipe_html(recipe, kind))
-            parts.append("</ul>")
             if len(recipes) > limit:
                 parts.append(
                     f'<p><a href="recipes://show-all">Show all {len(recipes)} recipes</a></p>'
@@ -1292,6 +1296,13 @@ class ItemsPage(QWidget):
             return
         self._request_next_image()
 
+    def _show_image(self, pixmap: QPixmap) -> None:
+        bounds = self.image_label.size()
+        if pixmap.width() >= bounds.width() or pixmap.height() >= bounds.height():
+            pixmap = pixmap.scaled(bounds.width() - 4, bounds.height() - 4, Qt.AspectRatioMode.KeepAspectRatio,
+                                   Qt.TransformationMode.SmoothTransformation)
+        self.image_label.setPixmap(pixmap)
+
     def _request_next_image(self) -> None:
         """Try the next available image URL, retaining request generation."""
         if not self._image_candidates:
@@ -1308,7 +1319,7 @@ class ItemsPage(QWidget):
         url = self._image_candidates.pop(0)
         if url in self._image_cache:
             self._image_cache.move_to_end(url)
-            self.image_label.setPixmap(self._image_cache[url])
+            self._show_image(self._image_cache[url])
             return
 
         image_generation = self._image_generation
@@ -1367,7 +1378,7 @@ class ItemsPage(QWidget):
                     self._image_cache.popitem(last=False)
                 if self.thumbnails is not None:
                     self.thumbnails.remember_item(item_id, pixmap)
-                self.image_label.setPixmap(pixmap)
+                self._show_image(pixmap)
             finally:
                 reply.deleteLater()
 

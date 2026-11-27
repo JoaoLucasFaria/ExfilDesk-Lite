@@ -4,14 +4,16 @@ from datetime import datetime, timezone
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFormLayout, QHeaderView, QHBoxLayout, QLabel,
-    QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyle, QTableWidget,
+    QAbstractItemView, QComboBox, QFormLayout, QFrame, QGridLayout, QHeaderView, QHBoxLayout, QLabel,
+    QLineEdit, QPushButton, QScrollArea, QSizePolicy, QStyle, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from app.services.companion_items import best_trader_resale
 from app.services.flea_market_prices import TTL, gross_per_slot
 from app.services.item_search_index import search_index
+from app.ui import desktop_theme as theme
+from app.ui.quests_presentation import QuestBrowserSplitter
 from app.ui.market_labels import DASH, _quote_age, _rub, _utc
 from app.ui.pmc_item_usage_panel import PmcItemUsagePanel
 
@@ -42,22 +44,29 @@ class FleaMarketPage(QWidget):
         self._placeholder = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
 
         root = QVBoxLayout(self)
-        banner = QHBoxLayout()
-        heading = QVBoxLayout()
-        title = QLabel("<h2>Flea Market</h2>")
-        heading.addWidget(title)
-        heading.addWidget(_plain_label("Market prices & trader comparison"))
-        banner.addLayout(heading, 1)
+        root.setContentsMargins(22, 18, 22, 18)
+        root.setSpacing(8)
+        banner = QFrame()
+        banner.setProperty("role", "card")
+        header = QVBoxLayout(banner)
+        header.setContentsMargins(12, 8, 12, 8)
+        header.setSpacing(5)
+        heading = QHBoxLayout()
+        title = QLabel("Flea Market")
+        title.setProperty("role", "sectionTitle")
+        heading.addWidget(title, 1)
         self.mode_label = QLabel()
-        banner.addWidget(self.mode_label)
+        self.mode_label.setProperty("role", "positive")
+        heading.addWidget(self.mode_label)
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(lambda: prices.ensure(self.mode, force=True))
-        banner.addWidget(self.refresh_button)
-        root.addLayout(banner)
+        heading.addWidget(self.refresh_button)
+        header.addLayout(heading)
         self.source = _plain_label()
-        root.addWidget(self.source)
-
-        split = QSplitter(Qt.Orientation.Horizontal)
+        self.source.setProperty("role", "muted")
+        header.addWidget(self.source)
+        root.addWidget(banner)
+        split = QuestBrowserSplitter(Qt.Orientation.Horizontal)
         browser = QWidget()
         left = QVBoxLayout(browser)
         left.setContentsMargins(0, 0, 3, 0)
@@ -72,6 +81,10 @@ class FleaMarketPage(QWidget):
         filters.addWidget(self.sort)
         left.addLayout(filters)
         self.table = QTableWidget(0, 3)
+        self.table.setObjectName("CatalogResults")
+        self.table.setAlternatingRowColors(True)
+        self.table.setMouseTracking(True)
+        self.table.setMinimumHeight(65)
         self.table.setHorizontalHeaderLabels(["Item", "Flea", "Trader"])
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -80,8 +93,8 @@ class FleaMarketPage(QWidget):
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(32)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.table.setColumnWidth(1, 96)
-        self.table.setColumnWidth(2, 96)
+        for column in (1, 2):
+            self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         left.addWidget(self.table, 1)
         paging = QHBoxLayout()
         self.previous = QPushButton("Previous")
@@ -98,27 +111,54 @@ class FleaMarketPage(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        detail = QWidget()
+        scroll.setMinimumHeight(104)
+        detail = QFrame()
+        detail.setProperty("role", "card")
         detail.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         panel = QVBoxLayout(detail)
+        panel.setContentsMargins(10, 8, 10, 8)
+        panel.setSpacing(7)
+        summary = QHBoxLayout()
         self.image = QLabel()
-        self.image.setFixedHeight(72)
+        self.image.setFixedSize(60, 60)
+        self.image.setProperty("role", "catalogImage")
         self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        panel.addWidget(self.image)
+        summary.addWidget(self.image)
+        identity = QVBoxLayout()
         self.name = _plain_label("Select an item")
-        self.name.setStyleSheet("font-size: 17px; font-weight: bold;")
-        panel.addWidget(self.name)
+        self.name.setProperty("role", "identity")
+        identity.addWidget(self.name)
         self.short_name = _plain_label()
-        panel.addWidget(self.short_name)
+        self.short_name.setProperty("role", "muted")
+        identity.addWidget(self.short_name)
+        summary.addLayout(identity, 1)
+        panel.addLayout(summary)
+        metrics = QGridLayout()
+        metrics.setColumnStretch(0, 1)
+        metrics.setColumnStretch(1, 1)
+        self.values = {}
+        for index, (key, caption) in enumerate((
+            ("price", "Flea \u00b7 last observed low"), ("trader", "Best trader resale"),
+            ("difference", "Gross Difference"), ("slots", "Gross per slot"),
+        )):
+            card = QFrame()
+            card.setProperty("role", "metricCard")
+            block = QVBoxLayout(card)
+            block.setContentsMargins(8, 5, 8, 5)
+            block.setSpacing(3)
+            label = _plain_label(caption)
+            label.setProperty("role", "muted")
+            block.addWidget(label)
+            self.values[key] = _plain_label(DASH)
+            self.values[key].setProperty("role", "marketValue")
+            block.addWidget(self.values[key])
+            metrics.addWidget(card, index // 2, index % 2)
+        panel.addLayout(metrics)
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.values = {}
-        for key, caption in (
-            ("price", "Flea · last observed low"), ("average", "24-hour average"),
-            ("trader", "Best trader resale"), ("slots", "Gross per slot"),
-            ("difference", "Gross Difference"), ("scan", "Quote timestamp"),
-        ):
+        for key, caption in (("average", "24-hour average"), ("scan", "Quote timestamp")):
             self.values[key] = _plain_label(DASH)
+            self.values[key].setProperty("role", "muted")
             form.addRow(caption, self.values[key])
         panel.addLayout(form)
         self.eligibility = _plain_label()
@@ -126,7 +166,7 @@ class FleaMarketPage(QWidget):
         panel.addWidget(_plain_label("Gross prices per unit, before fees. Stack value is not estimated."))
         self.open_button = QPushButton("Open in Items")
         self.open_button.clicked.connect(self._open_selected)
-        panel.addWidget(self.open_button)
+        panel.addWidget(self.open_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.usage_panel = PmcItemUsagePanel()
         panel.addWidget(self.usage_panel)
         panel.addStretch()
@@ -221,6 +261,7 @@ class FleaMarketPage(QWidget):
         else:
             status = "Prices available" if snapshot else "Market prices unavailable"
         self.source.setText(f"Tarkov.dev · {status}" + (f" · Downloaded {stamp}" if stamp else ""))
+        self.source.setStyleSheet(f"color: {theme.AMBER};" if error or stale else "")
         self.source.setToolTip(error or "Download time and quote timestamps are reported separately.")
 
         query = self.search.text().strip()
@@ -338,7 +379,7 @@ class FleaMarketPage(QWidget):
             image = self._previews.request(self._selected_id)
             if image.isNull():
                 image = self.thumbnails.cached(self._selected_id)
-            self.image.setPixmap((self._placeholder if image.isNull() else image).pixmap(104, 72))
+            self.image.setPixmap((self._placeholder if image.isNull() else image).pixmap(56, 56))
 
     def _open_selected(self):
         item = self._selected()

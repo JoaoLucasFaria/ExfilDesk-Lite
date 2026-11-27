@@ -80,6 +80,11 @@ PMC_STATUS_COLORS = {
     "active": "#b2cee0", "available": "#a6c7ae",
 }
 PMC_DETAIL_CSS = f"body {{color: {TEXT}; font-size: 14px;}} a {{color: {OLIVE};}}"
+CATALOG_DETAIL_CSS = PMC_DETAIL_CSS + (
+    f"h3 {{color: {OLIVE}; margin-top: 14px; margin-bottom: 5px;}} "
+    f"h4 {{color: {TEXT}; margin-bottom: 4px;}} "
+    f"small {{color: {MUTED};}}"
+)
 PMC_TASK_EMPTY = (
     f'<p style="color:{OLIVE}; font-size:16px;"><b>Quest details</b></p>'
     f'<p style="color:{MUTED};">Select a quest to view known requirements and available actions.</p>'
@@ -221,4 +226,13 @@ QScrollArea#QuestObjectives, QGraphicsView#QuestGuideImage {{
     background: {BACKGROUND}; border: 1px solid {BORDER}; border-radius: 6px;
 }}
 
+
+QLabel[role="catalogImage"] {{
+    background: {BACKGROUND}; color: {MUTED}; border: 1px solid {BORDER}; border-radius: 6px;
+}}
+QLabel[role="marketValue"] {{ color: {OLIVE}; font-weight: 600; font-size: 16px; }}
+QListWidget#CatalogResults::item:selected, QTableWidget#CatalogResults::item:selected {{
+    background: {OLIVE_DARK}; color: {TEXT};
+}}
+QListWidget#CatalogResults::item:selected {{ border-left: 3px solid {OLIVE}; padding-left: 3px; }}
 """
