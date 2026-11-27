@@ -187,6 +187,10 @@ QHeaderView::section {{
     background-color: {RAISED}; color: {MUTED}; padding: 6px 8px;
     border: none; border-bottom: 1px solid {BORDER};
 }}
+QHeaderView[role="sortableHeader"]::section:hover {{ color: {TEXT}; background-color: {RAISED}; }}
+QHeaderView[role="sortableHeader"]::up-arrow, QHeaderView[role="sortableHeader"]::down-arrow {{
+    image: none; width: 0; height: 0;
+}}
 QPushButton:focus, QLineEdit:focus, QComboBox:focus,
 QPushButton#NavButton:focus, QPushButton#CompanionAction:focus,
 QListWidget:focus, QTableView:focus {{ border-color: {OLIVE}; }}

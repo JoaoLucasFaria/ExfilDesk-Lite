@@ -10,6 +10,7 @@ from PySide6.QtGui import QCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
+from app.models.pmc_availability import QuestEvaluation
 from app.models.quest_status import ACTIVE, COMPLETED, FAILED, NOT_STARTED
 from app.ui.main_window import TarkovWikiLite
 from app.ui.quest_completion_button import QuestCompletionButton
@@ -403,6 +404,79 @@ class QuestQuickActionTests(TestCase):
         self.assertEqual(self.pmc.trader_filter.currentData(), "__other__")
         self.assertTrue(self.pmc.show_other_faction.isChecked())
         self.assertEqual(self.pmc.sort_combo.currentData(), "level")
+
+    def test_task_header_sort_preserves_lanes_filters_selection_and_progress(self):
+        pmc = self.pmc
+        specs = (
+            ("a", "alpha", "Prapor", "potentially_available", NOT_STARTED, "zulu note"),
+            ("b", "Bravo", "Prapor", "potentially_available", NOT_STARTED, "alpha note"),
+            ("c", "Charlie", "Therapist", "active", ACTIVE, ""),
+            ("d", "delta", "Prapor", "active", ACTIVE, ""),
+            ("e", "Echo", "Prapor", "potentially_available", NOT_STARTED, ""),
+            ("f", "Foxtrot", None, "needs_review", NOT_STARTED, ""),
+            ("g", "Golf", "Therapist", "upcoming", NOT_STARTED, ""),
+            ("h", "Hotel", "Prapor", "completed", COMPLETED, ""),
+            ("i", "India", "Prapor", "failed", FAILED, ""),
+        )
+        before = self.window.progress.get_quest_statuses("regular")
+        for key, name, trader, state, recorded, note in specs:
+            pmc.tasks_by_id[key] = {"id": key, "name": name, "trader": trader}
+            pmc.evaluations[key] = QuestEvaluation(key, name, state, reasons=(note,) if note else (),
+                                                  recorded_status=recorded)
+        pmc.evaluations = {key: pmc.evaluations[key] for key, *_ in specs}
+        pmc._visible_ids = {"e"}
+        self.window.show()
+        pmc.sections.setCurrentIndex(next(i for i in range(pmc.sections.count()) if pmc.sections.tabText(i) == "Tasks"))
+        pmc._render_rows()
+        self.app.processEvents()
+
+        def displayed(table, column=0):
+            return [table.item(row, column).text() for row in range(table.rowCount())]
+
+        def click(table, column, direction):
+            header = table.horizontalHeader()
+            x = header.sectionViewportPosition(column) + header.sectionSize(column) // 2
+            QTest.mouseClick(header.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(x, header.height() // 2))
+            self.assertEqual(header.sortIndicatorSection(), column)
+            self.assertEqual(header.sortIndicatorOrder(), direction)
+
+        table = pmc._tables["Available"]
+        asc, desc = Qt.SortOrder.AscendingOrder, Qt.SortOrder.DescendingOrder
+        table.setCurrentCell(1, 0)
+        self.assertEqual(pmc._selected_quest_id, "b")
+        click(table, 0, asc)
+        self.assertEqual(displayed(table), ["alpha", "Bravo", "Charlie", "delta", "Echo"])
+        click(table, 0, desc)
+        self.assertEqual(displayed(table), ["Echo", "delta", "Charlie", "Bravo", "alpha"])
+        self.assertEqual(pmc._selected_quest_id, "b")
+        self.assertIn("Bravo", pmc.details.toPlainText())
+        click(table, 1, asc)
+        self.assertEqual(displayed(table, 1), ["Likely", "Likely", "Active", "Active", "Manual"])
+        click(table, 1, desc)
+        self.assertEqual(displayed(table), ["Charlie", "delta", "alpha", "Bravo", "Echo"])
+
+        pmc.trader_filter.setCurrentIndex(pmc.trader_filter.findData("Prapor"))
+        pmc.search.setText("a")
+        click(table, 2, asc)
+        self.assertEqual(displayed(table), ["delta", "Bravo", "alpha"])
+        click(table, 2, desc)
+        self.assertEqual(displayed(table), ["alpha", "Bravo", "delta"])
+        pmc.search.clear()
+        pmc.trader_filter.setCurrentIndex(0)
+        click(table, 2, asc)
+        self.assertEqual(displayed(table)[-1], "Charlie")
+        for lane, labels in (("Upcoming", {"Verify", "Blocked"}), ("Completed", {"Completed"}), ("Failed", {"Failed"})):
+            other = pmc._tables[lane]
+            pmc.tabs.setCurrentWidget(other)
+            self.assertEqual(other.horizontalHeader().sortIndicatorSection(), 2 if lane == "Upcoming" else 1)
+            click(other, 1, asc if lane != "Completed" else desc)
+            self.assertEqual(set(displayed(other, 1)), labels)
+        self.assertEqual(self.window.progress.get_quest_statuses("regular"), before)
+        self.window.mode.setCurrentIndex(self.window.mode.findData("pve"))
+        names = [name for lane in pmc._tables.values() for name in displayed(lane)]
+        self.assertCountEqual(names, ["First Quest", "Second Quest"])
+        self.assertEqual(pmc.sort_combo.currentData(), "status_asc")
+        self.assertEqual(self.window.progress.get_quest_statuses("pve"), {})
 
     def test_stale_completion_rejects_unpinned_and_already_completed_rows(self):
         progress = self.window.progress

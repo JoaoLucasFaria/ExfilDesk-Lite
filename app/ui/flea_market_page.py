@@ -16,9 +16,26 @@ from app.ui import desktop_theme as theme
 from app.ui.quests_presentation import QuestBrowserSplitter
 from app.ui.market_labels import DASH, _quote_age, _rub, _utc
 from app.ui.pmc_item_usage_panel import PmcItemUsagePanel
+from app.ui.table_header_sorting import bind_sort_header
 
 
 PAGE_SIZE = 40
+ASCENDING = Qt.SortOrder.AscendingOrder
+DESCENDING = Qt.SortOrder.DescendingOrder
+MARKET_SORTS = (
+    ("Best match", None),
+    ("Name", "name_asc"),
+    ("Flea price", "flea_desc"),
+    ("Trader price", "trader_desc"),
+    ("Name Z–A", "name_desc"),
+    ("Flea price (low to high)", "flea_asc"),
+    ("Trader price (low to high)", "trader_asc"),
+)
+MARKET_HEADER_SORTS = (
+    (("name_asc", ASCENDING), ("name_desc", DESCENDING)),
+    (("flea_desc", DESCENDING), ("flea_asc", ASCENDING)),
+    (("trader_desc", DESCENDING), ("trader_asc", ASCENDING)),
+)
 
 
 def _plain_label(text=""):
@@ -41,6 +58,7 @@ class FleaMarketPage(QWidget):
         self.offset = 0
         self._visible_rows = []
         self._selected_id = None
+        self._selection_explicit = False
         self._placeholder = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
 
         root = QVBoxLayout(self)
@@ -77,7 +95,8 @@ class FleaMarketPage(QWidget):
         filters.addWidget(self.search, 1)
         self.sort = QComboBox()
         self.sort.setAccessibleName("Sort market items")
-        self.sort.addItems(["Best match", "Name", "Flea price", "Trader price"])
+        for label, order in MARKET_SORTS:
+            self.sort.addItem(label, order)
         filters.addWidget(self.sort)
         left.addLayout(filters)
         self.table = QTableWidget(0, 3)
@@ -95,6 +114,7 @@ class FleaMarketPage(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for column in (1, 2):
             self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        bind_sort_header(self.table, self.sort, MARKET_HEADER_SORTS)
         left.addWidget(self.table, 1)
         paging = QHBoxLayout()
         self.previous = QPushButton("Previous")
@@ -183,8 +203,9 @@ class FleaMarketPage(QWidget):
         self._search_timer = QTimer(self, singleShot=True, interval=160)
         self._search_timer.timeout.connect(self._filters_changed)
         self.search.textChanged.connect(lambda: self._search_timer.start())
-        self.sort.currentIndexChanged.connect(self._filters_changed)
-        self.table.currentCellChanged.connect(self._selection_changed)
+        self.sort.currentIndexChanged.connect(self._sort_changed)
+        self.table.currentCellChanged.connect(self._select_row)
+        self.table.cellClicked.connect(self._mark_selection)
         self._icon_timer = QTimer(self, singleShot=True)
         self._icon_timer.timeout.connect(self._load_icons)
         self.table.verticalScrollBar().valueChanged.connect(self._schedule_icons)
@@ -236,9 +257,24 @@ class FleaMarketPage(QWidget):
         self.offset = 0
         self._render()
 
+    def _sort_changed(self):
+        self._search_timer.stop()
+        if not self._selection_explicit:
+            self._selected_id = None
+        self.table.verticalScrollBar().setValue(0)
+        self._filters_changed()
+
+    def _select_row(self, *_):
+        self._selection_changed()
+        self._mark_selection()
+
+    def _mark_selection(self, *_):
+        self._selection_explicit = self._selected_id is not None
+
     def _step(self, direction):
         self.offset += direction * PAGE_SIZE
         self._selected_id = None
+        self._selection_explicit = False
         self._render()
 
     def _render(self):
@@ -275,13 +311,21 @@ class FleaMarketPage(QWidget):
                 for row in rows
             ]
             rows = search_index(search_rows, query)
-        sort = self.sort.currentIndex()
-        if sort == 1 or (sort == 0 and not query):
-            rows.sort(key=lambda row: self._name(row).casefold())
-        elif sort in (2, 3):
+        order = self.sort.currentData()
+        if order is not None or not query:
+            rows.sort(key=lambda row: (self._name(row).casefold(), row["id"]))
+        if order == "name_desc":
+            rows.sort(key=lambda row: self._name(row).casefold(), reverse=True)
+        elif order and order.startswith(("flea_", "trader_")):
+            descending = order.endswith("_desc")
+            trader = order.startswith("trader_")
+
             def price_key(row):
-                value = row.get("price") if sort == 2 else (self._best_trader(row) or {}).get("price_rub")
-                return (-(value or 0), self._name(row).casefold())
+                value = (self._best_trader(row) or {}).get("price_rub") if trader else row.get("price")
+                if type(value) is not int or value <= 0:
+                    return (True, 0)
+                return (False, -value if descending else value)
+
             rows.sort(key=price_key)
         if self._selected_id and rows:
             position = next((i for i, row in enumerate(rows) if row["id"] == self._selected_id), None)
@@ -326,6 +370,8 @@ class FleaMarketPage(QWidget):
         item = self._selected()
         previous = self._selected_id
         self._selected_id = item["id"] if item else None
+        if self._selected_id != previous:
+            self._selection_explicit = False
         self.open_button.setEnabled(item is not None)
         self.name.setText(self._name(item) if item else "Select an item")
         self.short_name.setText(item.get("shortName", "") if item else "")

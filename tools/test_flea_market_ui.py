@@ -7,6 +7,7 @@ import time
 from unittest import TestCase
 from unittest.mock import patch
 
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QScrollArea
@@ -116,6 +117,72 @@ class FleaMarketUiTests(TestCase):
         self.assertEqual(page._selected_id, ids[1])
         self.assertEqual(page.offset, 0)
         self.assertEqual(self.refresh.call_count, 1)
+
+    def test_header_sorts_filtered_snapshot_before_paging_and_syncs_combo(self):
+        page = self.page
+        items = {}
+        for n in range(1, 88):
+            item_id = f"{n:024x}"
+            items[item_id] = {
+                "id": item_id, "name": f"Fixture {n:02}", "price": n * 101 if n <= 85 else None,
+                "trader": {"trader": "Fixture Trader", "price_rub": (86 - n) * 97} if n <= 85 else None,
+            }
+        self.catalog._accept("regular", {"downloaded": int(time.time()), "items": items}, "", True)
+        self.filter("fixture")
+        self.catalog._accept("regular", None, "Offline fixture", True)
+        self.assertIn("Offline", page.source.text())
+        calls = self.api.call_count
+        header = page.table.horizontalHeader()
+
+        def click(column, expected, direction):
+            x = header.sectionViewportPosition(column) + header.sectionSize(column) // 2
+            QTest.mouseClick(header.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(x, header.height() // 2))
+            self.assertEqual(page.sort.currentData(), expected)
+            self.assertTrue(header.isSortIndicatorShown())
+            self.assertEqual(header.sortIndicatorSection(), column)
+            self.assertEqual(header.sortIndicatorOrder(), direction)
+
+        asc, desc = Qt.SortOrder.AscendingOrder, Qt.SortOrder.DescendingOrder
+        click(0, "name_asc", asc)
+        self.assertEqual(page._visible_rows[0]["name"], "Fixture 01")
+        click(0, "name_desc", desc)
+        self.assertEqual(page._visible_rows[0]["name"], "Fixture 87")
+        click(1, "flea_desc", desc)
+        self.assertEqual(page.offset, 0)
+        self.assertEqual([row["price"] for row in page._visible_rows], [n * 101 for n in range(85, 45, -1)])
+        page.next.click()
+        page.next.click()
+        self.assertEqual([row["price"] for row in page._visible_rows[-2:]], [None, None])
+        click(1, "flea_asc", asc)
+        self.assertEqual(page.offset, 0)
+        self.assertEqual(page._visible_rows[0]["price"], 101)
+        page.next.click()
+        page.next.click()
+        self.assertEqual([row["price"] for row in page._visible_rows[-2:]], [None, None])
+
+        click(2, "trader_desc", desc)
+        self.assertEqual(page._visible_rows[0]["name"], "Fixture 01")
+        page.next.click()
+        page.next.click()
+        self.assertTrue(all(row["trader"] is None for row in page._visible_rows[-2:]))
+        click(2, "trader_asc", asc)
+        self.assertEqual(page._visible_rows[0]["name"], "Fixture 85")
+        page.next.click()
+        page.next.click()
+        self.assertTrue(all(row["trader"] is None for row in page._visible_rows[-2:]))
+        page.table.setCurrentCell(1, 0)
+        selected = page._selected_id
+        click(1, "flea_desc", desc)
+        self.assertEqual(page._selected_id, selected)
+        self.assertEqual(page.name.text(), items[selected]["name"])
+
+        page.sort.setCurrentIndex(0)
+        self.assertFalse(header.isSortIndicatorShown())
+        self.assertEqual(self.api.call_count, calls)
+        self.assertEqual(self.refresh.call_count, 1)
+        self.window.mode.setCurrentIndex(self.window.mode.findData("pve"))
+        self.assertEqual(page.mode_label.text(), "PvE")
+        self.assertFalse(any(row["id"] in items for row in page._visible_rows))
 
     def test_quote_age_uses_mode_scan_and_survives_offline_refresh(self):
         page = self.page

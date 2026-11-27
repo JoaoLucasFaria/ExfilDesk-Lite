@@ -35,6 +35,7 @@ from app.models.quest_status import ACTIVE, COMPLETED, FAILED, NOT_STARTED, STAT
 from app.models.pmc_visibility import TOUR_STAGES, lane_for
 from app.models.story_catalog import CHAPTERS
 from app.ui.story_checklist import StoryChecklist
+from app.ui.table_header_sorting import bind_sort_header
 from app.ui import desktop_theme as theme
 from app.models.quest import name_of
 from app.ui.my_pmc_hideout_page import MyPMCHideoutPage
@@ -59,6 +60,22 @@ PREDICTION_LABELS = {
     "needs_review": "Verify", "faction_locked": "Other faction",
 }
 TAB_NAMES = ("Available", "Upcoming", "Completed", "Failed")
+ASCENDING = Qt.SortOrder.AscendingOrder
+DESCENDING = Qt.SortOrder.DescendingOrder
+TASK_HEADER_SORTS = (
+    (("name_asc", ASCENDING), ("name_desc", DESCENDING)),
+    (("status_asc", ASCENDING), ("status_desc", DESCENDING)),
+    (("requirements_asc", ASCENDING), ("requirements_desc", DESCENDING)),
+)
+TASK_STATUS_ORDER = {
+    label: rank for rank, label in enumerate(
+        ("Likely", "Active", "Manual", "Verify", "Blocked", "Faction", "Completed", "Failed")
+    )
+}
+TASK_PREDICTION_LABELS = {
+    "potentially_available": "Likely", "needs_review": "Verify",
+    "upcoming": "Blocked", "faction_locked": "Faction",
+}
 
 
 class MyPMCPage(QWidget):
@@ -360,10 +377,17 @@ class MyPMCPage(QWidget):
         self.search.textChanged.connect(self._render_rows)
         search_row.addWidget(self.search, 0, 0, 1, 2)
         self.sort_combo = QComboBox()
-        self.sort_combo.addItem("Name A–Z", "alphabetical")
+        self.sort_combo.setAccessibleName("Sort tasks")
+        self.sort_combo.addItem("Default (A–Z)", "alphabetical")
         self.sort_combo.addItem("Closest unlock", "unlock")
         self.sort_combo.addItem("Minimum level", "level")
         self.sort_combo.addItem("Trader", "trader")
+        for label, mode in (
+            ("Quest A–Z", "name_asc"), ("Quest Z–A", "name_desc"),
+            ("Status ↑", "status_asc"), ("Status ↓", "status_desc"),
+            ("Trader / notes ↑", "requirements_asc"), ("Trader / notes ↓", "requirements_desc"),
+        ):
+            self.sort_combo.addItem(label, mode)
         self.sort_combo.currentIndexChanged.connect(self._render_rows)
         search_row.addWidget(self.sort_combo, 0, 2)
         self.trader_filter = QComboBox()
@@ -392,6 +416,7 @@ class MyPMCPage(QWidget):
             table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
             table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
             table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+            bind_sort_header(table, self.sort_combo, TASK_HEADER_SORTS)
             table.setColumnWidth(1, 86)
             table.verticalHeader().setDefaultSectionSize(42)
             table.setProperty("role", "pmcList")
@@ -1209,13 +1234,49 @@ class MyPMCPage(QWidget):
 
         return render(quest_id, {quest_id}, 0)
 
+    def _task_status_label(self, entry, title):
+        if entry.recorded_status != NOT_STARTED:
+            return STATUS_LABELS[entry.recorded_status]
+        if title == "Available":
+            return "Manual" if entry.quest_id in self._visible_ids else "Likely"
+        if entry.quest_id in self._hidden_ids:
+            return "Manual"
+        return TASK_PREDICTION_LABELS.get(entry.state, entry.state)
+
+    def _requirements_sort_key(self, entry):
+        trader = self.tasks_by_id.get(entry.quest_id, {}).get("trader")
+        notes = (
+            tuple(self._display_name(qid).casefold() for qid in entry.missing_quests),
+            tuple(self._display_name(qid).casefold() for qid in entry.alternative_quests),
+            tuple(self._readable_reason(reason).casefold() for reason in entry.reasons),
+        )
+        return get_trader_name(trader).casefold(), notes
+
+    def _sort_task_rows(self, entries, title):
+        order = self.sort_combo.currentData()
+        if order in ("unlock", "level", "trader"):
+            entries.sort(key=self._sort_key)
+            return
+        entries.sort(key=lambda entry: (entry.name.casefold(), entry.quest_id))
+        if order == "name_desc":
+            entries.sort(key=lambda entry: entry.name.casefold(), reverse=True)
+        elif order in ("status_asc", "status_desc"):
+            def status_key(entry):
+                label = self._task_status_label(entry, title)
+                rank = TASK_STATUS_ORDER.get(label, len(TASK_STATUS_ORDER))
+                if order == "status_desc" and rank < 2:
+                    rank = 1 - rank
+                return rank, label.casefold()
+            entries.sort(key=status_key)
+        elif order in ("requirements_asc", "requirements_desc"):
+            entries.sort(key=self._requirements_sort_key, reverse=order == "requirements_desc")
+
     def _rows_for_tab(self, title):
-        selected = [
+        return [
             entry for entry in self.evaluations.values()
             if self._lane(entry) == title
             and (entry.state != "faction_locked" or self.show_other_faction.isChecked())
         ]
-        return sorted(selected, key=self._sort_key)
 
     def _render_rows(self, *_):
         query = self.search.text().strip().casefold()
@@ -1237,6 +1298,7 @@ class MyPMCPage(QWidget):
                         'trader')) == trader_filter
                 )
             ]
+            self._sort_task_rows(entries, title)
             table.blockSignals(True)
             table.setRowCount(len(entries))
             table.clearSelection()
@@ -1248,18 +1310,7 @@ class MyPMCPage(QWidget):
                 quest.setToolTip(f"{entry.name}\n{trader}".strip())
                 quest.setData(Qt.ItemDataRole.UserRole, entry.quest_id)
                 table.setItem(row, 0, quest)
-                labels = {
-                    "potentially_available": "Likely", "needs_review": "Verify",
-                    "upcoming": "Blocked", "faction_locked": "Faction",
-                }
-                if entry.recorded_status != NOT_STARTED:
-                    label = STATUS_LABELS[entry.recorded_status]
-                elif title == "Available":
-                    label = "Manual" if entry.quest_id in self._visible_ids else "Likely"
-                elif entry.quest_id in self._hidden_ids:
-                    label = "Manual"
-                else:
-                    label = labels.get(entry.state, entry.state)
+                label = self._task_status_label(entry, title)
                 status_item = QTableWidgetItem(label)
                 tone = {"Active": "active", "Completed": "positive", "Likely": "available",
                         "Verify": "warning", "Failed": "negative"}.get(label, "muted")
@@ -1273,7 +1324,7 @@ class MyPMCPage(QWidget):
                 note.setToolTip(summary)
                 table.setItem(row, 2, note)
                 if table is current_table and entry.quest_id == selected_id:
-                    table.selectRow(row)
+                    table.setCurrentCell(row, 0)
             scrollbar.setValue(scroll_position)
             table.blockSignals(False)
         self._category_changed()
