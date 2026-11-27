@@ -116,8 +116,11 @@ class CompanionSettingsTests(TestCase):
         before = db.read_bytes()
 
         page = window.settings_page
-        self.assertEqual({box.title() for box in page.findChildren(QGroupBox)},
-                         {"Companion", "Guide References", "Data Management", "My PMC Data", "Maintenance", "PMC Management"})
+        self.assertEqual({box.title() for box in page.findChildren(QGroupBox)}, {
+            "Companion Preferences", "Placement and Size", "Hover and Auto-hide", "Global Shortcut",
+            "Panel and Gallery Opacity", "Guide References", "Data Management", "Export and Backup",
+            "Recovery", "Cache Maintenance", "Reset PMC", "My PMC Data",
+        })
         self.assertEqual(page.active_profile.text(), "Active profile | PvP")
         window.mode.setCurrentIndex(window.mode.findData("pve"))
         self.assertEqual(page.active_profile.text(), "Active profile | PvE")
@@ -172,6 +175,36 @@ class CompanionSettingsTests(TestCase):
         frame = live.frameGeometry()
         self.assertEqual(frame.left(), area.left() + 12)
         self.assertEqual(frame.top(), area.top() + max(0, area.height() - frame.height()) * 70 // 100)
+
+    def test_height_limit_shares_overlay_preference_across_modes(self):
+        window = self.open_window()
+        page = window.settings_page
+        display = page.controls["display_mode"]
+        height = page.controls["panel_height"]
+        self.assertFalse(height.isEnabled())
+        self.assertEqual(height.value(), 50)
+
+        preferences = window.companion_preferences
+        preferences.save({"overlay/panel_height": 55})
+        page.reflect_overlay_changes({"overlay/panel_height": 55})
+        self.assertEqual(height.value(), 55)
+        display.setCurrentIndex(display.findData("overlay"))
+        self.assertTrue(height.isEnabled())
+        height.setValue(60)
+        preferences.save({"overlay/panel_height": 56})
+        page.reflect_overlay_changes({"overlay/panel_height": 56})
+        self.assertEqual(height.value(), 60)
+
+        display.setCurrentIndex(display.findData("second_screen"))
+        page.save_button.click()
+        self.assertEqual(preferences.overlay_options()["panel_height"], 60)
+        self.assertIsNone(window.settings.value(PREFIX + "panel_height"))
+        window.close()
+
+        reopened = self.open_window()
+        height = reopened.settings_page.controls["panel_height"]
+        self.assertEqual(height.value(), 60)
+        self.assertFalse(height.isEnabled())
 
     def test_named_monitor_is_used_when_available(self):
         window = self.open_window()

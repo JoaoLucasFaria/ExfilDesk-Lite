@@ -43,6 +43,8 @@ _STROKES = {
     "flea": (((4, 8), (20, 8), (16, 4)), ((20, 16), (4, 16), (8, 20))),
     "maps": (((4, 7), (9, 4), (15, 7), (20, 4), (20, 17), (15, 20), (9, 17), (4, 20), (4, 7)),
              ((9, 4), (9, 17)), ((15, 7), (15, 20))),
+    "pin": (((8, 4), (16, 4), (15, 7), (15, 10), (18, 13), (18, 15), (6, 15),
+             (6, 13), (9, 10), (9, 7), (8, 4)), ((12, 15), (12, 21))),
     "companion": (((3, 5), (21, 5), (21, 17), (3, 17), (3, 5)),
                   ((8, 21), (16, 21)), ((12, 17), (12, 21)), ((7, 12), (10, 12), (12, 9), (15, 12), (17, 12))),
     "settings": (((5, 6), (19, 6)), ((5, 12), (19, 12)), ((5, 18), (19, 18)),
@@ -136,6 +138,26 @@ QPushButton#NavButton:checked {{
 QPushButton#CompanionAction {{ color: {OLIVE}; background-color: transparent; border-color: #63765f; }}
 QPushButton#CompanionAction:hover {{ color: {OLIVE}; background-color: #293537; border-color: {OLIVE}; }}
 
+QPushButton[role="mapLocation"] {{
+    background-color: {SURFACE}; border-color: {BORDER};
+}}
+QPushButton[role="mapLocation"]:hover {{ background-color: #29383d; border-color: #718288; }}
+QPushButton[role="mapLocation"]:focus {{ border-color: {OLIVE}; }}
+QPushButton[role="mapLocation"]:pressed {{ background-color: {OLIVE_DARK}; border-color: {OLIVE}; }}
+QLabel[role="mapLocationTitle"] {{ font-size: 16px; font-weight: 700; }}
+QLabel[role="settingsNote"] {{ color: #bdcbd0; font-size: 14px; }}
+QGroupBox[role="settingsCard"], QGroupBox[role="settingsWarning"] {{
+    background-color: {SURFACE}; border: 1px solid {BORDER};
+    border-radius: 8px; margin-top: 13px; padding: 8px;
+}}
+QGroupBox[role="settingsCard"]::title, QGroupBox[role="settingsWarning"]::title {{
+    subcontrol-origin: margin; left: 10px; padding: 0 4px;
+    color: {OLIVE}; font-size: 14px; font-weight: 700;
+}}
+QGroupBox[role="settingsCard"] QGroupBox[role="settingsCard"]::title {{ color: {TEXT}; }}
+QGroupBox[role="settingsWarning"]::title {{ color: {AMBER}; }}
+QGroupBox[role="settingsCard"] QCheckBox {{ background-color: transparent; }}
+QPushButton[role="destructive"]:enabled {{ color: {AMBER}; }}
 QFrame[role="card"], QFrame#HomeQuestCard {{
     background-color: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px;
 }}

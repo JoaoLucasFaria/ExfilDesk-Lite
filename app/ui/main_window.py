@@ -325,6 +325,7 @@ class TarkovWikiLite(QMainWindow):
             guide_catalog=self.guide_catalog, guide_settings=self.settings,
             on_guides_changed=self._refresh_guide_references,
             pmc_catalog_store=self.pmc_catalog_store, installed_pmc_catalog=installed,
+            download_catalogs=self._download_pmc_catalogs,
             main_goals_path=paths.profile / "pmc_catalogs" / "pmc_main_goals_catalog.json",
         )
         self.page_ids["settings"] = self.stack.addWidget(self.settings_page)
@@ -1227,9 +1228,14 @@ class TarkovWikiLite(QMainWindow):
 
     # ---------- CACHE AND API ----------
 
+    def _show_catalog_download(self, message, *, pending=False):
+        for page in (self.pmc_page, self.settings_page):
+            page.catalog_download.setEnabled(not pending)
+            page.catalog_message.setText(message)
+
     def _download_pmc_catalogs(self):
         if self.cache.prefer_bundle:
-            self.pmc_page.catalog_message.setText(
+            self._show_catalog_download(
                 "An installed offline snapshot is in use. Import updates in Settings."
             )
             return
@@ -1247,8 +1253,7 @@ class TarkovWikiLite(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
         self._catalog_download_pending = True
-        self.pmc_page.catalog_download.setEnabled(False)
-        self.pmc_page.catalog_message.setText(f"Downloading catalogs for {label}...")
+        self._show_catalog_download(f"Downloading catalogs for {label}...", pending=True)
         tasks = self.cache.load_tasks(mode) or []
         self.load_tasks(force=len(tasks) < MIN_QUESTS, require_full_catalog=True)
         self.items_page.hideout_requirements.ensure(mode, self.pmc_page.refresh, force=True)
@@ -1267,8 +1272,7 @@ class TarkovWikiLite(QMainWindow):
             except OSError as failure:
                 message = f"Could not save supplemental rules. Existing data was kept. {failure}"
             self._catalog_download_pending = False
-            self.pmc_page.catalog_download.setEnabled(True)
-            self.pmc_page.catalog_message.setText(message)
+            self._show_catalog_download(message)
             self.pmc_page.refresh()
 
         self.api.get_json(SOURCE_URL, lambda data, error: received(data, error, allow_mirror=True))

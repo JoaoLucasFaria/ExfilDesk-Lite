@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap, QTransform
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QGraphicsPixmapItem, QGraphicsScene, QHBoxLayout,
+    QComboBox, QDialog, QFileDialog, QFrame, QGraphicsPixmapItem, QGraphicsScene, QHBoxLayout,
     QLabel, QMessageBox, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -77,14 +77,27 @@ class MapsPage(QWidget):
         self._layout = QVBoxLayout(self)
         self._panel = QWidget(self)
         self._layout.addWidget(self._panel)
+        self._layout.setContentsMargins(0, 0, 0, 0)
         panel = QVBoxLayout(self._panel)
+        panel.setContentsMargins(12, 8, 12, 8)
+        panel.setSpacing(6)
+        controls = QFrame()
+        controls.setProperty("role", "card")
+        controls_layout = QVBoxLayout(controls)
+        controls_layout.setContentsMargins(8, 6, 8, 6)
+        controls_layout.setSpacing(5)
+        panel.addWidget(controls)
         navigation = QHBoxLayout()
         self.back_button = QPushButton("Back to Maps")
         self.pin_button = QPushButton("Pin Map")
         navigation.addWidget(self.back_button)
-        navigation.addStretch()
+        self.title = QLabel()
+        self.title.setTextFormat(Qt.TextFormat.PlainText)
+        self.title.setWordWrap(True)
+        self.title.setProperty("role", "sectionTitle")
+        navigation.addWidget(self.title, 1)
         navigation.addWidget(self.pin_button)
-        panel.addLayout(navigation)
+        controls_layout.addLayout(navigation)
         self.pin_button.clicked.connect(self._toggle_pin)
         self.pins.changed.connect(self._reflect_pin)
         selection = QHBoxLayout()
@@ -102,7 +115,7 @@ class MapsPage(QWidget):
         for widget in (self.location, self.edition, self.images, self.add_button, self.remove_button):
             selection.addWidget(widget)
         selection.setStretchFactor(self.images, 1)
-
+        controls_layout.addLayout(selection)
 
         toolbar = QHBoxLayout()
         self.fit_button = QPushButton("Fit to Window")
@@ -114,22 +127,15 @@ class MapsPage(QWidget):
                        self.retry_button, self.source_button):
             toolbar.addWidget(widget)
         toolbar.addStretch()
-        panel.addLayout(toolbar)
-
-        self.title = QLabel()
-        self.title.setTextFormat(Qt.TextFormat.PlainText)
-        font = self.title.font()
-        font.setBold(True)
-        self.title.setFont(font)
-        panel.addWidget(self.title)
+        controls_layout.addLayout(toolbar)
         self.credit = QLabel()
         self.credit.setTextFormat(Qt.TextFormat.PlainText)
         self.credit.setWordWrap(True)
-        panel.addWidget(self.credit)
-        panel.addLayout(selection)
+        self.credit.setProperty("role", "muted")
         self.feedback = QLabel()
         self.feedback.setTextFormat(Qt.TextFormat.PlainText)
         self.feedback.setWordWrap(True)
+        self.feedback.setProperty("role", "status")
         self.feedback.hide()
         panel.addWidget(self.feedback)
 
@@ -148,6 +154,7 @@ class MapsPage(QWidget):
         self.view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._body.addWidget(self.view)
         panel.addWidget(self._body, 1)
+        panel.addWidget(self.credit)
 
         self.location.setCurrentText(settings.value("maps/location", "", str))
         self._set_editions(settings.value("maps/edition", "", str), settings.value("maps/image", "", str))
@@ -222,6 +229,15 @@ class MapsPage(QWidget):
         self.edition.blockSignals(False)
         self._set_images(image)
         self._selection_changed()
+
+    def installed_image_count(self, location):
+        bundled = sum(entry.location == location for entry in self._builtins)
+        try:
+            imported = sum(len(self._store.installed(location, edition.id))
+                           for edition in self._catalog[location])
+        except OSError:
+            return None
+        return bundled + imported
 
     def _builtin_editions(self, location, edition_id):
         return [entry for entry in self._builtins

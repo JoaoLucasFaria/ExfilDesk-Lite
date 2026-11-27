@@ -6,12 +6,18 @@ from pathlib import Path
 from PySide6.QtCore import QIODevice, QSaveFile, Qt, Signal
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
+    QApplication, QBoxLayout, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
     QKeySequenceEdit, QLabel, QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from app.models.pmc_main_goals import main_goals_catalog_available, main_goals_catalog_bytes
 from app.services.companion_preferences import RANGES, WINDOW_FIELDS
+
+
+PLACEMENT_FIELDS = {
+    "second_screen": WINDOW_FIELDS,
+    "overlay": (*WINDOW_FIELDS, "panel_height"),
+}
 
 
 def request_progress_replacement(parent, transfer, label, report, directory="", *, setup_mode=None):
@@ -47,7 +53,8 @@ class SettingsPage(QWidget):
 
     def __init__(self, preferences, mode, transfer, on_progress_replaced, clear_cache, *,
                  guide_catalog=None, guide_settings=None, on_guides_changed=None,
-                 pmc_catalog_store=None, installed_pmc_catalog=None, main_goals_path=None):
+                 pmc_catalog_store=None, installed_pmc_catalog=None, main_goals_path=None,
+                 download_catalogs=None):
         super().__init__()
         self.preferences = preferences
         self.transfer = transfer
@@ -55,35 +62,20 @@ class SettingsPage(QWidget):
         self.clear_cache = clear_cache
         self.main_goals_path = main_goals_path
         self.controls = {}
-        self.setStyleSheet("""
-            QGroupBox {
-                border: 1px solid #405348;
-                border-radius: 8px;
-                margin-top: 12px;
-                padding: 8px;
-                font-weight: bold;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 4px;
-                color: #bdd393;
-            }
-            QGroupBox QLabel { font-weight: normal; }
-        """)
         layout = QVBoxLayout(self)
         title = QLabel("Settings")
-        title.setStyleSheet("font-size: 24px; font-weight: bold; color: #bdd393;")
+        title.setProperty("role", "pageTitle")
         layout.addWidget(title)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         layout.addWidget(scroll)
         body = QWidget()
         sections = QVBoxLayout(body)
         scroll.setWidget(body)
 
-        companion = QGroupBox("Companion")
+        companion = self._card("Companion Preferences")
         sections.addWidget(companion)
         companion_layout = QVBoxLayout(companion)
         companion_layout.addWidget(self._note(
@@ -92,19 +84,24 @@ class SettingsPage(QWidget):
             "gear to adjust width, height and opacity. Overlay shortcuts are optional. "
             "Try Ctrl+Shift+F11, or clear the field to disable."
         ))
-        form = QFormLayout()
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        companion_layout.addLayout(form)
+        groups = QHBoxLayout()
+        placement_column = QVBoxLayout()
+        interaction_column = QVBoxLayout()
+        groups.addLayout(placement_column, 1)
+        groups.addLayout(interaction_column, 1)
+        companion_layout.addLayout(groups)
+        form = self._preference_group(placement_column, "Placement and Size")
         self._choice(form, "display_mode", "Display Mode", (
             ("Second Screen", "second_screen"), ("In-Game Overlay", "overlay"),
         ))
         self.monitor = self._choice(form, "monitor", "Monitor", (("Automatic", ""),))
+        self.monitor.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.monitor.setMinimumContentsLength(12)
         self._choice(form, "position", "Position", (("Left", "left"), ("Right", "right")))
         self._number(form, "vertical_position", "Vertical Position", "%", "0% at the top, 100% at the bottom.")
-        self._number(form, "background_opacity", "Background Opacity (Overlay)", "%")
-        self._number(form, "gallery_background_opacity", "Gallery Background Opacity", "%")
         self._number(form, "panel_width", "Panel Width", " px")
+        self._number(form, "panel_height", "Height Limit (Overlay)", "%")
+        form = self._preference_group(interaction_column, "Hover and Auto-hide")
         hover = QCheckBox("Open on Hover (Overlay)")
         self.controls["open_on_hover"] = hover
         form.addRow(hover)
@@ -113,17 +110,27 @@ class SettingsPage(QWidget):
         self._choice(form, "auto_hide_delay", "Auto-hide Delay (Overlay)",
                      (("Instant (0.0 s)" if value == 0 else f"{value / 1000:.1f} s", value)
                       for value in range(low, high + 1, 100)))
+        form = self._preference_group(interaction_column, "Global Shortcut")
         shortcut = QKeySequenceEdit()
+        shortcut.setMinimumWidth(135)
         shortcut.setMaximumSequenceLength(1)
         shortcut.setClearButtonEnabled(True)
         shortcut.setAccessibleName("Keyboard Shortcut")
         self.controls["keyboard_shortcut"] = shortcut
         form.addRow("Keyboard Shortcut (Overlay)", shortcut)
 
+        form = self._preference_group(placement_column, "Panel and Gallery Opacity")
+        self._number(form, "background_opacity", "Background Opacity (Overlay)", "%")
+        self._number(form, "gallery_background_opacity", "Gallery Background Opacity", "%")
+
+        placement_column.addStretch()
+        interaction_column.addStretch()
+
         actions = QHBoxLayout()
         self.message = self._note("")
         actions.addWidget(self.message, 1)
         self.save_button = QPushButton("Save preferences")
+        self.save_button.setProperty("role", "primary")
         self.save_button.clicked.connect(self._save)
         actions.addWidget(self.save_button)
         companion_layout.addLayout(actions)
@@ -133,12 +140,12 @@ class SettingsPage(QWidget):
             self.guide_settings = guide_settings
             self.on_guides_changed = on_guides_changed
             self._add_guide_references(sections)
-        self._add_data_management(sections)
+        data = self._add_data_management(sections)
+        self._add_maintenance(data)
+        self._add_pmc_management(data)
         if pmc_catalog_store is not None:
             self.pmc_catalog_store = pmc_catalog_store
-            self._add_pmc_data(sections, installed_pmc_catalog)
-        self._add_maintenance(sections)
-        self._add_pmc_management(sections)
+            self._add_pmc_data(sections, installed_pmc_catalog, download_catalogs)
         mode.currentIndexChanged.connect(lambda: self._show_profile(mode))
         self._show_profile(mode)
         sections.addStretch()
@@ -148,18 +155,37 @@ class SettingsPage(QWidget):
         self.controls["display_mode"].currentIndexChanged.connect(self._switch_placement)
 
     @staticmethod
+    def _card(title, *, warning=False):
+        group = QGroupBox(title)
+        group.setProperty("role", "settingsWarning" if warning else "settingsCard")
+        return group
+
+    @classmethod
+    def _preference_group(cls, column, title):
+        card = cls._card(title)
+        column.addWidget(card)
+        form = QFormLayout(card)
+        form.setHorizontalSpacing(10)
+        form.setVerticalSpacing(5)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        return form
+
+    @staticmethod
     def _note(text):
         label = QLabel(text)
         label.setWordWrap(True)
-        label.setStyleSheet("color: #a3b2b3;")
+        label.setProperty("role", "settingsNote")
         return label
 
     def _add_guide_references(self, sections):
-        group = QGroupBox("Guide References")
+        group = self._card("Guide References")
         layout = QVBoxLayout(group)
         self.guide_source = self._note("")
         self.guide_source.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.guide_source)
+        self.guide_actions = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        layout.addLayout(self.guide_actions)
         for label, action in (
             ("Import Guide Folder", self._import_guides),
             ("Use External Folder", self._choose_external_guides),
@@ -167,12 +193,25 @@ class SettingsPage(QWidget):
         ):
             button = QPushButton(label)
             button.clicked.connect(action)
-            layout.addWidget(button)
+            self.guide_actions.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.guide_actions.addStretch()
         self.guide_message = self._note("")
         self.guide_message.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.guide_message)
         self._show_guide_source()
         sections.addWidget(group)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "guide_actions"):
+            buttons = [self.guide_actions.itemAt(i).widget() for i in range(self.guide_actions.count() - 1)]
+            row_width = sum(button.sizeHint().width() for button in buttons)
+            row_width += (len(buttons) - 1) * self.guide_actions.spacing()
+            # Allow for the page margins, section padding and scrollbar.
+            direction = (QBoxLayout.Direction.LeftToRight
+                         if self.width() >= row_width + 80
+                         else QBoxLayout.Direction.TopToBottom)
+            self.guide_actions.setDirection(direction)
 
     def _show_guide_source(self):
         label, _ = self.guide_catalog.source()
@@ -227,9 +266,16 @@ class SettingsPage(QWidget):
         self._show_guide_source()
         self.on_guides_changed()
 
-    def _add_pmc_data(self, sections, installed):
-        group = QGroupBox("My PMC Data")
+    def _add_pmc_data(self, sections, installed, download_catalogs):
+        group = self._card("My PMC Data")
         layout = QVBoxLayout(group)
+        if download_catalogs is not None:
+            self.catalog_download = QPushButton("Download PMC Catalogs")
+            self.catalog_download.clicked.connect(download_catalogs)
+            layout.addWidget(self.catalog_download)
+            self.catalog_message = self._note("")
+            self.catalog_message.setTextFormat(Qt.TextFormat.PlainText)
+            layout.addWidget(self.catalog_message)
         layout.addWidget(self._note("Local snapshots are for internal testing. Importing leaves player progress intact."))
         self.pmc_data_status = self._note("")
         self.pmc_data_status.setTextFormat(Qt.TextFormat.PlainText)
@@ -290,7 +336,7 @@ class SettingsPage(QWidget):
         self.pmc_data_message.setText("Snapshot verified and installed. Restart to use it in all views.")
 
     def _add_maintenance(self, sections):
-        group = QGroupBox("Maintenance")
+        group = self._card("Cache Maintenance")
         layout = QVBoxLayout(group)
         layout.addWidget(self._note(
             "Clear downloaded item and quest guide images. They load again on demand. "
@@ -324,7 +370,7 @@ class SettingsPage(QWidget):
         self.cache_message.setText(message)
 
     def _add_pmc_management(self, sections):
-        group = QGroupBox("PMC Management")
+        group = self._card("Reset PMC", warning=True)
         layout = QVBoxLayout(group)
         self.active_profile = self._note("")
         layout.addWidget(self.active_profile)
@@ -336,6 +382,7 @@ class SettingsPage(QWidget):
         self.reset_mode.addItem("PvP", "regular")
         self.reset_mode.addItem("PvE", "pve")
         self.reset_button = QPushButton("Reset PMC")
+        self.reset_button.setProperty("role", "destructive")
         self.reset_button.setEnabled(False)
         self.reset_mode.currentIndexChanged.connect(
             lambda: self.reset_button.setEnabled(self.reset_mode.currentData() is not None)
@@ -377,30 +424,39 @@ class SettingsPage(QWidget):
                                    + self.transfer.normalization_notice())
 
     def _add_data_management(self, sections):
-        group = QGroupBox("Data Management")
+        group = self._card("Data Management")
         layout = QVBoxLayout(group)
         layout.addWidget(self._note(
             "Export or back up all progress for PvP and PvE. Imports and restores replace both modes "
             "after saving a safety backup. Companion and app preferences stay on this computer."
         ))
-        buttons = QGridLayout()
+        groups = QHBoxLayout()
         self.data_buttons = {}
-        for index, (label, action) in enumerate((
-            ("Export Progress", self._export_progress),
-            ("Import Progress", lambda: self._replace_progress(False)),
-            ("Create Backup", self._create_backup),
-            ("Restore Backup", lambda: self._replace_progress(True)),
-        )):
-            button = QPushButton(label)
-            button.clicked.connect(action)
-            buttons.addWidget(button, index // 2, index % 2)
-            self.data_buttons[label] = button
-        layout.addLayout(buttons)
+        for title, actions in (
+            ("Export and Backup", (
+                ("Export Progress", self._export_progress),
+                ("Create Backup", self._create_backup),
+            )),
+            ("Recovery", (
+                ("Import Progress", lambda: self._replace_progress(False)),
+                ("Restore Backup", lambda: self._replace_progress(True)),
+            )),
+        ):
+            card = self._card(title)
+            groups.addWidget(card, 1)
+            buttons = QVBoxLayout(card)
+            for label, action in actions:
+                button = QPushButton(label)
+                button.clicked.connect(action)
+                buttons.addWidget(button)
+                self.data_buttons[label] = button
+        layout.addLayout(groups)
         self.data_message = self._note("")
         self.data_message.setTextFormat(Qt.TextFormat.PlainText)
         self.data_message.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.data_message)
         sections.addWidget(group)
+        return layout
 
     def _export_progress(self):
         path, _ = QFileDialog.getSaveFileName(self, "Export Progress", "tarkov-progress.json", "Progress (*.json)")
@@ -468,14 +524,16 @@ class SettingsPage(QWidget):
 
     def _load(self):
         self.saved = self.preferences.load()
+        overlay = self.preferences.overlay_options()
         self._placement_saved = {
             "second_screen": {key: self.saved[key] for key in WINDOW_FIELDS},
-            "overlay": {key: self.preferences.overlay_options()[key] for key in WINDOW_FIELDS},
+            "overlay": {key: overlay[key] for key in PLACEMENT_FIELDS["overlay"]},
         }
         self._placements = {mode: values.copy() for mode, values in self._placement_saved.items()}
         self._placement_mode = self.saved["display_mode"]
         self._update_monitors()
-        self._fill(self.saved | self._placements[self._placement_mode])
+        self._fill(self.saved)
+        self._show_placement()
 
     def _fill(self, values):
         for key, value in values.items():
@@ -505,24 +563,32 @@ class SettingsPage(QWidget):
                 values[key] = field.keySequence().toString(QKeySequence.SequenceFormat.PortableText)
         return values
 
+    def _show_placement(self):
+        self._fill({"panel_height": self._placements["overlay"]["panel_height"]}
+                   | self._placements[self._placement_mode])
+        self.controls["panel_height"].setEnabled(self._placement_mode == "overlay")
+
+    def _remember_placement(self):
+        self._placements[self._placement_mode] = self._values(PLACEMENT_FIELDS[self._placement_mode])
+
     def _switch_placement(self, *_):
-        self._placements[self._placement_mode] = self._values(WINDOW_FIELDS)
+        self._remember_placement()
         self._placement_mode = self.controls["display_mode"].currentData()
-        self._fill(self._placements[self._placement_mode])
+        self._show_placement()
 
     def reflect_overlay_changes(self, changes):
         """Update untouched fields while retaining explicit unsaved Settings edits."""
-        self._placements[self._placement_mode] = self._values(WINDOW_FIELDS)
+        self._remember_placement()
         placement = self._placements["overlay"]
         baseline = self._placement_saved["overlay"]
         for key, value in changes.items():
             if key.startswith("overlay/"):
                 field = key.removeprefix("overlay/")
-                if field not in WINDOW_FIELDS:
+                if field not in PLACEMENT_FIELDS["overlay"]:
                     continue
                 if placement[field] == baseline[field]:
                     placement[field] = value
-                    if self._placement_mode == "overlay":
+                    if self._placement_mode == "overlay" or field == "panel_height":
                         self._fill({field: value})
                 baseline[field] = value
             else:
@@ -531,8 +597,8 @@ class SettingsPage(QWidget):
                 self.saved[key] = value
 
     def _save(self):
-        self._placements[self._placement_mode] = self._values(WINDOW_FIELDS)
-        values = self._values(key for key in self.controls if key not in WINDOW_FIELDS)
+        self._remember_placement()
+        values = self._values(key for key in self.controls if key not in PLACEMENT_FIELDS["overlay"])
         changes = {key: value for key, value in values.items() if value != self.saved[key]}
         for mode, placement in self._placements.items():
             group = "overlay/" if mode == "overlay" else ""
