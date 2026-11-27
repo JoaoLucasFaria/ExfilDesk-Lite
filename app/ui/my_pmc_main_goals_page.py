@@ -15,6 +15,7 @@ from app.models.pmc_main_goals import (
 )
 from app.models.quest_status import ACTIVE, STATUS_LABELS
 from app.ui.pmc_collector_gallery import CollectorGallery
+from app.ui.desktop_theme import PMC_STATUS_COLORS
 
 
 STATE_LABELS = {
@@ -23,8 +24,10 @@ STATE_LABELS = {
     GoalState.VERIFY: "Verify", GoalState.UNKNOWN: "Unknown",
 }
 STATE_COLORS = {
-    "Completed": "#c2dc98", "Available": "#b8d498", "Active": "#a6c9df",
-    "In Progress": "#a6c9df", "Blocked": "#dfa99a", "Verify": "#e4bf83", "Unknown": "#a3b2b3",
+    label: PMC_STATUS_COLORS[tone] for label, tone in (
+        ("Completed", "positive"), ("Available", "available"), ("Active", "active"),
+        ("In Progress", "active"), ("Blocked", "negative"), ("Verify", "warning"), ("Unknown", "muted"),
+    )
 }
 SUBTOTAL_LABELS = {
     "ragman_quests_completed": "Ragman quests",
@@ -76,11 +79,6 @@ class _GoalCard(QFrame):
     def __init__(self, name, select, track):
         super().__init__()
         self.setObjectName("MainGoalCard")
-        self.setStyleSheet(
-            "QFrame#MainGoalCard {background:#202c2d; border:1px solid #405348; border-radius:7px;}"
-            "QFrame#MainGoalCard[selected='true'] {background:#293832; border-color:#9cac7b;}"
-            "QFrame#MainGoalCard QLabel {background:transparent;}"
-        )
         self._select = select
         column = QVBoxLayout(self)
         column.setContentsMargins(10, 8, 10, 8)
@@ -89,20 +87,15 @@ class _GoalCard(QFrame):
         self.title.setText(name)
         self.title.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.title.setIconSize(QSize(18, 18))
-        self.title.setStyleSheet("QToolButton {background:transparent; color:#dce9d1; font-weight:700; padding:0;}")
+        self.title.setProperty("role", "pmcSection")
         self.title.clicked.connect(lambda: select())
         column.addWidget(self.title, 0, Qt.AlignmentFlag.AlignLeft)
         self.description, self.state, self.summary, self.next_action = (_label() for _ in range(4))
-        self.description.setStyleSheet("color:#a3b2b3;")
+        self.description.setProperty("role", "muted")
         _status_label(self.state, None)
         for label in (self.description, self.state, self.summary, self.next_action):
             column.addWidget(label)
         self.track = QCheckBox("Track Goal")
-        self.track.setStyleSheet(
-            "QCheckBox {color:#dce9d1; spacing:6px; background:transparent;}"
-            "QCheckBox::indicator {width:12px; height:12px; border:1px solid #899b88; border-radius:2px;}"
-            "QCheckBox::indicator:checked {background:#afca87; border-color:#afca87;}"
-        )
         self.track.setAccessibleName(f"Track {name}")
         self.track.toggled.connect(track)
         column.addWidget(self.track, 0, Qt.AlignmentFlag.AlignLeft)
@@ -183,13 +176,13 @@ class MyPMCMainGoalsPage(QWidget):
         panel.setSpacing(5)
         header = QHBoxLayout()
         self.detail_title = _label()
-        self.detail_title.setStyleSheet("font-size:17px; font-weight:700; color:#dce9d1;")
+        self.detail_title.setProperty("role", "sectionTitle")
         self.detail_state = QLabel()
         header.addWidget(self.detail_title, 1)
         header.addWidget(self.detail_state)
         panel.addLayout(header)
         self.detail_description = _label()
-        self.detail_description.setStyleSheet("color:#a3b2b3;")
+        self.detail_description.setProperty("role", "muted")
         panel.addWidget(self.detail_description)
         self.controls = QWidget()
         controls_layout = QVBoxLayout(self.controls)
@@ -210,13 +203,12 @@ class MyPMCMainGoalsPage(QWidget):
         self.detail.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.detail.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.detail.setAlternatingRowColors(True)
-        self.detail.setStyleSheet(
-            "QTreeWidget {background:#172224; alternate-background-color:#202e2f;"
-            " color:#dce9d1; border:1px solid #405348;}"
-            "QTreeWidget::item {padding:2px;}"
-            "QTreeWidget::item:selected {background:#35473d;}"
-        )
+        self.detail.setProperty("role", "pmcList")
         self.detail.setWordWrap(True)
+        self.detail.setIndentation(17)
+        font = self.detail.font()
+        font.setPixelSize(14)
+        self.detail.setFont(font)
         self.detail.itemClicked.connect(self._open_tree_quest)
         self.detail.itemActivated.connect(self._open_tree_quest)
         panel.addWidget(self.detail, 1)
@@ -515,6 +507,10 @@ class MyPMCMainGoalsPage(QWidget):
         row.setToolTip(1, status)
         if status in STATE_COLORS:
             row.setForeground(1, QColor(STATE_COLORS[status]))
+            if status != "Unknown":
+                font = self.detail.font()
+                font.setBold(True)
+                row.setFont(1, font)
         if quest_id in self.navigable:
             row.setForeground(0, QColor("#b2cee0"))
             row.setData(0, Qt.ItemDataRole.UserRole, quest_id)

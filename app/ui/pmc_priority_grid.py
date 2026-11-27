@@ -1,7 +1,9 @@
 """Paginated, responsive item cards with a bounded number of widgets."""
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
+    QStyle, QStyleOptionToolButton, QStylePainter,
     QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -23,12 +25,11 @@ DESCRIPTIONS = {
     "reusable": "Equipment and keys used by quest objectives.",
     "recorded": "Saved counts with no pending requirement.",
 }
-COLORS = {1: "#acc87d", 2: "#d2b877", 3: "#90b9bd", 4: "#aab1be", None: "#b899a9",
-          "context": "#aab1be", "reusable": "#aab1be", "recorded": "#aab1be"}
+
 
 
 class ItemCard(QToolButton):
-    HEIGHT = 125
+    HEIGHT = 137
 
     def __init__(self, row, priority, icon, inventory):
         super().__init__()
@@ -37,48 +38,76 @@ class ItemCard(QToolButton):
         self.priority = priority
         self.setObjectName("NeededItemCard")
         self.setCheckable(True)
-        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        self.setIconSize(QSize(38, 38))
-        self.setIcon(icon)
+        self.setIconSize(QSize(32, 32))
         self.setFixedHeight(self.HEIGHT)
         self.setMinimumWidth(128)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setStyleSheet(
-            "QToolButton#NeededItemCard {background:#1b252b; border:1px solid #405348; border-radius:7px; padding:4px;}"
-            "QToolButton#NeededItemCard:hover {background:#222f32;}"
-            f"QToolButton#NeededItemCard:checked {{background:#283631; border:1px solid {COLORS[priority]};}}"
-        )
-        self.setToolTip(f"{row.name}\n{row.item_id}")
-        self.setAccessibleName(row.name)
+        self.setProperty("role", "pmcItem")
+        name = row.short_name if row.name == f"Item {row.item_id}" else row.name
+        self.setToolTip(f"{name}\n{row.item_id}")
+        self.setAccessibleName(name)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 5, 6, 5)
+        layout.setSpacing(2)
+        self.thumbnail = self._label(layout)
+        self.thumbnail.setFixedHeight(32)
+        self.name_label = self._label(layout, "pmcItemName")
+        self.name_label.setText(name)
+        self.name_label.setWordWrap(True)
+        self.name_label.setFixedHeight(34)
+        self.need_label = self._label(layout, "pmcNeed")
+        self.total_label = self._label(layout, "pmcItemCounts")
+        self.counts_label = self._label(layout, "pmcItemCounts")
+        layout.addStretch()
+        self.setIcon(icon)
         self.update_counts(inventory)
+
+    def _label(self, layout, role=None):
+        label = QLabel()
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        if role:
+            label.setProperty("role", role)
+        layout.addWidget(label)
+        return label
+
+    def setIcon(self, icon):
+        super().setIcon(icon)
+        self.thumbnail.setPixmap(icon.pixmap(self.iconSize()))
+
+    def paintEvent(self, event):
+        option = QStyleOptionToolButton()
+        self.initStyleOption(option)
+        option.text = ""
+        option.icon = QIcon()
+        painter = QStylePainter(self)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ToolButton, option)
 
     def update_counts(self, inventory):
         row = self.row
         total = row.plan.known.remaining.exact if row.plan else None
-        owned = f"{inventory.owned:,}" if inventory is not None else "—"
+        owned = f"{inventory.owned:,}" if inventory is not None else "\u2014"
         owned_line = f"Owned {owned}"
-        if row.fir_required:
-            fir = f"{inventory.fir:,}" if inventory is not None and inventory.fir is not None else "—"
-            owned_line += f" · FIR {fir}"
+        if row.fir_required or (inventory is not None and inventory.fir is not None):
+            fir = f"{inventory.fir:,}" if inventory is not None and inventory.fir is not None else "\u2014"
+            owned_line += f" \u00b7 FIR {fir}"
         if self.priority in (1, 2, 3, 4):
             need = row.plan.for_priority(self.priority).remaining.exact
             label = "Need Now" if self.priority == 1 else f"P{self.priority} Need"
-            lines = [owned_line, f"{label} {need:,}", f"Total {total:,}"]
+            need_line = f"{label} {need:,}"
+            total_line = f"Total {total:,}"
         else:
-            label = {None: "Verify need", "context": "Quest context", "reusable": "Reusable",
-                     "recorded": "No pending needs"}
-            lines = [owned_line, label[self.priority]]
-        self._label_lines = lines
-        self._update_text()
-
-    def _update_text(self):
-        name = self.fontMetrics().elidedText(self.row.short_name, Qt.TextElideMode.ElideRight,
-                                              max(105, self.width() - 13))
-        self.setText("\n".join((name, *self._label_lines)))
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._update_text()
+            labels = {None: "Verify need", "context": "Quest context", "reusable": "Reusable",
+                      "recorded": "No pending needs"}
+            need_line = labels[self.priority]
+            total_line = ""
+        self.need_label.setText(need_line)
+        self.total_label.setText(total_line)
+        self.total_label.setVisible(bool(total_line))
+        self.counts_label.setText(owned_line)
+        self.setText("\n".join(filter(None, (self.name_label.text(), need_line, total_line, owned_line))))
 
 
 class PrioritySection(QFrame):
@@ -107,13 +136,12 @@ class PrioritySection(QFrame):
         self.heading.setChecked(priority in (1, 2))
         self.heading.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.heading.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.heading.setStyleSheet(
-            f"QToolButton {{text-align:left; color:{COLORS[priority]}; font-weight:bold; padding:4px;}}"
-        )
+        self.heading.setProperty("role", "pmcSection")
+        self.heading.setProperty("tone", "warning" if priority is None else "positive")
         layout.addWidget(self.heading)
         description = QLabel(DESCRIPTIONS[priority])
         description.setWordWrap(True)
-        description.setStyleSheet("color:#a8b9b3;")
+        description.setProperty("role", "muted")
         layout.addWidget(description)
         self.card_area = QWidget()
         self.card_area.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
@@ -233,7 +261,8 @@ class CurrencySection(QFrame):
         self.heading.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.heading.setToolTip("Select a currency to see its quest and upgrade sources.")
         self.heading.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.heading.setStyleSheet("QToolButton {text-align:left; color:#d2b877; font-weight:bold; padding:4px;}")
+        self.heading.setProperty("role", "pmcSection")
+        self.heading.setProperty("tone", "warning")
         layout.addWidget(self.heading)
         self.body = QWidget()
         grid = QGridLayout(self.body)

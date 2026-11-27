@@ -30,15 +30,22 @@ class StoryChecklist(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         self.summary = self._label("sectionTitle")
-        self.guidance = self._label("dashboardDetail")
+        self.progress_caption = self._label("pmcProgress")
+        self.guidance = self._label("pmcContext")
+        self.next_caption = self._label("pmcLead")
         self.notice = self._label("status")
         self.gaps = self._label("muted")
-        for widget in (self.summary, self.guidance, self.notice, self.gaps):
-            root.addWidget(widget)
+        overview = QFrame()
+        overview.setProperty("role", "card")
+        header = QVBoxLayout(overview)
+        header.setContentsMargins(11, 8, 11, 8)
+        for widget in (self.summary, self.progress_caption, self.guidance, self.next_caption, self.notice, self.gaps):
+            header.addWidget(widget)
         self.references = self._label("muted")
         self.references.setTextFormat(Qt.TextFormat.RichText)
         self.references.setOpenExternalLinks(True)
-        root.addWidget(self.references)
+        header.addWidget(self.references)
+        root.addWidget(overview)
         self.content = QVBoxLayout()
         root.addLayout(self.content)
         boreas_checkbox.toggled.connect(self.refresh)
@@ -106,12 +113,14 @@ class StoryChecklist(QWidget):
             state = "Checklist complete"
         else:
             state = "In progress" if any(obj.key in done for obj in active) else "Not started"
-        self.summary.setText(
-            f"{chapter.title} · {chapter.coverage} · {state} · {finished}/{len(required)} required"
+        self.summary.setText(f"{chapter.title} \u00b7 {chapter.coverage}")
+        self.progress_caption.setText(f"{finished}/{len(required)} required \u00b7 {state}")
+        self.guidance.setText(chapter.entry)
+        self.next_caption.setText(
+            "Next tracked objective: " + next_step.description if next_step
+            else "All applicable tracked requirements marked." if required and not needs_choice and finished == len(required)
+            else "No tracked objective is currently available."
         )
-        self.guidance.setText(chapter.entry + ("\nNext tracked objective: " + next_step.description if next_step else
-                              "\nAll applicable tracked requirements marked." if required and not needs_choice and finished == len(required)
-                              else "\nNo tracked objective is currently available."))
         message = ("Record the applicable decision to show its branch." if needs_choice else "")
         if needs_choice and chapter.id == "boreas":
             message = "Record the armored-case decision in Falling Skies to show the corresponding Boreas step."
@@ -135,6 +144,16 @@ class StoryChecklist(QWidget):
                 checkbox.setEnabled(self._writable and (checked or not waiting))
             status.setText("Completed" if checked else "Future" if waiting
                            else "Next" if obj is next_step else "Optional" if obj.optional else "Available")
+            tone = "positive" if checked or obj is next_step else "muted"
+            frame = checkbox.parentWidget()
+            state = "next" if obj is next_step else "future" if waiting else ""
+            if frame.property("rowState") != state or status.property("role") != tone:
+                frame.setProperty("rowState", state)
+                status.setProperty("role", tone)
+                for widget in (frame, *frame.findChildren(QLabel)):
+                    widget.style().unpolish(widget)
+                    widget.style().polish(widget)
+
 
     def _rebuild(self, chapter, active):
         self.boreas_checkbox.setParent(self)
@@ -145,6 +164,8 @@ class StoryChecklist(QWidget):
             widget.setParent(None)
             widget.deleteLater()
         self._rows.clear()
+        if chapter.decisions:
+            self.content.addWidget(self._label("sectionTitle", "Decisions"))
         for decision in chapter.decisions:
             self.content.addWidget(self._label("sectionTitle", decision.prompt))
             choice = QComboBox()
@@ -160,9 +181,11 @@ class StoryChecklist(QWidget):
             self.content.addWidget(choice)
             self.content.addWidget(self._label("muted", decision.consequence))
 
+        if active:
+            self.content.addWidget(self._label("sectionTitle", "Objectives"))
         for obj in active:
             frame = QFrame()
-            frame.setProperty("role", "card")
+            frame.setProperty("role", "checklistRow")
             row = QHBoxLayout(frame)
             row.setContentsMargins(9, 5, 9, 5)
             checkbox = self.boreas_checkbox if obj.key == C1_OBJECTIVE else QCheckBox()

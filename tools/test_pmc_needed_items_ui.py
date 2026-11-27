@@ -240,7 +240,8 @@ class NeededItemsTabTests(TestCase):
         ]
         self.open_page()
         self.page.search.setText(ITEM)
-        self.assertEqual(self.page.title.text(), f"Item {ITEM}")
+        self.assertEqual(self.page.title.text(), "Unknown item")
+        self.assertEqual(self.page.title.toolTip(), f"Item ID: {ITEM}")
         self.page._toggle_source(QUrl("source:0"))
         self.assertIn("No uniquely matched delivery count", self.page.details.toPlainText())
         self.assertIsNone(self.page.rows[ITEM].section)
@@ -288,7 +289,8 @@ class NeededItemsTabTests(TestCase):
             self.assertEqual(total.text(), amount)
             button.click()
             self.assertIn(title, self.page.details.toPlainText())
-            self.assertIn(item_id, self.page.details.toPlainText())
+            self.assertEqual(self.page.title.toolTip(), f"Item ID: {item_id}")
+            self.assertNotIn(item_id, self.page.details.toPlainText())
 
     def test_visible_rows_only_and_cached_thumbnail_reused_offline(self):
         self.quests = [quest("many", *(objective(str(value), items=(f"{value:024x}",))

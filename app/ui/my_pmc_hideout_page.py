@@ -5,7 +5,7 @@ import sqlite3
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyle, QToolButton,
+    QComboBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyle, QToolButton,
     QVBoxLayout, QWidget,
 )
 
@@ -84,9 +84,11 @@ class MyPMCHideoutPage(QWidget):
             self.icons.updated.connect(self._icon_updated)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
         header = QHBoxLayout()
         self.snapshot = QLabel()
         self.snapshot.setWordWrap(True)
+        self.snapshot.setProperty("role", "muted")
         header.addWidget(self.snapshot, 1)
         self.reload_button = QPushButton("Refresh Hideout Data")
         self.reload_button.setEnabled(catalog is not None)
@@ -101,10 +103,11 @@ class MyPMCHideoutPage(QWidget):
         self.grid.visible_cards_changed.connect(self._load_visible_icons)
         self.splitter.addWidget(self.grid)
 
-        details_panel = QWidget()
+        details_panel = QFrame()
+        details_panel.setProperty("role", "card")
         details_panel.setMinimumWidth(238)
         pane = QVBoxLayout(details_panel)
-        pane.setContentsMargins(6, 0, 0, 0)
+        pane.setContentsMargins(8, 8, 8, 8)
         detail_header = QHBoxLayout()
         self.detail_icon = QLabel()
         self.detail_icon.setFixedSize(48, 48)
@@ -115,7 +118,7 @@ class MyPMCHideoutPage(QWidget):
         self.detail_title = QLabel()
         self.detail_title.setTextFormat(Qt.TextFormat.PlainText)
         self.detail_title.setWordWrap(True)
-        self.detail_title.setStyleSheet("font-size: 17px; font-weight: bold;")
+        self.detail_title.setProperty("role", "sectionTitle")
         self.detail_level = QLabel()
         titles.addWidget(self.detail_title)
         titles.addWidget(self.detail_level)
@@ -143,7 +146,8 @@ class MyPMCHideoutPage(QWidget):
         self.materials_layout = QVBoxLayout(self.materials_panel)
         self.materials_layout.setContentsMargins(0, 0, 0, 0)
         self.materials_layout.setSpacing(4)
-        self.materials_heading = QLabel("<b>Listed materials</b>")
+        self.materials_heading = QLabel("Listed materials")
+        self.materials_heading.setProperty("role", "sectionTitle")
         self.materials_layout.addWidget(self.materials_heading)
         self.empty_materials = QLabel("No materials listed.")
         self.materials_layout.addWidget(self.empty_materials)
@@ -454,15 +458,7 @@ class MyPMCHideoutPage(QWidget):
     def _make_material_card(self, item_id, name, count, found_in_raid):
         card = MaterialCard()
         card.setObjectName("HideoutMaterial")
-        card.setStyleSheet("""
-            QToolButton#HideoutMaterial {
-                background: #1b252b; border: 1px solid #344148; border-radius: 5px;
-            }
-            QToolButton#HideoutMaterial:hover, QToolButton#HideoutMaterial:focus {
-                border-color: #91ad82;
-            }
-            QToolButton#HideoutMaterial QLabel { background: transparent; }
-        """)
+        card.setProperty("role", "pmcItem")
         card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         card.setToolTip(name)
         card.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -483,7 +479,7 @@ class MyPMCHideoutPage(QWidget):
         card.item_name.setTextFormat(Qt.TextFormat.PlainText)
         card.item_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         card.item_name.setMinimumWidth(0)
-        card.item_name.setStyleSheet("font-weight: bold;")
+        card.item_name.setProperty("role", "itemTitle")
         fir = {True: "Required", False: "Not required"}.get(found_in_raid, "Verify")
         card.requirements = QLabel(f"Qty: {count:g} · FIR: {fir}")
         card.requirements.setWordWrap(True)

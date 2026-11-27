@@ -21,19 +21,14 @@ class HideoutStationCard(QFrame):
         self.setObjectName("HideoutStationCard")
         self.setMinimumWidth(118)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.setStyleSheet("""
-            QFrame#HideoutStationCard { background: #1b252b; border: 1px solid #405348; border-radius: 7px; }
-            QFrame#HideoutStationCard[selected="true"] { border: 1px solid #a6b58b; background: #252f31; }
-            QLabel { background: transparent; }
-        """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(5, 5, 5, 5)
         layout.setSpacing(3)
 
         self.icon_button = QToolButton()
         self.icon_button.setAutoRaise(True)
-        self.icon_button.setIconSize(QSize(50, 50))
-        self.icon_button.setFixedSize(56, 56)
+        self.icon_button.setIconSize(QSize(44, 44))
+        self.icon_button.setFixedSize(49, 49)
         self.icon_button.clicked.connect(self._select)
         layout.addWidget(self.icon_button, 0, Qt.AlignmentFlag.AlignHCenter)
 
@@ -60,14 +55,15 @@ class HideoutStationCard(QFrame):
 
         self.level_note = QLabel()
         self.level_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.level_note.setStyleSheet("color: #a4b1a8; font-size: 11px;")
+        self.level_note.setProperty("role", "muted")
         self.level_note.setMinimumHeight(16)
         layout.addWidget(self.level_note)
 
     def _step_button(self, label, direction):
         button = QToolButton()
         button.setText(label)
-        button.setFixedSize(25, 24)
+        button.setFixedSize(31, 27)
+        button.setProperty("role", "pmcLevelStep")
         button.clicked.connect(lambda: self.adjusted.emit(self.station_id, direction))
         return button
 

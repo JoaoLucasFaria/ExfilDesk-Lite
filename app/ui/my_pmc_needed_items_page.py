@@ -6,11 +6,12 @@ import sqlite3
 
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSplitter, QStyle, QTextBrowser,
+    QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSplitter, QStyle, QTextBrowser,
     QVBoxLayout, QWidget,
 )
 
 from app.models.pmc_item_inventory import item_shortage
+from app.ui import desktop_theme as theme
 from app.models.pmc_item_currency import CURRENCY_CODES
 from app.models.pmc_item_priorities import ItemPriority, PRIORITIES, prioritize_item_needs
 from app.models.pmc_item_verification import CONTEXT_REASONS, VERIFICATION_LABELS, primary_reason
@@ -119,7 +120,7 @@ class MyPMCNeededItemsPage(QWidget):
 
     def _build_ui(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 10)
+        root.setContentsMargins(8, 8, 8, 8)
         toolbar = QHBoxLayout()
         self.search = QLineEdit(placeholderText="Search items by name or ID…")
         self.search.setAccessibleName("Search items")
@@ -143,6 +144,7 @@ class MyPMCNeededItemsPage(QWidget):
         root.addWidget(self.reason_filter, 0, Qt.AlignmentFlag.AlignLeft)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
+        self.summary.setProperty("role", "muted")
         root.addWidget(self.summary)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -172,9 +174,10 @@ class MyPMCNeededItemsPage(QWidget):
         self.scroll.setWidget(content)
         self.splitter.addWidget(self.scroll)
 
-        pane = QWidget()
+        pane = QFrame()
+        pane.setProperty("role", "card")
         body = QVBoxLayout(pane)
-        body.setContentsMargins(7, 0, 0, 0)
+        body.setContentsMargins(8, 8, 8, 8)
         header = QHBoxLayout()
         self.detail_icon = QLabel()
         self.detail_icon.setFixedSize(48, 48)
@@ -182,15 +185,15 @@ class MyPMCNeededItemsPage(QWidget):
         self.title = QLabel()
         self.title.setTextFormat(Qt.TextFormat.PlainText)
         self.title.setWordWrap(True)
-        self.title.setStyleSheet("color:#bdd393; font-weight:bold;")
+        self.title.setProperty("role", "sectionTitle")
         headings = QVBoxLayout()
         headings.setSpacing(2)
         headings.addWidget(self.title)
         self.priority_title = QLabel()
-        self.priority_title.setStyleSheet("color:#bdd393;")
+        self.priority_title.setProperty("role", "positive")
         self.priority_reason = QLabel()
         self.priority_reason.setWordWrap(True)
-        self.priority_reason.setStyleSheet("color:#a8b9b3;")
+        self.priority_reason.setProperty("role", "muted")
         headings.addWidget(self.priority_title)
         headings.addWidget(self.priority_reason)
         header.addLayout(headings, 1)
@@ -199,7 +202,7 @@ class MyPMCNeededItemsPage(QWidget):
         body.addWidget(self.editor)
         self.details = QTextBrowser()
         self.details.setOpenLinks(False)
-        self.details.document().setDefaultStyleSheet("a { color: #b9d588; }")
+        self.details.document().setDefaultStyleSheet(theme.PMC_DETAIL_CSS)
         self.details.anchorClicked.connect(self._toggle_source)
         body.addWidget(self.details, 1)
         self.splitter.addWidget(pane)
@@ -439,7 +442,9 @@ class MyPMCNeededItemsPage(QWidget):
         self._schedule_icons()
 
     def _show_item(self, row):
-        self.title.setText(row.name if row else "Select an item")
+        self.title.setText((row.short_name if row.name == f"Item {row.item_id}" else row.name)
+                           if row else "Select an item")
+        self.title.setToolTip(f"Item ID: {row.item_id}" if row else "")
         self.detail_icon.setVisible(row is not None)
         self.editor.setVisible(row is not None)
         self.editor.set_item(row.item_id if row else None, self.inventory_for(row.item_id) if row else None,
@@ -475,7 +480,7 @@ class MyPMCNeededItemsPage(QWidget):
         if row is None:
             self.details.setPlainText("Choose an item to see its sources and update your counts.")
             return
-        entries = [f"<small>{row.item_id}</small>"]
+        entries = []
         plan = row.plan
         if plan is None:
             entries.append("<p>No pending needs in the loaded catalogs. You can edit or clear these counts.</p>")

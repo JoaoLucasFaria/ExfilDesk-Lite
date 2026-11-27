@@ -11,6 +11,7 @@ import json
 import re
 import sqlite3
 
+from PySide6.QtGui import QColor
 from PySide6.QtCore import Qt, QSettings, QSignalBlocker, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QFrame, QGridLayout,
@@ -34,6 +35,7 @@ from app.models.quest_status import ACTIVE, COMPLETED, FAILED, NOT_STARTED, STAT
 from app.models.pmc_visibility import TOUR_STAGES, lane_for
 from app.models.story_catalog import CHAPTERS
 from app.ui.story_checklist import StoryChecklist
+from app.ui import desktop_theme as theme
 from app.models.quest import name_of
 from app.ui.my_pmc_hideout_page import MyPMCHideoutPage
 from app.ui.my_pmc_main_goals_page import RULES_UNAVAILABLE, MainGoalsOverview, MyPMCMainGoalsPage
@@ -110,6 +112,7 @@ class MyPMCPage(QWidget):
             column = QVBoxLayout(self.main_goals)
             message = QLabel(RULES_UNAVAILABLE)
             message.setWordWrap(True)
+            message.setProperty("role", "warning")
             column.addWidget(message)
             if open_data_settings is not None:
                 settings_button = QPushButton("Open My PMC Data Settings")
@@ -138,21 +141,18 @@ class MyPMCPage(QWidget):
     def _muted(text):
         label = QLabel(text)
         label.setWordWrap(True)
-        label.setStyleSheet("color: #a3b2b3;")
+        label.setProperty("role", "muted")
         return label
 
     @staticmethod
     def _panel(title):
         panel = QFrame()
-        panel.setStyleSheet(
-            "QFrame {background:#202c2d; border:1px solid #405348; border-radius:8px;}"
-            "QFrame QLabel {border: none;}"
-        )
+        panel.setProperty("role", "card")
         column = QVBoxLayout(panel)
-        column.setContentsMargins(14, 12, 14, 12)
+        column.setContentsMargins(12, 9, 12, 9)
         column.setSpacing(9)
         label = QLabel(title)
-        label.setStyleSheet("font-size:15px; font-weight:bold; color:#bdd393; border:none;")
+        label.setProperty("role", "sectionTitle")
         column.addWidget(label)
         return panel, column
 
@@ -169,24 +169,25 @@ class MyPMCPage(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 18)
         root.setSpacing(9)
-        header = QLabel("MY PMC")
-        header.setStyleSheet("font-size:26px; font-weight:bold; color:#bdd393;")
-        root.addWidget(header)
-        root.addWidget(self._muted(
-            "Your progression workspace. Profile and quest tracking are saved per game mode."
-        ))
+        heading, heading_body = self._panel("My PMC")
+        self.profile_badge = self._muted("")
+        self.profile_badge.setTextFormat(Qt.TextFormat.PlainText)
+        self.profile_badge.setProperty("role", "dashboardDetail")
+        identity_row = QHBoxLayout()
+        identity_row.addWidget(self.profile_badge, 1)
+        heading_body.addLayout(identity_row)
+        root.addWidget(heading)
 
         if self.download_catalogs is not None:
-            controls = QHBoxLayout()
             self.catalog_download = QPushButton("Download PMC Catalogs")
             self.catalog_download.clicked.connect(self.download_catalogs)
-            controls.addWidget(self.catalog_download)
+            identity_row.addWidget(self.catalog_download)
             self.catalog_message = self._muted("")
             self.catalog_message.setTextFormat(Qt.TextFormat.PlainText)
-            controls.addWidget(self.catalog_message, 1)
-            root.addLayout(controls)
+            identity_row.insertWidget(1, self.catalog_message, 1)
 
         self.sections = QTabWidget()
+        self.sections.setProperty("role", "pmcTabs")
         self.overview = self._build_overview()
         self.sections.addTab(self.overview, "Overview")
         self.sections.addTab(self._build_tasks(), "Tasks")
@@ -208,6 +209,11 @@ class MyPMCPage(QWidget):
         for combo in self.trader_combos.values():
             combo.currentIndexChanged.connect(self._profile_changed)
 
+    def _refresh_profile_badge(self, *_):
+        name, faction, level = self.profile_identity()
+        identity = [self.mode_combo.currentText(), faction, f"Level {level}"]
+        self.profile_badge.setText(" \u00b7 ".join([name, *identity] if name else identity))
+
     def _build_overview(self):
         container = QWidget()
         layout = QVBoxLayout(container)
@@ -228,6 +234,12 @@ class MyPMCPage(QWidget):
         self.faction_combo.addItems(["USEC", "BEAR"])
         self.level_spin = QSpinBox()
         self.level_spin.setRange(1, 79)
+        self.mode_combo.currentIndexChanged.connect(self._refresh_profile_badge)
+        self.faction_combo.currentTextChanged.connect(self._refresh_profile_badge)
+        self.level_spin.valueChanged.connect(self._refresh_profile_badge)
+        self.name_edit.textChanged.connect(self._refresh_profile_badge)
+        self._refresh_profile_badge()
+
         for row, label1, control1, label2, control2 in (
             (0, "GAME MODE", self.mode_combo, "PMC NAME", self.name_edit),
             (1, "FACTION", self.faction_combo, "PMC LEVEL", self.level_spin),
@@ -255,59 +267,63 @@ class MyPMCPage(QWidget):
             box.setContentsMargins(0, 0, 0, 0)
             box.setSpacing(5)
             label = QLabel(trader)
-            label.setMinimumWidth(88)
             control = QComboBox()
             control.addItem("Unknown trader", -1)
             control.addItem("LL0 - Locked", 0)
             for level in range(1, 5):
                 control.addItem(f"LL{level}", level)
-            control.setMinimumWidth(142)
             self.trader_combos[trader] = control
             box.addWidget(label)
             box.addWidget(control, 1)
-            trader_grid.addWidget(wrapper, index // 3, index % 3)
+            trader_grid.addWidget(wrapper, index // 2, index % 2)
         trader_body.addLayout(trader_grid)
         trader_body.addWidget(self._muted(
             "Only standard LL traders appear here. Untracked trader conditions remain flagged in Tasks."
         ))
-        layout.addWidget(traders)
+
 
         progress_panel, progress_body = self._panel("PROGRESSION OVERVIEW")
         counts = QHBoxLayout()
         for state, caption in STATE_ORDER:
             frame = QFrame()
-            frame.setStyleSheet(
-                "QFrame {background:#152025; border:1px solid #34494b; border-radius:6px;}"
-            )
+            frame.setProperty("role", "metricCard")
             cell = QVBoxLayout(frame)
             cell.setContentsMargins(5, 8, 5, 8)
             number = QLabel("0")
             number.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            number.setStyleSheet("color:#bdd393; font-size:21px; font-weight:bold; border:none;")
+            number.setProperty("role", "metricValue")
             heading = QLabel(caption)
             heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
             heading.setWordWrap(True)
-            heading.setStyleSheet("color:#b9c5c6; font-size:11px; border:none;")
+            heading.setProperty("role", "muted")
             cell.addWidget(number)
             cell.addWidget(heading)
             counts.addWidget(frame, 1)
             self.count_labels[state] = number
         progress_body.addLayout(counts)
         self.status = self._muted("Checking locally cached quest requirements...")
+        self.status.setProperty("role", "pmcContext")
         progress_body.addWidget(self.status)
-        layout.addWidget(progress_panel)
+        layout.insertWidget(0, progress_panel)
 
         next_panel, next_body = self._panel("WHAT TO DO NEXT")
         self.next_steps_label = self._muted("Quest candidates will appear after the profile loads.")
+        self.next_steps_label.setProperty("role", "pmcLead")
         next_body.addWidget(self.next_steps_label)
-        next_body.addWidget(self._muted(
+        self.next_context = self._muted("")
+        self.next_context.setProperty("role", "pmcContext")
+        self.next_context.hide()
+        next_body.addWidget(self.next_context)
+        verification = self._muted(
             "Known eligibility is calculated automatically. Manual availability corrections "
             "are optional; uncertain requirements stay in Upcoming."
-        ))
+        )
+        verification.setProperty("role", "warning")
+        next_body.addWidget(verification)
         go_tasks = QPushButton("Open Tasks")
         go_tasks.clicked.connect(lambda: self.sections.setCurrentIndex(1))
-        next_body.addWidget(go_tasks)
-        layout.addWidget(next_panel)
+        next_body.addWidget(go_tasks, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.insertWidget(1, next_panel)
 
         goals_panel, goals_body = self._panel("MAIN GOALS")
         self.goals_overview = MainGoalsOverview(self._open_main_goal, self._open_main_goal_quest)
@@ -321,6 +337,7 @@ class MyPMCPage(QWidget):
         self.needed_items.overview = self.needed_overview
         priority_body.addWidget(self.needed_overview, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(priority_panel)
+        layout.addWidget(traders)
         layout.addStretch()
         return self._scroll_widget(container)
 
@@ -336,32 +353,35 @@ class MyPMCPage(QWidget):
         ))
         self.task_status = self._muted("")
         layout.addWidget(self.task_status)
-        search_row = QHBoxLayout()
+        search_row = QGridLayout()
+        search_row.setColumnStretch(0, 1)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Find a quest...")
         self.search.textChanged.connect(self._render_rows)
-        search_row.addWidget(self.search, 1)
+        search_row.addWidget(self.search, 0, 0, 1, 2)
         self.sort_combo = QComboBox()
         self.sort_combo.addItem("Name A–Z", "alphabetical")
         self.sort_combo.addItem("Closest unlock", "unlock")
         self.sort_combo.addItem("Minimum level", "level")
         self.sort_combo.addItem("Trader", "trader")
         self.sort_combo.currentIndexChanged.connect(self._render_rows)
-        search_row.addWidget(self.sort_combo)
+        search_row.addWidget(self.sort_combo, 0, 2)
         self.trader_filter = QComboBox()
         self.trader_filter.addItem("All traders", "")
         for trader in LOYALTY_TRADERS:
             self.trader_filter.addItem(trader, trader)
         self.trader_filter.addItem("Special / other", "__other__")
         self.trader_filter.currentIndexChanged.connect(self._render_rows)
-        search_row.addWidget(self.trader_filter)
+        search_row.addWidget(self.trader_filter, 1, 0)
         self.show_other_faction = QCheckBox("Show other faction")
         self.show_other_faction.toggled.connect(self._render_rows)
-        search_row.addWidget(self.show_other_faction)
+        search_row.addWidget(self.show_other_faction, 1, 1, 1, 2)
         layout.addLayout(search_row)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.task_splitter = splitter
         self.tabs = QTabWidget()
+        self.tabs.setProperty("role", "pmcTabs")
         for title in TAB_NAMES:
             table = QTableWidget(0, 3)
             table.setHorizontalHeaderLabels(["Quest", "Status", "Known requirements / notes"])
@@ -372,7 +392,9 @@ class MyPMCPage(QWidget):
             table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
             table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
             table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-            table.setColumnWidth(1, 78)
+            table.setColumnWidth(1, 86)
+            table.verticalHeader().setDefaultSectionSize(42)
+            table.setProperty("role", "pmcList")
             table.setAlternatingRowColors(True)
             table.itemSelectionChanged.connect(
                 lambda table=table: self._selection_changed(table)
@@ -411,7 +433,8 @@ class MyPMCPage(QWidget):
         self.details.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self.details.setAccessibleName("Read-only quest preview")
         self.details.setOpenLinks(False)
-        self.details.setHtml("<p>Select a quest to see its requirements.</p>")
+        self.details.document().setDefaultStyleSheet(theme.PMC_DETAIL_CSS)
+        self.details.setHtml(theme.PMC_TASK_EMPTY)
         panel_layout.addWidget(self.details, 1)
         corrections = QHBoxLayout()
         self.force_available_button = QPushButton("Mark Available")
@@ -486,6 +509,16 @@ class MyPMCPage(QWidget):
             "Availability overrides are saved separately from recorded status."
         ))
         return page
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        splitter = getattr(self, "task_splitter", None)
+        if splitter is None:
+            return
+        direction = Qt.Orientation.Vertical if self.width() < 730 else Qt.Orientation.Horizontal
+        if splitter.orientation() != direction:
+            splitter.setOrientation(direction)
+            splitter.setSizes([160, 155] if direction == Qt.Orientation.Vertical else [560, 335])
 
     def _build_story(self):
         """Story progress is separate from trader side quests."""
@@ -808,6 +841,7 @@ class MyPMCPage(QWidget):
         self._hidden_ids = self._load_hidden(mode) - self._visible_ids
         for widget in controls:
             widget.blockSignals(False)
+        self._refresh_profile_badge()
         self._update_tour_display()
         self.story_checklist.refresh()
 
@@ -1031,6 +1065,7 @@ class MyPMCPage(QWidget):
         self.status.setText(message)
         self.task_status.setText(message)
         self.next_steps_label.setText("Quest data unavailable.")
+        self.next_context.hide()
         for state, label in self.count_labels.items():
             label.setText(str(len(self._completed_ids)) if state == "completed" else "0")
         for table in self._tables.values():
@@ -1063,7 +1098,9 @@ class MyPMCPage(QWidget):
         else:
             parts.append("No eligible side quests identified. "
                          "Review trader LL, level and prerequisites in Tasks.")
-        self.next_steps_label.setText("\n".join(parts))
+        self.next_steps_label.setText(parts[0] if parts else "")
+        self.next_context.setText("\n".join(parts[1:]))
+        self.next_context.setVisible(len(parts) > 1)
 
     def _sort_key(self, entry):
         task = self.tasks_by_id.get(entry.quest_id, {})
@@ -1205,7 +1242,10 @@ class MyPMCPage(QWidget):
             table.clearSelection()
             table.setCurrentCell(-1, -1)
             for row, entry in enumerate(entries):
+                trader_data = self.tasks_by_id.get(entry.quest_id, {}).get("trader")
+                trader = get_trader_name(trader_data) if trader_data else ""
                 quest = QTableWidgetItem(entry.name)
+                quest.setToolTip(f"{entry.name}\n{trader}".strip())
                 quest.setData(Qt.ItemDataRole.UserRole, entry.quest_id)
                 table.setItem(row, 0, quest)
                 labels = {
@@ -1220,9 +1260,16 @@ class MyPMCPage(QWidget):
                     label = "Manual"
                 else:
                     label = labels.get(entry.state, entry.state)
-                table.setItem(row, 1, QTableWidgetItem(label))
+                status_item = QTableWidgetItem(label)
+                tone = {"Active": "active", "Completed": "positive", "Likely": "available",
+                        "Verify": "warning", "Failed": "negative"}.get(label, "muted")
+                font = table.font()
+                font.setBold(True)
+                status_item.setFont(font)
+                status_item.setForeground(QColor(theme.PMC_STATUS_COLORS[tone]))
+                table.setItem(row, 1, status_item)
                 summary = self._requirements_summary(entry)
-                note = QTableWidgetItem(summary)
+                note = QTableWidgetItem(f"{trader}\n{summary}" if trader else summary)
                 note.setToolTip(summary)
                 table.setItem(row, 2, note)
                 if table is current_table and entry.quest_id == selected_id:
@@ -1267,7 +1314,7 @@ class MyPMCPage(QWidget):
                     summary += "\nCheck start requirements before recording in-game progress."
             self.quest_status_summary.setText(summary)
         if not qid:
-            self.details.setHtml('<p>Select a quest to view known requirements.</p>')
+            self.details.setHtml(theme.PMC_TASK_EMPTY)
             return
         self._show_quest_details(qid)
 

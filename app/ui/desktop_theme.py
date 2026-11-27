@@ -75,6 +75,17 @@ def icon(name, size=18):
     return result
 
 
+PMC_STATUS_COLORS = {
+    "positive": OLIVE, "warning": AMBER, "negative": "#f0a5a0", "muted": MUTED,
+    "active": "#b2cee0", "available": "#a6c7ae",
+}
+PMC_DETAIL_CSS = f"body {{color: {TEXT}; font-size: 14px;}} a {{color: {OLIVE};}}"
+PMC_TASK_EMPTY = (
+    f'<p style="color:{OLIVE}; font-size:16px;"><b>Quest details</b></p>'
+    f'<p style="color:{MUTED};">Select a quest to view known requirements and available actions.</p>'
+)
+
+
 DESKTOP_QSS = f"""
 QWidget {{ background-color: {BACKGROUND}; color: {TEXT}; font-family: 'Segoe UI'; font-size: 13px; }}
 QLabel {{ background-color: transparent; }}
@@ -155,4 +166,54 @@ QPushButton:disabled, QLineEdit:disabled, QComboBox:disabled,
 QPushButton#NavButton:disabled, QPushButton#CompanionAction:disabled {{
     color: {DISABLED}; background-color: {SURFACE}; border-color: {BORDER};
 }}
+
+QTabWidget[role="pmcTabs"]::pane {{ border: 1px solid {BORDER}; border-radius: 6px; }}
+QTabWidget[role="pmcTabs"] QTabBar::tab {{
+    background: {SURFACE}; color: {MUTED}; border: 1px solid {BORDER};
+    padding: 6px 9px; margin-right: 2px; border-top-left-radius: 5px; border-top-right-radius: 5px;
+}}
+QTabWidget[role="pmcTabs"] QTabBar::tab:selected {{
+    background: {OLIVE_DARK}; color: {TEXT}; border-bottom: 2px solid {OLIVE};
+}}
+QTabWidget[role="pmcTabs"] QTabBar::tab:hover:!selected {{ background: {RAISED}; color: {TEXT}; }}
+QTabWidget[role="pmcTabs"] QTabBar::tab:focus {{ border-color: {OLIVE}; }}
+QFrame[role="metricCard"] {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 6px; }}
+QLabel[role="metricValue"] {{ color: {OLIVE}; font-size: 22px; font-weight: 700; }}
+QLabel[role="warning"] {{ color: {AMBER}; }}
+QLabel[role="positive"] {{ color: {OLIVE}; }}
+QLabel[role="negative"] {{ color: #f0a5a0; }}
+QFrame[role="checklistRow"] {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 6px; }}
+QFrame[role="checklistRow"][rowState="next"] {{ border-color: {OLIVE_DARK}; background: #22332b; }}
+QFrame[role="checklistRow"][rowState="future"] QLabel[role="dashboardDetail"] {{ color: {MUTED}; }}
+QFrame#HideoutStationCard, QFrame#MainGoalCard, QToolButton[role="pmcItem"] {{
+    background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 7px;
+}}
+QFrame#HideoutStationCard[selected="true"], QFrame#MainGoalCard[selected="true"],
+QToolButton[role="pmcItem"]:checked {{ background: #293832; border-color: {OLIVE}; }}
+QToolButton[role="pmcItem"]:hover, QToolButton[role="pmcSection"]:hover {{ background: {RAISED}; }}
+QToolButton[role="pmcSection"] {{ color: {OLIVE}; background: transparent; padding: 4px; font-weight: 600; }}
+QTreeWidget[role="pmcList"], QTableWidget[role="pmcList"] {{
+    background: {SURFACE}; alternate-background-color: {RAISED}; border: 1px solid {BORDER};
+    selection-background-color: {OLIVE_DARK}; selection-color: {TEXT};
+}}
+QLabel[role="itemTitle"] {{ font-weight: 600; color: {TEXT}; }}
+QToolButton[role="pmcItem"]:focus {{ border-color: {OLIVE}; }}
+QToolButton[role="pmcSection"][tone="warning"] {{ color: {AMBER}; }}
+QTableWidget[role="pmcList"]::item:selected, QTreeWidget[role="pmcList"]::item:selected {{
+    background: {OLIVE_DARK}; color: {TEXT}; border: none;
+}}
+
+QLabel[role="pmcContext"] {{ color: {MUTED}; font-size: 14px; }}
+QLabel[role="pmcLead"], QLabel[role="pmcNeed"] {{ color: {OLIVE}; font-size: 14px; font-weight: 600; }}
+QLabel[role="pmcItemName"] {{ color: {TEXT}; font-size: 14px; font-weight: 600; }}
+QLabel[role="pmcItemCounts"] {{ color: {MUTED}; font-size: 12px; }}
+QLabel[role="pmcProgress"] {{ color: {OLIVE}; font-size: 14px; font-weight: 700; }}
+QToolButton[role="pmcLevelStep"] {{
+    background: {RAISED}; border: 1px solid {CONTROL_BORDER}; border-radius: 5px;
+    color: {TEXT}; font-size: 15px; font-weight: 600;
+}}
+QToolButton[role="pmcLevelStep"]:hover, QToolButton[role="pmcLevelStep"]:focus {{ border-color: {OLIVE}; }}
+QToolButton[role="pmcLevelStep"]:disabled {{ color: {DISABLED}; border-color: {BORDER}; }}
+QFrame#MainGoalCard[selected="true"] {{ border-left: 3px solid {OLIVE}; }}
+QTreeWidget[role="pmcList"]::item {{ padding: 2px 3px; }}
 """
