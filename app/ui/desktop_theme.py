@@ -216,4 +216,9 @@ QToolButton[role="pmcLevelStep"]:hover, QToolButton[role="pmcLevelStep"]:focus {
 QToolButton[role="pmcLevelStep"]:disabled {{ color: {DISABLED}; border-color: {BORDER}; }}
 QFrame#MainGoalCard[selected="true"] {{ border-left: 3px solid {OLIVE}; }}
 QTreeWidget[role="pmcList"]::item {{ padding: 2px 3px; }}
+
+QScrollArea#QuestObjectives, QGraphicsView#QuestGuideImage {{
+    background: {BACKGROUND}; border: 1px solid {BORDER}; border-radius: 6px;
+}}
+
 """

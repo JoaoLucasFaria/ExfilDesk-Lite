@@ -15,7 +15,9 @@ from PySide6.QtWidgets import QApplication
 from app.models.guide_catalog import GUIDES_ENV, lookup_quest_guide
 from app.services.cache_maintenance import clear_downloaded_image_cache
 from app.services.guide_images import GuideImageCache
+from app.models.quest_status import ACTIVE
 from app.ui.main_window import TarkovWikiLite
+from app.ui.quests_presentation import QUEST_ROW_DETAILS
 
 
 TASK = {"id": "1" * 24, "name": "Synthetic guide quest"}
@@ -91,6 +93,28 @@ class QuestGuideTests(TestCase):
                 finally:
                     window.close()
                     window.deleteLater()
+
+    def test_result_metadata_updates_with_recorded_progress_and_pins(self):
+        with TemporaryDirectory() as profile, patch("app.services.item_hideout_requirements.ItemHideoutRequirements.ensure"):
+            window = TarkovWikiLite(sandbox_root=Path(profile))
+            try:
+                task = dict(TASK, trader={"name": "Prapor"},
+                            objectives=[{"id": "sample", "description": "Collect supplies", "count": 2}])
+                window.progress.set_quest_status("regular", task["id"], ACTIVE)
+                window.set_tasks([task])
+                item = window.quest_list.item(0)
+                self.assertEqual(item.data(QUEST_ROW_DETAILS),
+                                 ("Prapor", "Active", "0/1 objectives completed", False))
+                window._save_objective_progress("regular", task["id"], "sample", 2)
+                window.pin_button.click()
+                self.assertEqual(item.data(QUEST_ROW_DETAILS),
+                                 ("Prapor", "Active", "1/1 objectives completed", True))
+                window.pin_button.click()
+                self.assertFalse(item.data(QUEST_ROW_DETAILS)[3])
+                self.assertEqual(window.progress.get_quest_statuses("pve"), {})
+            finally:
+                window.close()
+                window.deleteLater()
 
     def test_first_download_offline_reuse_and_clear_scope(self):
         with TemporaryDirectory() as temp:

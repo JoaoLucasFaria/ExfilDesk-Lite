@@ -29,12 +29,13 @@ from app.services.companion_preferences import CompanionPreferences
 from app.ui.companion_window import CompanionWindow
 from app.ui.companion_overlay import CompanionOverlay
 from app.services.item_catalog import ItemCatalog
-from app.models.quest_status import ACTIVE, COMPLETED, STATUS_LABELS
+from app.models.quest_status import ACTIVE, COMPLETED, NOT_STARTED, STATUS_LABELS
 from app.models.guide_catalog import GuideCatalog
 from app.models.pmc_main_goals import configure_main_goals_catalog
 from app.services.guide_images import GuideImageCache
 from app.services.item_key_guides import KeyDetailsCatalog
 from app.ui.guide_viewer import GuideDialog
+from app.ui.quests_presentation import QUEST_ROW_DETAILS, QuestBrowserSplitter, QuestRowDelegate
 from app.services.item_hideout_requirements import ItemHideoutRequirements
 from app.services.companion_items import CompanionItems
 from app.services.flea_market_prices import FleaMarketPrices
@@ -66,6 +67,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -459,7 +461,8 @@ class TarkovWikiLite(QMainWindow):
     def get_quest_progress_summary(
         self,
         task: dict,
-        mode: str
+        mode: str,
+        *, recorded=None,
     ) -> str:
         """Summarize saved progress for a quest."""
 
@@ -468,9 +471,7 @@ class TarkovWikiLite(QMainWindow):
         if not quest_id:
             return "Progress unavailable"
 
-        progress = self.progress.get_quest_objective_progress(
-            mode, quest_id
-        )
+        progress = recorded if recorded is not None else self.progress.get_quest_objective_progress(mode, quest_id)
 
         objectives = task.get("objectives") or []
 
@@ -980,149 +981,132 @@ class TarkovWikiLite(QMainWindow):
 
     def _create_quests_page(self) -> QWidget:
         """Create the quest browser page."""
-
         page = QWidget()
         layout = QVBoxLayout(page)
+        layout.setContentsMargins(22, 18, 22, 18)
+        layout.setSpacing(8)
 
-        layout.setContentsMargins(24, 24, 24, 20)
-        layout.setSpacing(12)
+        header = QFrame()
+        header.setProperty("role", "card")
+        header_layout = QVBoxLayout(header)
+        header_layout.setContentsMargins(12, 8, 12, 8)
+        header_layout.setSpacing(5)
+        heading = QHBoxLayout()
+        heading.addWidget(self._theme_label("Quests", "sectionTitle"), 1)
+        self.quest_result_count = self._theme_label("", "muted")
+        heading.addWidget(self.quest_result_count)
+        header_layout.addLayout(heading)
 
-        title = QLabel("QUESTS")
-        title.setStyleSheet("""
-            font-size: 24px;
-            font-weight: bold;
-            color: #bdd393;
-        """)
-        layout.addWidget(title)
-
-        # Toolbar
         toolbar = QHBoxLayout()
-
         self.search = QLineEdit()
-        self.search.setPlaceholderText(
-            "Search quests..."
-        )
+        self.search.setPlaceholderText("Search quests...")
+        self.search.setAccessibleName("Search quests")
         self.search.textChanged.connect(self.filter_tasks)
-        toolbar.addWidget(self.search)
+        toolbar.addWidget(self.search, 1)
 
         self.mode = QComboBox()
+        self.mode.setAccessibleName("Quest game mode")
         self.mode.addItem("PvP", "regular")
         self.mode.addItem("PvE", "pve")
         if self._initial_mode is not None:
             self.mode.setCurrentIndex(self.mode.findData(self._initial_mode))
         self.mode.currentIndexChanged.connect(self._persist_active_mode)
-
-        self.mode.currentIndexChanged.connect(
-            lambda _: self.load_tasks()
-        )
+        self.mode.currentIndexChanged.connect(lambda _: self.load_tasks())
         toolbar.addWidget(self.mode)
 
         refresh = QPushButton("Refresh")
-        refresh.clicked.connect(
-            lambda: self.load_tasks(force=True)
-        )
+        refresh.clicked.connect(lambda: self.load_tasks(force=True))
         toolbar.addWidget(refresh)
+        header_layout.addLayout(toolbar)
+        self.status = self._theme_label("Quest data not loaded", "muted")
+        self.status.setWordWrap(True)
+        header_layout.addWidget(self.status)
+        layout.addWidget(header)
 
-        layout.addLayout(toolbar)
-
-        # Quest list and details
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-
+        splitter = QuestBrowserSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
         self.quest_list = QListWidget()
-        self.quest_list.currentRowChanged.connect(
-            self.show_task
-        )
+        self.quest_list.setAccessibleName("Quest results")
+        self.quest_list.setItemDelegate(QuestRowDelegate(self.quest_list))
+        self.quest_list.setUniformItemSizes(True)
+        self.quest_list.setMouseTracking(True)
+        self.quest_list.setMinimumHeight(65)
+        self.quest_list.setMinimumWidth(210)
+        self.quest_list.currentRowChanged.connect(self.show_task)
         splitter.addWidget(self.quest_list)
 
-
-        # Right-side quest panel
-        details_panel = QWidget()
+        details_panel = QFrame()
+        details_panel.setObjectName("QuestDetailsPanel")
+        details_panel.setProperty("role", "card")
         details_layout = QVBoxLayout(details_panel)
+        details_layout.setContentsMargins(9, 8, 9, 8)
+        details_layout.setSpacing(5)
 
-        details_layout.setContentsMargins(0, 0, 0, 0)
-        details_layout.setSpacing(10)
+        identity = QHBoxLayout()
+        self.quest_heading = self._theme_label("Quest details", "sectionTitle")
+        self.quest_heading.setTextFormat(Qt.TextFormat.PlainText)
+        self.quest_heading.setMinimumWidth(0)
+        self.quest_heading.setWordWrap(True)
+        identity.addWidget(self.quest_heading, 1)
+        self.quest_recorded_status = self._theme_label("", "muted")
+        identity.addWidget(self.quest_recorded_status)
+        details_layout.addLayout(identity)
 
-        # Quest progress actions
+        self.quest_trader = self._theme_label("", "muted")
+        self.quest_trader.setTextFormat(Qt.TextFormat.PlainText)
+        self.quest_trader.hide()
+        details_layout.addWidget(self.quest_trader)
+
         actions = QHBoxLayout()
-
         self.pin_button = QPushButton("Pin Quest")
         self.pin_button.setCheckable(True)
         self.pin_button.setEnabled(False)
+        self.pin_button.toggled.connect(self.on_pin_toggled)
+        actions.addWidget(self.pin_button)
 
         self.completed_button = QPushButton("Mark Completed")
         self.completed_button.setCheckable(True)
         self.completed_button.setEnabled(False)
-
-        actions.addWidget(self.pin_button)
+        self.completed_button.toggled.connect(self.on_completed_toggled)
         actions.addWidget(self.completed_button)
-        self.quest_recorded_status = QLabel()
-        actions.addWidget(self.quest_recorded_status)
-
-        details_layout.addLayout(actions)
 
         self.guide_button = QPushButton("View Location Guide")
         self.guide_button.setEnabled(False)
-        self.guide_button.clicked.connect(
-            self.open_location_guide
-        )
+        self.guide_button.clicked.connect(self.open_location_guide)
+        actions.addWidget(self.guide_button)
+        actions.addStretch(1)
+        details_layout.addLayout(actions)
 
-        details_layout.addWidget(self.guide_button)
-        self.guide_status = QLabel()
+        self.guide_status = self._theme_label("", "muted")
         self.guide_status.setWordWrap(True)
         self.guide_status.hide()
         details_layout.addWidget(self.guide_status)
 
-        # Objective tracker
-        # Vertical splitter for objectives and quest details
         self.details_splitter = QSplitter(Qt.Orientation.Vertical)
         self.details_splitter.setChildrenCollapsible(False)
-
-        # Objective tracker
         self.objectives_scroll = QScrollArea()
+        self.objectives_scroll.setObjectName("QuestObjectives")
         self.objectives_scroll.setWidgetResizable(True)
-        self.objectives_scroll.setVisible(False)
-
+        self.objectives_scroll.setMinimumHeight(57)
+        self.objectives_scroll.hide()
         self.details_splitter.addWidget(self.objectives_scroll)
 
-        # Quest details and rewards
         self.details = QTextBrowser()
-
+        self.details.setMinimumHeight(57)
         self.details.setOpenLinks(False)
         self.details.setOpenExternalLinks(False)
-
-        self.details.anchorClicked.connect(
-            self.on_details_link_clicked
-        )
-        self.details.setHtml(
-            "<h2>Select a quest from the list.</h2>"
-        )
-
+        self.details.document().setDefaultStyleSheet(theme.PMC_DETAIL_CSS)
+        self.details.anchorClicked.connect(self.on_details_link_clicked)
+        self.details.setHtml("<h3>Select a quest from the list.</h3>")
         self.details_splitter.addWidget(self.details)
-
-        # Give more space to objectives
-        self.details_splitter.setStretchFactor(0, 3)
+        self.details_splitter.setStretchFactor(0, 1)
         self.details_splitter.setStretchFactor(1, 1)
-
-        # Add the vertical splitter to the right panel
         details_layout.addWidget(self.details_splitter, 1)
 
-
         splitter.addWidget(details_panel)
-
-        # Connect buttons to progress handlers
-        self.pin_button.toggled.connect(self.on_pin_toggled)
-        self.completed_button.toggled.connect(
-            self.on_completed_toggled
-        )
-
-
-        splitter.setSizes([350, 650])
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([325, 650])
         layout.addWidget(splitter, 1)
-
-        self.status = QLabel("Quest data not loaded")
-        self.status.setFixedHeight(22)
-        layout.addWidget(self.status)
-
         return page
 
 
@@ -1186,6 +1170,8 @@ class TarkovWikiLite(QMainWindow):
         if page_id == "quests" and not self.quests_loaded:
             self.quests_loaded = True
             self.load_tasks()
+        elif page_id == "quests":
+            self._refresh_quest_rows()
 
         if page_id == "home":
             self._refresh_home_pmc()
@@ -1298,6 +1284,7 @@ class TarkovWikiLite(QMainWindow):
         self.filtered_tasks = []
 
         self.quest_list.clear()
+        self.quest_result_count.clear()
         self._show_guide_state(None)
         self.objectives_scroll.setVisible(False)
         self.update_quest_actions()
@@ -1442,11 +1429,11 @@ class TarkovWikiLite(QMainWindow):
         self.quest_list.clear()
 
         for task in self.filtered_tasks:
-            self.quest_list.addItem(
-                name_of(task.get("name"))
-            )
+            self.quest_list.addItem(QListWidgetItem(name_of(task.get("name"))))
+        self._refresh_quest_rows()
 
         self.quest_list.blockSignals(False)
+        self.quest_result_count.setText(f"{len(self.filtered_tasks)} of {len(self.tasks)} quests")
 
         if self.filtered_tasks:
             selected = self._quest_selection_by_mode.get(self.mode.currentData())
@@ -1462,6 +1449,40 @@ class TarkovWikiLite(QMainWindow):
     # ---------- QUEST DETAILS ----------
     
     
+    def _set_quest_row(self, item, task, status, pinned, recorded):
+        trader = get_trader_name(task.get("trader"))
+        summary = self.get_quest_progress_summary(task, self.mode.currentData(), recorded=recorded)
+        status_label = STATUS_LABELS[status]
+        item.setData(QUEST_ROW_DETAILS, (trader, status_label, summary, pinned))
+        text = f"{item.text()}\n{trader} | {status_label}\n{summary}"
+        if pinned:
+            text += "\nPinned"
+        item.setToolTip(text)
+        item.setData(Qt.ItemDataRole.AccessibleTextRole, text)
+
+    def _refresh_quest_rows(self):
+        if not self.filtered_tasks:
+            return
+        mode = self.mode.currentData()
+        statuses = self.progress.get_quest_statuses(mode)
+        pins = set(self.progress.get_pinned_quests(mode))
+        recorded = self.progress.get_all_quest_objective_progress(mode)
+        for row, task in enumerate(self.filtered_tasks):
+            quest_id = str(task.get("id") or "")
+            self._set_quest_row(self.quest_list.item(row), task, statuses.get(quest_id, NOT_STARTED),
+                                quest_id in pins, recorded.get(quest_id, {}))
+
+    def _refresh_selected_quest_row(self):
+        item = self.quest_list.currentItem()
+        task = self.get_selected_quest()
+        if item is None or not task or not task.get("id"):
+            return
+        mode = self.mode.currentData()
+        quest_id = str(task["id"])
+        state = self.progress.get_state(mode, quest_id)
+        recorded = self.progress.get_quest_objective_progress(mode, quest_id)
+        self._set_quest_row(item, task, state["status"], state["pinned"], recorded)
+
     def get_selected_quest(self) -> dict | None:
         """Return the currently selected quest."""
     
@@ -1490,6 +1511,9 @@ class TarkovWikiLite(QMainWindow):
         else:
             state = {"pinned": False, "completed": False}
     
+        self.quest_heading.setText(name_of(quest.get("name")) if quest else "Quest details")
+        self.quest_trader.setText(get_trader_name(quest.get("trader")) if quest else "")
+        self.quest_trader.setVisible(quest is not None)
         self.quest_recorded_status.setText(
             f"Recorded Status | {STATUS_LABELS[state['status']]}" if valid else ""
         )
@@ -1534,6 +1558,7 @@ class TarkovWikiLite(QMainWindow):
 
     def _refresh_pin_views(self) -> None:
         self.pmc_page.refresh_task_pin()
+        self._refresh_quest_rows()
         self.update_quest_actions()
         self.refresh_home_pins()
 
@@ -1561,6 +1586,7 @@ class TarkovWikiLite(QMainWindow):
     def _save_objective_progress(self, mode, quest_id, objective_id, value):
         self.progress.set_objective_progress(mode, quest_id, objective_id, value)
         self.pmc_page.invalidate_needed_items(mode)
+        self._refresh_selected_quest_row()
 
     def _clear_item_cache(self, thumbnails):
         result = clear_downloaded_image_cache(self.cache.cache_dir)
@@ -1575,6 +1601,7 @@ class TarkovWikiLite(QMainWindow):
         self._refresh_progress_views()
 
     def _refresh_progress_views(self) -> None:
+        self._refresh_quest_rows()
         self.pmc_page.refresh()
         self._refresh_home_pmc()
         self.refresh_home_pins()
@@ -1720,10 +1747,7 @@ class TarkovWikiLite(QMainWindow):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(12)
     
-        title = QLabel("OBJECTIVE TRACKER")
-        title.setStyleSheet(
-            "color: #bdd393; font-weight: bold;"
-        )
+        title = self._theme_label("Objectives", "sectionTitle")
         layout.addWidget(title)
     
         visible_count = 0
@@ -1767,9 +1791,11 @@ class TarkovWikiLite(QMainWindow):
                 label = QLabel(str(description))
                 label.setWordWrap(True)
     
-                layout.addWidget(label)
-    
+                label.setTextFormat(Qt.TextFormat.PlainText)
+                row = QHBoxLayout()
+                row.addWidget(label, 1)
                 counter = QSpinBox()
+                counter.setAccessibleName(str(description))
                 counter.setRange(0, required)
                 counter.setValue(min(saved, required))
                 counter.setSuffix(f" / {required}")
@@ -1790,19 +1816,22 @@ class TarkovWikiLite(QMainWindow):
                         )
                     )
     
-                layout.addWidget(counter)
+                row.addWidget(counter)
+                layout.addLayout(row)
     
             else:
                 # Objectives without a numeric quantity
                 row = QHBoxLayout()
     
                 checkbox = QCheckBox()
+                checkbox.setAccessibleName(str(description))
                 checkbox.setChecked(saved >= 1)
                 checkbox.setEnabled(can_track)
     
                 label = QLabel(str(description))
+                label.setTextFormat(Qt.TextFormat.PlainText)
                 label.setWordWrap(True)
-    
+
                 if can_track:
                     checkbox.toggled.connect(
                         lambda checked, m=mode, q=quest_id,
@@ -1821,9 +1850,8 @@ class TarkovWikiLite(QMainWindow):
                 warning = QLabel(
                     "Tracking unavailable: missing objective ID."
                 )
-                warning.setStyleSheet(
-                    "color: #c9a36d; font-size: 11px;"
-                )
+                warning.setProperty("role", "warning")
+                warning.setWordWrap(True)
                 layout.addWidget(warning)
     
         if visible_count == 0:
@@ -1838,7 +1866,7 @@ class TarkovWikiLite(QMainWindow):
         self.objectives_scroll.setVisible(True)
         # Set the initial panel proportions only once
         if not getattr(self, "_tracker_size_initialized", False):
-            self.details_splitter.setSizes([500, 180])
+            self.details_splitter.setSizes([250, 300])
             self._tracker_size_initialized = True
     
 
@@ -1891,9 +1919,11 @@ class TarkovWikiLite(QMainWindow):
         trader = esc(get_trader_name(task.get("trader")))
 
         parts = [
-            f"<h2>{name}</h2>",
-            f"<p><b>Trader:</b> {trader}</p>",
+            f"<h3>{name} <span style='font-weight:normal'>\u00b7 {trader}</span></h3>",
         ]
+        description = task.get("description")
+        if isinstance(description, str) and description.strip():
+            parts.append(f"<p>{esc(description)}</p>")
 
         parts.append(
             render_reward_html(
@@ -1927,6 +1957,9 @@ class TarkovWikiLite(QMainWindow):
     def _show_guide_state(self, guide):
         self.guide_button.setEnabled(bool(guide and guide.images))
         message = guide.message if guide else ""
+        if guide and guide.images:
+            count = len(guide.images)
+            message = message or f"{count} guide {'image' if count == 1 else 'images'}"
         self.guide_status.setText(message)
         self.guide_status.setVisible(bool(message))
 
@@ -1948,6 +1981,8 @@ class TarkovWikiLite(QMainWindow):
             guide.images,
             self.guide_images,
             self,
+            desktop=True,
         )
 
         dialog.exec()
+        dialog.deleteLater()

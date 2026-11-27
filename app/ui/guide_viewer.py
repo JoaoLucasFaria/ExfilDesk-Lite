@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from app.models.guide_catalog import is_generic_image_description
 from app.services.guide_images import GuideImageCache
+from app.ui import desktop_theme as theme
 
 
 def _image_text(image, field):
@@ -67,6 +68,11 @@ class ZoomView(QGraphicsView):
             )
             self.zoom_level = 1.0
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.property("fitOnResize") and self.zoom_level == 1.0:
+            self.fit_image()
+
 
 class GuideGallery(QWidget):
     """Show curated quest images one at a time."""
@@ -79,11 +85,12 @@ class GuideGallery(QWidget):
         images: list[dict],
         cache: GuideImageCache,
         parent=None,
-        *, show_source=True, transparent_background=False,
+        *, show_source=True, transparent_background=False, desktop=False,
     ):
         super().__init__(parent)
 
         self.images = images
+        self._desktop = desktop
         self.cache = cache
         self.index = 0
         self._request_generation = 0
@@ -107,15 +114,17 @@ class GuideGallery(QWidget):
         self.title.setAccessibleName(quest_name)
         self.title.setWordWrap(True)
         self.title.setTextFormat(Qt.TextFormat.PlainText)
-        self.title.setStyleSheet(
-            "font-size: 19px; font-weight: bold;"
-            "color: #bdd393;"
-        )
+        if desktop:
+            self.title.setProperty("role", "sectionTitle")
+        else:
+            self.title.setStyleSheet("font-size: 19px; font-weight: bold; color: #bdd393;")
         body.addWidget(self.title)
 
         self.description = QLabel()
         self.description.setTextFormat(Qt.TextFormat.PlainText)
         self.description.setWordWrap(True)
+        if desktop:
+            self.description.setProperty("role", "dashboardDetail")
         body.addWidget(self.description)
 
         self.scene = QGraphicsScene(self)
@@ -125,6 +134,9 @@ class GuideGallery(QWidget):
         self.viewer = ZoomView(self.scene)
         self.viewer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self.viewer.setMinimumHeight(120)
+        if desktop:
+            self.viewer.setObjectName("QuestGuideImage")
+            self.viewer.setProperty("fitOnResize", True)
         body.addWidget(self.viewer, 1)
 
         self.objective_section = QWidget()
@@ -132,7 +144,10 @@ class GuideGallery(QWidget):
         objective_layout.setContentsMargins(0, 0, 0, 0)
         objective_layout.setSpacing(2)
         heading = QLabel("Objective")
-        heading.setStyleSheet("font-size: 11px; font-weight: bold;")
+        if desktop:
+            heading.setProperty("role", "positive")
+        else:
+            heading.setStyleSheet("font-size: 11px; font-weight: bold;")
         objective_layout.addWidget(heading)
         self.objective = QLabel()
         self.objective.setTextFormat(Qt.TextFormat.PlainText)
@@ -143,6 +158,8 @@ class GuideGallery(QWidget):
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
+        if desktop:
+            self.status.setProperty("role", "dashboardDetail")
         body.addWidget(self.status)
 
         controls = QHBoxLayout()
@@ -163,22 +180,26 @@ class GuideGallery(QWidget):
         controls.addStretch()
 
         zoom_out = QPushButton("-")
+        zoom_out.setAccessibleName("Zoom out")
         zoom_out.clicked.connect(
             lambda: self.viewer.zoom_by(1 / 1.25)
         )
         controls.addWidget(zoom_out)
 
         zoom_in = QPushButton("+")
+        zoom_in.setAccessibleName("Zoom in")
         zoom_in.clicked.connect(
             lambda: self.viewer.zoom_by(1.25)
         )
         controls.addWidget(zoom_in)
 
         fit_button = QPushButton("Fit")
+        fit_button.setAccessibleName("Fit image to viewport")
         fit_button.clicked.connect(self.viewer.fit_image)
         controls.addWidget(fit_button)
 
-        source_button = QPushButton("Source")
+        source_button = QPushButton("Open source" if desktop else "Source")
+        self.source_button = source_button
         source_button.clicked.connect(self.open_source)
         controls.addWidget(source_button)
         source_button.setVisible(show_source)
@@ -193,7 +214,7 @@ class GuideGallery(QWidget):
             self.viewer.setBackgroundBrush(QColor(0, 0, 0, 0))
             self.viewer.viewport().setAutoFillBackground(False)
             self.setStyleSheet("QLabel { color: white; } QPushButton { background: #263238; }")
-        else:
+        elif not desktop:
             self._style_second_screen()
 
         self.show_image()
@@ -247,6 +268,8 @@ class GuideGallery(QWidget):
 
     def show_image(self):
         self.refresh_metadata()
+        if self._desktop:
+            self.source_button.setEnabled(bool(self.images[self.index].get("source")))
         self.scroll.verticalScrollBar().setValue(0)
         image = self.images[self.index]
         self.page_label.setText(
@@ -345,12 +368,20 @@ class GuideGallery(QWidget):
 class GuideDialog(QDialog):
     """Host the shared gallery in the existing Second Screen dialog."""
 
-    def __init__(self, quest_name, images, cache, parent=None):
+    def __init__(self, quest_name, images, cache, parent=None, *, desktop=False):
         super().__init__(parent)
         self.setWindowTitle(f"Location Guide - {quest_name}")
         self.resize(950, 680)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.gallery = GuideGallery(quest_name, images, cache, self)
+        if desktop:
+            self.setStyleSheet(theme.DESKTOP_QSS)
+            layout.setContentsMargins(12, 10, 12, 10)
+            header = QLabel(quest_name)
+            header.setTextFormat(Qt.TextFormat.PlainText)
+            header.setWordWrap(True)
+            header.setProperty("role", "sectionTitle")
+            layout.addWidget(header)
+        self.gallery = GuideGallery(quest_name, images, cache, self, desktop=desktop)
         self.finished.connect(self.gallery.cancel_pending)
         layout.addWidget(self.gallery)
