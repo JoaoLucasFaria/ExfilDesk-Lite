@@ -16,6 +16,7 @@ from app.models.quest import name_of
 from app.services.companion_hotkey import CompanionHotkey
 from app.services.companion_preferences import DEFAULTS, OVERLAY_HEIGHT, RANGES
 from app.ui.companion_items_page import CompanionItemsPage
+from app.ui.companion_maps_page import CompanionMapsPage
 from app.ui.quest_completion_button import QuestCompletionButton
 from app.ui.companion_window import pinned_tasks, quest_objectives
 from app.ui.guide_viewer import GuideGallery
@@ -98,7 +99,7 @@ class CompanionOverlay(QWidget):
     preferences_changed = Signal(dict)
 
     def __init__(self, progress, cache, image_cache, preferences, *, guide_lookup=None, on_quest_completed=None,
-                 items_catalog=None):
+                 items_catalog=None, map_pins=None):
         flags = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
                  | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
         super().__init__(None, flags)
@@ -159,11 +160,12 @@ class CompanionOverlay(QWidget):
         header = QHBoxLayout()
         self.back = QPushButton("Objectives")
         self.back.clicked.connect(self.show_objectives)
-        self.items_page = None
+        self.items_page = CompanionItemsPage(items_catalog) if items_catalog is not None else None
+        self.maps_page = CompanionMapsPage(map_pins) if map_pins is not None else None
+        self._maps_index = -1
         self.categories = None
         self.quests_button = None
-        if items_catalog is not None:
-            self.items_page = CompanionItemsPage(items_catalog)
+        if self.items_page is not None or self.maps_page is not None:
             self.categories = QTabBar()
             self.categories.setExpanding(False)
             self.categories.setStyleSheet(
@@ -171,11 +173,16 @@ class CompanionOverlay(QWidget):
                 "QTabBar::tab:selected { background: #405b47; }"
             )
             self.categories.addTab("Quests")
-            self.categories.addTab("Items")
+            if self.items_page is not None:
+                self.categories.addTab("Items")
+            if self.maps_page is not None:
+                self._maps_index = self.categories.addTab("Maps")
+                self.categories.setTabVisible(self._maps_index, self.maps_page.available)
+                self.maps_page.availability_changed.connect(self._map_availability_changed)
             self.categories.currentChanged.connect(self._category_changed)
             header.addWidget(self.categories)
         header.addStretch()
-        if self.items_page is not None:
+        if self.categories is not None:
             self.quests_button = QPushButton("← Quests")
             self.quests_button.setAccessibleName("Return to Quests")
             self.quests_button.clicked.connect(lambda: self.categories.setCurrentIndex(0))
@@ -193,6 +200,9 @@ class CompanionOverlay(QWidget):
         self.pages.addWidget(self.scroll)
         if self.items_page is not None:
             self.pages.addWidget(self.items_page)
+        if self.maps_page is not None:
+            self.pages.addWidget(self.maps_page)
+        if self.categories is not None:
             self.pages.currentChanged.connect(self._panel_page_changed)
         self._create_quick_settings()
         divider = QFrame()
@@ -220,6 +230,8 @@ class CompanionOverlay(QWidget):
         self.mode, self.options = mode, options
         if self.items_page is not None:
             self.items_page.set_mode(mode)
+        if self.maps_page is not None:
+            self.maps_page.refresh()
         self.expanded_quests.clear()
         self.preferred_screen = preferred_screen.name() if preferred_screen is not None else None
         self.collapse()
@@ -466,13 +478,37 @@ class CompanionOverlay(QWidget):
         self.refresh()
 
     def _category_changed(self, index):
-        if index == 1:
+        if index == self._maps_index and self._maps_index >= 0:
+            self.show_maps()
+        elif index == 1 and self.items_page is not None:
             self.show_items()
         else:
             self.show_objectives()
 
+    def _map_availability_changed(self, available):
+        if not available and self.pages.currentWidget() is self.maps_page:
+            self.show_objectives()
+        self.categories.setTabVisible(self._maps_index, available)
+
+    def show_maps(self):
+        if not self.maps_page.available:
+            self.show_objectives()
+            return
+        self._discard_gallery()
+        self._items_selected = False
+        self.state = "expanded"
+        self.back.hide()
+        self.pages.setCurrentWidget(self.maps_page)
+        self.panel.show()
+        self.reposition()
+
     def _show_category(self):
-        if self._items_selected:
+        if self.maps_page is not None:
+            self.maps_page.refresh()
+        if (self.maps_page is not None and self.maps_page.available
+                and self.categories.currentIndex() == self._maps_index):
+            self.show_maps()
+        elif self._items_selected:
             self.show_items()
         else:
             self.show_objectives()
@@ -492,8 +528,8 @@ class CompanionOverlay(QWidget):
 
     def _panel_page_changed(self):
         page = self.pages.currentWidget()
-        self.categories.setVisible(page in (self.scroll, self.items_page))
-        self.quests_button.setVisible(page is self.items_page)
+        self.categories.setVisible(page in (self.scroll, self.items_page, self.maps_page))
+        self.quests_button.setVisible(page in (self.items_page, self.maps_page))
         if page is not self.items_page:
             self._release_search_focus()
 
@@ -533,6 +569,10 @@ class CompanionOverlay(QWidget):
         self._mouse_engaged = False
         self._layout_departure = None
         self.panel.hide()
+        if self.maps_page is not None and self.categories.currentIndex() == self._maps_index:
+            with QSignalBlocker(self.categories):
+                self.categories.setCurrentIndex(0)
+            self.pages.setCurrentWidget(self.scroll)
         self.reposition()
         self._release_search_focus(return_focus=return_focus)
 

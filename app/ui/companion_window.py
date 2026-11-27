@@ -2,7 +2,7 @@
 
 import json
 
-from PySide6.QtCore import Qt, QSize, Signal, QTimer
+from PySide6.QtCore import QEvent, Qt, QSize, Signal, QTimer
 from PySide6.QtGui import QImageReader, QKeySequence, QPixmap, QColor, QShortcut
 from PySide6.QtWidgets import (
     QGraphicsScene,
@@ -30,6 +30,7 @@ from PySide6.QtCore import QSettings, QByteArray
 from app.models.guide_catalog import lookup_quest_guide
 from app.services.guide_images import GuideImageCache
 from app.ui.companion_items_page import CompanionItemsPage
+from app.ui.companion_maps_page import CompanionMapsPage
 from app.ui.quest_completion_button import QuestCompletionButton
 from app.ui.guide_viewer import GuideDialog, ZoomView
 
@@ -200,6 +201,7 @@ class CompanionWindow(QWidget):
         guide_lookup=None,
         on_quest_completed=None,
         items_catalog=None,
+        map_pins=None,
     ) -> None:
         super().__init__()
 
@@ -265,22 +267,32 @@ class CompanionWindow(QWidget):
         # Scrollable quest list
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        self.items_page = None
-        if items_catalog is None:
+        self.items_page = CompanionItemsPage(items_catalog, mode) if items_catalog is not None else None
+        self.maps_page = CompanionMapsPage(map_pins) if map_pins is not None else None
+        self.categories = None
+        if self.items_page is None and self.maps_page is None:
             root.addWidget(self.scroll, 1)
         else:
-            self.items_page = CompanionItemsPage(items_catalog, mode)
-            search = self.items_page.search
-            leave_search = QShortcut(QKeySequence(Qt.Key.Key_Escape), search)
-            leave_search.setContext(Qt.ShortcutContext.WidgetShortcut)
-            leave_search.activated.connect(search.clearFocus)
             self.categories = QTabBar()
             self.categories.addTab("Quests")
-            self.categories.addTab("Items")
             self.categories.setExpanding(False)
             pages = QStackedWidget()
+            pages.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
             pages.addWidget(self.scroll)
-            pages.addWidget(self.items_page)
+            if self.items_page is not None:
+                search = self.items_page.search
+                leave_search = QShortcut(QKeySequence(Qt.Key.Key_Escape), search)
+                leave_search.setContext(Qt.ShortcutContext.WidgetShortcut)
+                leave_search.activated.connect(search.clearFocus)
+                self.categories.addTab("Items")
+                pages.addWidget(self.items_page)
+            if self.maps_page is not None:
+                index = self.categories.addTab("Maps")
+                pages.addWidget(self.maps_page)
+                self.categories.setTabVisible(index, self.maps_page.available)
+                self.maps_page.availability_changed.connect(
+                    lambda available: self._set_maps_visible(index, available)
+                )
             self.categories.currentChanged.connect(pages.setCurrentIndex)
             self.categories.currentChanged.connect(lambda index: refresh_button.setVisible(index == 0))
             navigation = QHBoxLayout()
@@ -290,7 +302,7 @@ class CompanionWindow(QWidget):
             self.quests_button.setAccessibleName("Return to Quests")
             self.quests_button.clicked.connect(lambda: self.categories.setCurrentIndex(0))
             self.quests_button.hide()
-            self.categories.currentChanged.connect(lambda index: self.quests_button.setVisible(index == 1))
+            self.categories.currentChanged.connect(lambda index: self.quests_button.setVisible(index > 0))
             navigation.addWidget(self.quests_button)
             root.addLayout(navigation)
             root.addWidget(pages, 1)
@@ -402,9 +414,27 @@ class CompanionWindow(QWidget):
         self.scroll.setWidget(container)
         self.scroll.verticalScrollBar().setValue(scroll_position)
 
+    def _set_maps_visible(self, index, visible):
+        if not visible and self.categories.currentIndex() == index:
+            self.categories.setCurrentIndex(0)
+        self.categories.setTabVisible(index, visible)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.maps_page is not None:
+            self.maps_page.refresh()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if (event.type() == QEvent.Type.WindowStateChange and self.isMinimized()
+                and getattr(self, "categories", None) is not None):
+            self.categories.setCurrentIndex(0)
+
     def closeEvent(self, event) -> None:
         """Save window geometry when the companion closes."""
 
+        if self.categories is not None:
+            self.categories.setCurrentIndex(0)
         self._save_visibility_preferences()
     
         self.settings.setValue(

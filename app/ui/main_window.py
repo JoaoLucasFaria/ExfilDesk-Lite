@@ -41,6 +41,7 @@ from app.services.flea_market_prices import FleaMarketPrices
 from app.services.item_thumbnails import ItemThumbnails
 from app.ui.flea_market_page import FleaMarketPage
 from app.ui.maps_page import MapsPage
+from app.ui.maps_tab import MapsTab
 from app.ui.items_page import ItemsPage
 from app.ui.my_pmc_page import MyPMCPage
 from app.ui.settings_page import SettingsPage
@@ -319,7 +320,9 @@ class TarkovWikiLite(QMainWindow):
         self.maps_page = MapsPage(
             self.settings, paths.cache / "maps", local_dir=paths.profile / "map_images",
         )
-        self.page_ids["maps"] = self.stack.addWidget(self.maps_page)
+        self.maps_tab = MapsTab(self.maps_page, (self.maps_page.location.itemText(i)
+                                                  for i in range(self.maps_page.location.count())))
+        self.page_ids["maps"] = self.stack.addWidget(self.maps_tab)
 
         self.settings_page = SettingsPage(
             self.companion_preferences, self.mode, transfer, self._reload_transferred_progress,
@@ -466,6 +469,7 @@ class TarkovWikiLite(QMainWindow):
                     guide_lookup=self.guide_catalog.lookup,
                     on_quest_completed=self._refresh_progress_views,
                     items_catalog=self.companion_items,
+                    map_pins=self.maps_page.pins,
                 )
                 if self.is_sandbox:
                     self.overlay_window.setWindowTitle(f"{OVERLAY_TITLE} [SANDBOX]")
@@ -489,6 +493,7 @@ class TarkovWikiLite(QMainWindow):
                 guide_lookup=self.guide_catalog.lookup,
                 on_quest_completed=self._refresh_progress_views,
                 items_catalog=self.companion_items,
+                map_pins=self.maps_page.pins,
             )
             self.companion_window.objective_progress_changed.connect(self.pmc_page.invalidate_needed_items)
             if self.is_sandbox:
@@ -1236,6 +1241,8 @@ class TarkovWikiLite(QMainWindow):
         if index is None:
             return
 
+        if page_id == "maps":
+            self.maps_tab.show_catalog()
         self.stack.setCurrentIndex(index)
 
         for key, button in self.nav_buttons.items():

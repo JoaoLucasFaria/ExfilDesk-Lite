@@ -16,10 +16,11 @@ from app.models.builtin_maps import BuiltinMap
 from app.models.maps_catalog import MAPS
 from app.services.local_map_images import LocalMapImages, LocalMapPreview, read_local_map
 from app.services.map_images import load_map
+from app.services.map_pins import MapPins, PinnedMap
 from app.ui.guide_viewer import ZoomView
 
 
-class _MapView(ZoomView):
+class MapView(ZoomView):
     _fitted = True
     _fit_scale = 1.0
 
@@ -67,6 +68,7 @@ class MapsPage(QWidget):
         self._future = None
         self._import_future = None
         self._fullscreen = None
+        self.pins = MapPins(settings, self._resolve_pin, self._pool.submit, self)
         self._poll = QTimer(self, interval=30)
         self._poll.timeout.connect(self._check_load)
         self._import_poll = QTimer(self, interval=30)
@@ -76,6 +78,15 @@ class MapsPage(QWidget):
         self._panel = QWidget(self)
         self._layout.addWidget(self._panel)
         panel = QVBoxLayout(self._panel)
+        navigation = QHBoxLayout()
+        self.back_button = QPushButton("Back to Maps")
+        self.pin_button = QPushButton("Pin Map")
+        navigation.addWidget(self.back_button)
+        navigation.addStretch()
+        navigation.addWidget(self.pin_button)
+        panel.addLayout(navigation)
+        self.pin_button.clicked.connect(self._toggle_pin)
+        self.pins.changed.connect(self._reflect_pin)
         selection = QHBoxLayout()
         self.location = QComboBox()
         self.location.setAccessibleName("Location")
@@ -91,7 +102,7 @@ class MapsPage(QWidget):
         for widget in (self.location, self.edition, self.images, self.add_button, self.remove_button):
             selection.addWidget(widget)
         selection.setStretchFactor(self.images, 1)
-        panel.addLayout(selection)
+
 
         toolbar = QHBoxLayout()
         self.fit_button = QPushButton("Fit to Window")
@@ -115,6 +126,7 @@ class MapsPage(QWidget):
         self.credit.setTextFormat(Qt.TextFormat.PlainText)
         self.credit.setWordWrap(True)
         panel.addWidget(self.credit)
+        panel.addLayout(selection)
         self.feedback = QLabel()
         self.feedback.setTextFormat(Qt.TextFormat.PlainText)
         self.feedback.setWordWrap(True)
@@ -131,7 +143,7 @@ class MapsPage(QWidget):
         self._pixmap = QGraphicsPixmapItem()
         self._pixmap.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
         self._scene.addItem(self._pixmap)
-        self.view = _MapView(self._scene)
+        self.view = MapView(self._scene)
         self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._body.addWidget(self.view)
@@ -149,6 +161,43 @@ class MapsPage(QWidget):
         self.fullscreen_button.clicked.connect(self._toggle_fullscreen)
         self.source_button.clicked.connect(self._open_source)
         self.retry_button.clicked.connect(self._selection_changed)
+
+    def _pin_key(self):
+        image = self.images.currentData()
+        if image is None:
+            return None
+        return (self.location.currentText(), self.edition.currentData().id, self._image_key(image))
+
+    def _resolve_pin(self, key):
+        location, edition_id, image_id = key
+        edition = next((edition for edition in self._catalog.get(location, ())
+                        if edition.id == edition_id), None)
+        if edition is None:
+            return None
+        images = self._builtin_editions(location, edition_id)
+        if not image_id.startswith("builtin:"):
+            images = self._store.installed(location, edition_id)
+        for image in images:
+            if self._image_key(image) != image_id or not image.path.is_file():
+                continue
+            if isinstance(image, BuiltinMap):
+                credit = f"{image.author} · {image.license_name}"
+            else:
+                credit = edition.author if image.catalog_credit else "Unknown author"
+            parts = list(dict.fromkeys((location, edition.title, image.title)))
+            return PinnedMap(" · ".join(parts), credit, image.path)
+        return None
+
+    def _reflect_pin(self):
+        key = self._pin_key()
+        pinned = key is not None and key in self.pins.keys()
+        self.pin_button.setEnabled(pinned or (key is not None and self._resolve_pin(key) is not None))
+        self.pin_button.setText("Unpin Map" if pinned else "Pin Map")
+
+    def _toggle_pin(self):
+        key = self._pin_key()
+        if key is not None:
+            self.pins.toggle(key)
 
     def _set_editions(self, preferred="", image=""):
         self.edition.blockSignals(True)
@@ -258,6 +307,7 @@ class MapsPage(QWidget):
             if edition.license_url:
                 credit += " · " + edition.license_url
         self.credit.setText(credit)
+        self._reflect_pin()
         self._message()
         self._cancel_load()
         self._pixmap.setPixmap(QPixmap())
@@ -372,6 +422,7 @@ class MapsPage(QWidget):
         except OSError as error:
             self._message(f"Could not remove map image. {error}")
             return
+        self.pins.discard(self._pin_key())
         self._set_images()
         self._image_changed()
 
@@ -380,9 +431,13 @@ class MapsPage(QWidget):
         source = image.source_url if isinstance(image, BuiltinMap) else self.edition.currentData().source_url
         QDesktopServices.openUrl(QUrl(source))
 
-    def _toggle_fullscreen(self):
+    def close_fullscreen(self):
         if self._fullscreen is not None:
             self._fullscreen.close()
+
+    def _toggle_fullscreen(self):
+        if self._fullscreen is not None:
+            self.close_fullscreen()
             return
         dialog = QDialog(self, Qt.WindowType.Window)
         dialog.setWindowTitle(self.title.text())
