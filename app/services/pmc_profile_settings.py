@@ -7,13 +7,14 @@ from contextlib import closing
 from PySide6.QtCore import QSettings
 
 from app.models.pmc_story_gates import BOREAS_C1_HANDOFF
+from app.models.story_catalog import STORY_PROGRESS_FIELD
 from app.models.pmc_trader_levels import LOYALTY_TRADERS
 from app.services.progress_manager import ProgressManager
 
 
 PROFILE_FIELDS = (
     "name", "level", "faction", "tour_stage", "ll_semantics_version",
-    "visible_quests", "hidden_quests", f"story/{BOREAS_C1_HANDOFF}",
+    "visible_quests", "hidden_quests", f"story/{BOREAS_C1_HANDOFF}", STORY_PROGRESS_FIELD,
     *(f"traders/{trader}" for trader in LOYALTY_TRADERS),
 )
 PROFILE_KEYS = tuple(

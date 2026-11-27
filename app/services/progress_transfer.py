@@ -16,6 +16,7 @@ from app.branding import APP_NAME
 from app.models.pmc_item_inventory import MAX_ITEM_COUNT
 from app.models.pmc_main_goals import ENDING_IDS, MAIN_GOAL_IDS
 from app.models.pmc_story_gates import BOREAS_C1_HANDOFF
+from app.models.story_catalog import STORY_PROGRESS_FIELD, load_progress
 from app.models.pmc_visibility import TOUR_STAGES
 from app.models.quest_status import STATUS_LABELS
 from app.services.pmc_onboarding import finish_onboarding, require_pending
@@ -103,6 +104,11 @@ def _profile_value_valid(key, value):
             return False
         entries = json.loads(value)
         return isinstance(entries, list) and all(_text(entry) for entry in entries)
+    if field == STORY_PROGRESS_FIELD:
+        if not isinstance(value, str):
+            return False
+        load_progress(value)
+        return True
     if field == f"story/{BOREAS_C1_HANDOFF}":
         return type(value) is bool or str(value).strip().lower() in ("true", "false", "yes", "no", "1", "0")
     if isinstance(value, str) and len(value) <= 4:
@@ -134,6 +140,8 @@ def _local_profile_values(profile):
             normalized = str(value)[:48]
         elif field == "faction":
             normalized = "USEC"
+        elif field == STORY_PROGRESS_FIELD:
+            normalized = '{"done":[],"choices":{}}'
         elif field.startswith("story/"):
             normalized = str(value).strip().lower() in ("true", "1", "yes")
         elif field in ("visible_quests", "hidden_quests"):

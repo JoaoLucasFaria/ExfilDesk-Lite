@@ -28,10 +28,12 @@ from app.models.pmc_progression import (
 from app.models.pmc_trader_levels import LOYALTY_TRADERS
 from app.models.pmc_impacts import build_quest_impacts
 from app.models.pmc_map_progress import map_travel_hint
-from app.models.pmc_story_gates import BOREAS_C1_HANDOFF, STORY_FLAG_LABELS
+from app.models.pmc_story_gates import BOREAS_C1_HANDOFF
 from app.models.pmc_special_rules import read_prerequisite_groups, resolve_variant_requirements
 from app.models.quest_status import ACTIVE, COMPLETED, FAILED, NOT_STARTED, STATUS_LABELS, status_matches
-from app.models.pmc_visibility import TOUR_STAGES, STORY_CHAPTERS, lane_for
+from app.models.pmc_visibility import TOUR_STAGES, lane_for
+from app.models.story_catalog import CHAPTERS
+from app.ui.story_checklist import StoryChecklist
 from app.models.quest import name_of
 from app.ui.my_pmc_hideout_page import MyPMCHideoutPage
 from app.ui.my_pmc_main_goals_page import RULES_UNAVAILABLE, MainGoalsOverview, MyPMCMainGoalsPage
@@ -491,19 +493,22 @@ class MyPMCPage(QWidget):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(8, 12, 8, 10)
         layout.setSpacing(10)
-        layout.addWidget(self._muted(
-            "Story chapters are tracked separately from trader tasks. "
-            "Tour milestones below are a manual summary, not every in-game objective. "
-            "Detailed chapter objectives need a separately verified story dataset."
-        ))
         chapter_row = QHBoxLayout()
-        chapter_row.addWidget(QLabel("CHAPTER"))
+        chapter_row.addWidget(QLabel("Chapter"))
         self.story_chapter_combo = QComboBox()
-        self.story_chapter_combo.addItems(STORY_CHAPTERS)
+        for chapter in CHAPTERS.values():
+            self.story_chapter_combo.addItem(chapter.title, chapter.id)
+            self.story_chapter_combo.setItemData(
+                self.story_chapter_combo.count() - 1,
+                f"{chapter.coverage} · {len(chapter.objectives)} catalogued objectives",
+                Qt.ItemDataRole.ToolTipRole,
+            )
         chapter_row.addWidget(self.story_chapter_combo, 1)
         layout.addLayout(chapter_row)
-        self.story_message = self._muted("")
-        layout.addWidget(self.story_message)
+        self.boreas_c1_checkbox = QCheckBox()
+        self.story_checklist = StoryChecklist(self._profile_settings, self._mode, self.boreas_c1_checkbox)
+        self.legacy_tour = QCheckBox("Show legacy Tour milestones")
+        layout.addWidget(self.legacy_tour)
         self.story_tour_panel, body = self._panel("TOUR — MILESTONE TRACKER")
         body.addWidget(self._muted(
             "Choose the current milestone or mark the next one complete. "
@@ -537,49 +542,20 @@ class MyPMCPage(QWidget):
         self.story_next_button.clicked.connect(self._advance_tour_step)
         steps_row.addWidget(self.story_next_button)
         body.addLayout(steps_row)
-        layout.addWidget(self.story_tour_panel, 1)
-        self.story_boreas_panel, boreas_body = self._panel(
-            "BOREAS — VERIFIED STORY UNLOCK"
-        )
-        boreas_body.addWidget(self._muted(
-            "This is one verified Boreas milestone, not a complete chapter "
-            "walkthrough. Checking it will recalculate four side quests. "
-            "The full chapter tracker will be added after validating its steps."
-        ))
-        self.boreas_c1_checkbox = QCheckBox(
-            "I handed the three C-1 hard drives to Mechanic"
-        )
-        boreas_body.addWidget(self.boreas_c1_checkbox)
-        boreas_body.addWidget(self._muted(
-            "Unlocks after this story hand-in: A Wedge Between Us, "
-            "Fresh Stock, Oil Change and War Never Changes. "
-            "Their trader LL and other requirements still apply."
-        ))
-        layout.addWidget(self.story_boreas_panel)
+        self.legacy_tour.toggled.connect(self.story_tour_panel.setVisible)
+        self.story_tour_panel.hide()
+        layout.addWidget(self.story_tour_panel)
+        layout.addWidget(self.story_checklist)
         layout.addStretch()
+        self._story_chapter_changed()
         return self._scroll_widget(page)
 
     def _story_chapter_changed(self, *_):
-        chapter = self.story_chapter_combo.currentText()
-        is_tour = chapter == "Tour"
-        is_boreas = chapter == "Boreas"
-        self.story_tour_panel.setVisible(is_tour)
-        self.story_boreas_panel.setVisible(is_boreas)
-        if is_tour:
-            self.story_message.setText(
-                "Complete the relevant milestone to confirm the first trader conversation. "
-                "Trader loyalty is configured separately in Overview."
-            )
-        elif is_boreas:
-            self.story_message.setText(
-                "Verified Boreas side-task unlock: hand the three C-1 hard drives "
-                "to Mechanic. This is distinct from completing the entire chapter."
-            )
-        else:
-            self.story_message.setText(
-                "This chapter is listed for navigation, but its step-by-step data "
-                "has not been verified or implemented yet. No progress is changed."
-            )
+        chapter = self.story_chapter_combo.currentData()
+        is_tour = chapter == "tour"
+        self.legacy_tour.setVisible(is_tour)
+        self.story_tour_panel.setVisible(is_tour and self.legacy_tour.isChecked())
+        self.story_checklist.show_chapter(chapter)
 
     def _boreas_checkpoint_changed(self, checked):
         self._profile_settings.setValue(
@@ -768,7 +744,6 @@ class MyPMCPage(QWidget):
         mode = self._mode()
         self._sync_mode_control(mode)
         self._load_profile(mode)
-        self._story_chapter_changed()
         self.refresh()
 
     def _user_mode_changed(self, *_):
@@ -834,6 +809,7 @@ class MyPMCPage(QWidget):
         for widget in controls:
             widget.blockSignals(False)
         self._update_tour_display()
+        self.story_checklist.refresh()
 
     def _load_trader_levels(self, mode):
         version_key = f"pmc/{mode}/ll_semantics_version"
