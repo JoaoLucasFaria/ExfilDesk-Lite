@@ -94,6 +94,7 @@ class ProgressTransferTests(TestCase):
         envelope = json.loads(self.package.read_bytes())
         envelope["version"] = 1
         del envelope["payload"]["legacy_hideout_modes"]
+        del envelope["payload"]["seasonal_profiles"]
         envelope["sha256"] = hashlib.sha256(_json_bytes(envelope["payload"])).hexdigest()
         self.package.write_bytes(_json_bytes(envelope))
 

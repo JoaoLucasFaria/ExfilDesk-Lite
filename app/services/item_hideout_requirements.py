@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from PySide6.QtCore import QObject, Signal
 
+from app.models.game_modes import api_mode, is_seasonal, valid_profile_mode
 from app.services.item_recipe_catalog import _items, _valid_id, _first, parse_station_names
 
 API_ROOT = "https://api.tarkov-stammtisch.de/api"
@@ -329,8 +330,12 @@ class ItemHideoutRequirements(QObject):
         self._metadata[mode] = metadata or {"mode": mode, "fetched_at": timestamp}
 
     def ensure(self, mode: str, on_updated: Callable[[], None], force: bool = False) -> None:
-        if mode not in MODES or self._prefer_bundle:
+        if not valid_profile_mode(mode) or (self._prefer_bundle and not is_seasonal(mode)):
             return
+        if is_seasonal(mode) and mode not in self._stations and mode not in self._failed_at:
+            records, metadata = _read(self._path(mode), mode)
+            if records is not None:
+                self._set_data(mode, records, metadata["fetched_at"], metadata)
         if mode in self._loading:
             self._listeners[mode].add(on_updated)
             return
@@ -379,7 +384,7 @@ class ItemHideoutRequirements(QObject):
             # only for matching IDs that still lack a name.
             missing = {station["station_id"] for station in stations
                        if not (names.get(station["station_id"]) or station.get("station_name"))}
-            if not missing:
+            if not missing or is_seasonal(mode):
                 finish(apply_names(stations, names), None, source)
                 return
 
@@ -404,19 +409,29 @@ class ItemHideoutRequirements(QObject):
                 except (ValueError, TypeError, KeyError) as exc:
                     error = str(exc)
             if error is not None:
-                if primary:
+                if primary and not is_seasonal(mode):
                     mirror = f"{API_ROOT}/v2/{mode}/hideout"
                     self.api.get_json(mirror, lambda payload, err: received(payload, err, mirror, primary=False))
                 else:
                     finish(None, error)
                 return
-            self.api.get_json(
-                f"{source}_en",
-                lambda english, err: receive_english(stations, data, english, err, source),
-            )
+            def english_received(english, err):
+                receive_english(stations, data, english, err, source)
 
-        source = f"{OFFICIAL_ROOT}/{mode}/hideout"
-        self.api.get_json(source, lambda data, err: received(data, err, source, primary=True))
+            if is_seasonal(mode):
+                self.api.get_profile_json(mode, f"{source}_en", english_received)
+            else:
+                self.api.get_json(f"{source}_en", english_received)
+
+        source = f"{OFFICIAL_ROOT}/{api_mode(mode)}/hideout"
+
+        def initial_received(data, error):
+            received(data, error, source, primary=True)
+
+        if is_seasonal(mode):
+            self.api.get_profile_json(mode, source, initial_received)
+        else:
+            self.api.get_json(source, initial_received)
 
     def is_stale(self, mode: str) -> bool:
         meta = self._metadata.get(mode, {})

@@ -13,6 +13,7 @@ import json
 import sqlite3
 import sys
 from pathlib import Path
+from app.models.game_modes import LEGACY_MODES, SEASON_URL, api_mode, is_seasonal, mode_name, parse_season, valid_profile_mode
 from app.branding import APP_NAME, COMPANION_TITLE, OVERLAY_TITLE
 from app.services.traders import get_trader_name
 from urllib.parse import urlparse
@@ -105,6 +106,7 @@ CACHE_DIR = APP_DIR / "cache"
 
 # Base URL for the Tarkov API for quests and translations
 BASE_URL = QUEST_BASE
+SEASONAL_QUEST_BASE = "https://json.tarkov.dev"
 
 def esc(value: object) -> str:
     return html.escape(str(value), quote=True)
@@ -166,6 +168,7 @@ class TarkovWikiLite(QMainWindow):
             str(paths.preferences), QSettings.Format.IniFormat, self,
         )
         self.settings.setFallbacksEnabled(False)
+        self._season = self._cached_season()
         self.guide_catalog = GuideCatalog(
             paths.profile / "guide_catalogs",
             external=self.settings.value("guides/external_folder", "", str),
@@ -279,14 +282,15 @@ class TarkovWikiLite(QMainWindow):
 
         self.flea_page = FleaMarketPage(
             FleaMarketPrices(paths.cache, self), self.items_page, self.item_catalog,
-            item_thumbnails, self.mode.currentData(),
+            item_thumbnails, self.mode,
         )
         self.companion_items = CompanionItems(
             self.settings, self.flea_page.prices, self.items_page.trader_prices,
             self.items_page.browser.index, self.item_catalog, item_thumbnails, self,
         )
         self.flea_page.item_requested.connect(self.open_item_in_items)
-        self.mode.currentIndexChanged.connect(lambda: self.flea_page.set_mode(self.mode.currentData()))
+        self.flea_page.season_requested.connect(self.identify_season)
+        self.mode.currentIndexChanged.connect(self._sync_seasonal_items)
         self.stack.addWidget(self.flea_page)
 
         transfer = ProgressTransfer(self.progress, self.settings, paths.backups)
@@ -351,6 +355,7 @@ class TarkovWikiLite(QMainWindow):
             self.mode.setCurrentIndex(self.mode.findData(mode))
         self.items_page.mode_combo.setCurrentIndex(self.items_page.mode_combo.findData(mode))
         self.settings_page._show_profile(self.mode)
+        self.flea_page.set_mode(mode)
         self._initial_mode = mode
         self._onboarding_pending = False
         self._reload_transferred_progress()
@@ -360,10 +365,59 @@ class TarkovWikiLite(QMainWindow):
         self.home_setup_hint.show()
         self.open_page("home")
 
+    def _sync_seasonal_items(self):
+        mode = self.mode.currentData()
+        if is_seasonal(mode) or is_seasonal(self.items_page.mode_combo.currentData()):
+            self.items_page.set_mode(mode)
+
+    def _cached_season(self):
+        try:
+            season = parse_season(json.loads(self.settings.value("seasonal/identity", "{}", str)))
+        except (ValueError, TypeError):
+            return None
+        return season if season and season.active else None
+
+    def identify_season(self):
+        if not self.season_lookup.isEnabled():
+            return
+        self.season_lookup.setEnabled(False)
+        self.flea_page.set_season_lookup("Checking Seasonal PvP season…", pending=True)
+
+        def received(payload, error):
+            self.season_lookup.setEnabled(True)
+            season = parse_season(payload)
+            if error or not season or not season.active:
+                message = "Seasonal PvP: season not identified. Retry when season data is available."
+                self.status.setText(message)
+                self.flea_page.set_season_lookup(message)
+                return
+            self._season = season
+            self.settings.setValue("seasonal/identity", json.dumps({
+                "data": {"id": season.id, "start": season.start, "end": season.end},
+            }))
+            self.settings.sync()
+            key = season.profile_key
+            if self.mode.findData(key) < 0:
+                placeholder = self.mode.findData("season-unidentified")
+                if placeholder >= 0:
+                    self.mode.removeItem(placeholder)
+                self.mode.addItem("Seasonal PvP", key)
+                self.pmc_page.mode_combo.addItem("Seasonal PvP", key)
+            self.season_lookup.hide()
+            self.flea_page.set_season_lookup(None)
+            self.mode.setCurrentIndex(self.mode.findData(key))
+
+        self.api.get_json(SEASON_URL, received)
+
     def _persist_active_mode(self, *_):
-        if self._initial_mode is not None:
+        mode = self.mode.currentData()
+        if is_seasonal(mode):
+            self.settings.setValue("seasonal/selected", mode)
+        elif self.settings.contains("seasonal/selected"):
+            self.settings.remove("seasonal/selected")
+        if self._initial_mode is not None and mode in LEGACY_MODES:
             try:
-                save_active_mode(self.progress, self.mode.currentData())
+                save_active_mode(self.progress, mode)
             except sqlite3.Error:
                 self.status.setText("Could not save the active game mode.")
 
@@ -541,7 +595,7 @@ class TarkovWikiLite(QMainWindow):
                 else:
                     window.set_mode(mode)
 
-        mode_label = "PvP" if mode == "regular" else "PvE"
+        mode_label = mode_name(mode)
         pinned_ids = self.progress.get_pinned_quests(mode, include_completed=False)
 
         self.home_pins_info.setText(
@@ -1011,9 +1065,21 @@ class TarkovWikiLite(QMainWindow):
         self.mode.addItem("PvE", "pve")
         if self._initial_mode is not None:
             self.mode.setCurrentIndex(self.mode.findData(self._initial_mode))
+        if self._season is not None:
+            self.mode.addItem("Seasonal PvP", self._season.profile_key)
+            if not self._onboarding_pending and self.settings.value("seasonal/selected") == self._season.profile_key:
+                self.mode.setCurrentIndex(self.mode.findData(self._season.profile_key))
+        else:
+            self.mode.addItem("Seasonal PvP (unidentified)", "season-unidentified")
+            self.mode.model().item(self.mode.count() - 1).setEnabled(False)
         self.mode.currentIndexChanged.connect(self._persist_active_mode)
         self.mode.currentIndexChanged.connect(lambda _: self.load_tasks())
         toolbar.addWidget(self.mode)
+        self.season_lookup = QPushButton("Identify Season")
+        self.season_lookup.clicked.connect(self.identify_season)
+        self.season_lookup.setVisible(self._season is None)
+        self.season_lookup.setToolTip("Seasonal PvP: season not identified. Verify before opening seasonal progress.")
+        toolbar.addWidget(self.season_lookup)
 
         refresh = QPushButton("Refresh")
         refresh.clicked.connect(lambda: self.load_tasks(force=True))
@@ -1208,7 +1274,7 @@ class TarkovWikiLite(QMainWindow):
     def open_quest_from_items(self, quest_id: str, mode: str) -> None:
         """Navigate from an item requirement to its quest."""
 
-        if mode not in ("regular", "pve") or not quest_id:
+        if not valid_profile_mode(mode) or not quest_id:
             return
 
         self.pending_quest_id = str(quest_id)
@@ -1234,6 +1300,17 @@ class TarkovWikiLite(QMainWindow):
             page.catalog_message.setText(message)
 
     def _download_pmc_catalogs(self):
+        mode = self.mode.currentData()
+        if is_seasonal(mode):
+            answer = QMessageBox.question(self, "Download PMC Catalogs", "Refresh Seasonal quests and Hideout?",
+                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                                          QMessageBox.StandardButton.Cancel)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            self.load_tasks(force=True)
+            self.items_page.hideout_requirements.ensure(mode, self.pmc_page.refresh, force=True)
+            self._show_catalog_download("Refreshing Seasonal quests and Hideout. Supplemental rules are unavailable.")
+            return
         if self.cache.prefer_bundle:
             self._show_catalog_download(
                 "An installed offline snapshot is in use. Import updates in Settings."
@@ -1295,13 +1372,13 @@ class TarkovWikiLite(QMainWindow):
         self.details.setHtml("<h2>Loading quests...</h2>")
 
         # Try the local cache first
-        if not force or self.cache.prefer_bundle:
+        if not force or (self.cache.prefer_bundle and not is_seasonal(mode)):
             cached_tasks = self.cache.load_tasks(mode)
 
             if cached_tasks is not None:
                 self.set_tasks(cached_tasks)
 
-                source = "installed snapshot" if self.cache.prefer_bundle else "local cache"
+                source = "installed snapshot" if self.cache.prefer_bundle and not is_seasonal(mode) else "local cache"
                 self.status.setText(f"Loaded from {source}: {len(cached_tasks)} quests")
                 return
 
@@ -1309,8 +1386,9 @@ class TarkovWikiLite(QMainWindow):
         self.status.setText("Downloading quest data...")
         self.refresh_home_pins()
 
-        self.api.get_json(
-            f"{BASE_URL}/{mode}/tasks",
+        source = SEASONAL_QUEST_BASE if is_seasonal(mode) else BASE_URL
+        self.api.get_profile_json(
+            mode, f"{source}/{api_mode(mode)}/tasks",
             lambda data, error: self.on_tasks_loaded(
                 mode, generation, data, error, require_full_catalog=require_full_catalog,
             ),
@@ -1337,8 +1415,9 @@ class TarkovWikiLite(QMainWindow):
             "Loading English quest names and objectives..."
         )
 
-        self.api.get_json(
-            f"{BASE_URL}/{mode}/tasks_en",
+        source = SEASONAL_QUEST_BASE if is_seasonal(mode) else BASE_URL
+        self.api.get_profile_json(
+            mode, f"{source}/{api_mode(mode)}/tasks_en",
             lambda translation, failure: self.on_english_loaded(
                 mode, generation, base_tasks, translation, failure, require_full_catalog=require_full_catalog,
             ),
@@ -1363,6 +1442,9 @@ class TarkovWikiLite(QMainWindow):
             return
 
         tasks = localize(base_tasks, translations)
+        if is_seasonal(mode) and not tasks:
+            self.show_error("The Seasonal quest catalog is empty.")
+            return
         if require_full_catalog:
             ids = [get_quest_id(task.get("id")) for task in tasks]
             if len(set(ids) - {""}) < MIN_QUESTS or len(set(ids) - {""}) != len(tasks):

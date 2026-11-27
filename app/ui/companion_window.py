@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.branding import COMPANION_TITLE
+from app.models.game_modes import mode_name, valid_profile_mode
 from app.models.quest import name_of
 from app.models.quest_status import ACTIVE, FAILED, STATUS_LABELS
 from app.services.cache_manager import CacheManager
@@ -236,6 +237,8 @@ class CompanionWindow(QWidget):
             "pve": set(),
         }
 
+        self._collapsed_quests.setdefault(mode, set())
+        self._hidden_previews.setdefault(mode, set())
         self._restore_visibility_preferences()
 
         self.setObjectName("CompanionSecondScreen")
@@ -330,10 +333,12 @@ class CompanionWindow(QWidget):
 
     def set_mode(self, mode: str) -> None:
         """Change the displayed game mode."""
-        if mode not in ("regular", "pve"):
+        if not valid_profile_mode(mode):
             raise ValueError("Invalid game mode.")
 
         self.mode = mode
+        self._collapsed_quests.setdefault(mode, set())
+        self._hidden_previews.setdefault(mode, set())
         if self.items_page is not None:
             self.items_page.set_mode(mode)
         self.refresh()
@@ -343,7 +348,7 @@ class CompanionWindow(QWidget):
         self._preview_generation += 1
         self._guide_previews.clear()
         self.mode_label.setText(
-            "PvP" if self.mode == "regular" else "PvE"
+            mode_name(self.mode)
         )
 
         # Replace the previous content
@@ -830,8 +835,14 @@ class CompanionWindow(QWidget):
             ("_hidden_previews", "hidden_maps"),
         )
 
-        for mode in ("regular", "pve"):
+        modes = set(self._collapsed_quests) | {self.mode}
+        modes.update(key.rsplit("/", 1)[-1] for key in self.settings.allKeys()
+                     if key.startswith(("companion/collapsed/", "companion/hidden_maps/")))
+        for mode in modes:
+            if not valid_profile_mode(mode):
+                continue
             for attribute, key in preferences:
+                getattr(self, attribute).setdefault(mode, set())
                 setting_key = f"companion/{key}/{mode}"
 
                 raw = self.settings.value(
@@ -862,7 +873,7 @@ class CompanionWindow(QWidget):
     def _save_visibility_preferences(self) -> None:
         """Persist Companion visibility preferences."""
 
-        for mode in ("regular", "pve"):
+        for mode in self._collapsed_quests:
             self.settings.setValue(
                 f"companion/collapsed/{mode}",
                 json.dumps(

@@ -13,6 +13,7 @@ from uuid import uuid4
 from PySide6.QtCore import QIODevice, QSaveFile
 
 from app.branding import APP_NAME
+from app.models.game_modes import LEGACY_MODES, is_seasonal, valid_profile_mode
 from app.models.pmc_item_inventory import MAX_ITEM_COUNT
 from app.models.pmc_main_goals import ENDING_IDS, MAIN_GOAL_IDS
 from app.models.pmc_story_gates import BOREAS_C1_HANDOFF
@@ -20,12 +21,12 @@ from app.models.story_catalog import STORY_PROGRESS_FIELD, load_progress
 from app.models.pmc_visibility import TOUR_STAGES
 from app.models.quest_status import STATUS_LABELS
 from app.services.pmc_onboarding import finish_onboarding, require_pending
-from app.services.pmc_profile_settings import PROFILE_KEYS, profile_snapshot, store_profile
+from app.services.pmc_profile_settings import is_profile_key, profile_snapshot, store_profile
 from app.services.progress_manager import ProgressManager
 
 
 FORMAT = "tarkov-wiki-lite-progress"
-VERSION = 2
+VERSION = 3
 MAX_BYTES = 32 * 1024 * 1024
 # Fixed order and primary key length are part of format v1.
 TABLES = {
@@ -127,7 +128,7 @@ def _local_profile_values(profile):
     values = {}
     adjusted = []
     for key, value in profile.items():
-        if key not in PROFILE_KEYS:
+        if not is_profile_key(key):
             raise TransferError(f"Unsupported local My PMC field: {key}.")
         try:
             if _profile_value_valid(key, value):
@@ -172,12 +173,19 @@ def _validate_payload(payload, *, version=None):
     fields = {"tables", "pmc_profile"}
     if not isinstance(payload, dict):
         raise TransferError("The progress payload is incomplete.")
-    if version == VERSION or (version is None and "legacy_hideout_modes" in payload):
+    if version in (2, VERSION) or (version is None and "legacy_hideout_modes" in payload):
         fields.add("legacy_hideout_modes")
         modes = payload.get("legacy_hideout_modes")
         if (not isinstance(modes, list) or any(mode not in ProgressManager.VALID_MODES for mode in modes)
                 or len(modes) != len(set(modes))):
             raise TransferError("Invalid legacy Hideout modes.")
+    if version == VERSION or (version is None and "seasonal_profiles" in payload):
+        fields.add("seasonal_profiles")
+        profiles = payload.get("seasonal_profiles")
+        if (not isinstance(profiles, list) or not all(is_seasonal(mode) for mode in profiles)
+                or len(profiles) != len(set(profiles))):
+            raise TransferError("Invalid Seasonal profile list.")
+    supported = (*LEGACY_MODES, *payload.get("seasonal_profiles", ())) if "seasonal_profiles" in fields else LEGACY_MODES
     if set(payload) != fields:
         raise TransferError("The progress payload is incomplete.")
     tables = payload["tables"]
@@ -190,7 +198,7 @@ def _validate_payload(payload, *, version=None):
         keys = set()
         for row in rows:
             if (not isinstance(row, list) or len(row) != len(columns.split())
-                    or row[0] not in ProgressManager.VALID_MODES or not _row_valid(table, row)):
+                    or row[0] not in supported or not _row_valid(table, row)):
                 raise TransferError(f"Invalid record in {table}.")
             key = tuple(row[:key_size])
             if key in keys:
@@ -200,7 +208,7 @@ def _validate_payload(payload, *, version=None):
     if not isinstance(profile, dict):
         raise TransferError("Invalid My PMC profile.")
     for key, value in profile.items():
-        if key not in PROFILE_KEYS or not _profile_value_valid(key, value):
+        if not is_profile_key(key) or key.split("/", 2)[1] not in supported or not _profile_value_valid(key, value):
             raise TransferError(f"Invalid My PMC field: {key[:120]}.")
     return payload
 
@@ -227,7 +235,10 @@ class ProgressTransfer:
         }
         profile, self.normalized_fields = _local_profile_values(profile_snapshot(connection, self.settings))
         modes = [mode for (mode,) in connection.execute("SELECT mode FROM hideout_legacy_mode ORDER BY mode")]
-        return {"tables": tables, "pmc_profile": profile, "legacy_hideout_modes": modes}
+        seasonal = {row[0] for rows in tables.values() for row in rows if is_seasonal(row[0])}
+        seasonal.update(key.split("/", 2)[1] for key in profile if is_seasonal(key.split("/", 2)[1]))
+        return {"tables": tables, "pmc_profile": profile, "legacy_hideout_modes": modes,
+                "seasonal_profiles": sorted(seasonal)}
 
     def normalization_notice(self):
         if not self.normalized_fields:
@@ -292,7 +303,7 @@ class ProgressTransfer:
             if not isinstance(envelope, dict) or envelope.get("format") != FORMAT:
                 raise TransferError(f"This file is not an {APP_NAME} progress package.")
             version = envelope.get("version")
-            if type(version) is not int or version not in (1, VERSION):
+            if type(version) is not int or version not in (1, 2, VERSION):
                 raise TransferError("This progress package version is not supported.")
             if set(envelope) != {"format", "version", "created_at", "sha256", "payload"}:
                 raise TransferError("The progress package metadata is incomplete.")
@@ -324,12 +335,14 @@ class ProgressTransfer:
     def replace(self, payload, *, setup_mode=None):
         """Replace only personal data in one transaction."""
         _validate_payload(payload)
-        with self._backed_up_transaction() as (connection, _, backup):
+        with self._backed_up_transaction() as (connection, before, backup):
             if setup_mode is not None:
                 require_pending(connection, self.settings)
+            replaced_modes = (*LEGACY_MODES, *payload.get("seasonal_profiles", ()))
+            mode_slots = ", ".join("?" for _ in replaced_modes)
             for table, (columns, _) in TABLES.items():
                 fields = columns.split()
-                connection.execute(f"DELETE FROM {table}")
+                connection.execute(f"DELETE FROM {table} WHERE mode IN ({mode_slots})", replaced_modes)
                 connection.executemany(
                     f"INSERT INTO {table} ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})",
                     payload["tables"][table],
@@ -337,7 +350,9 @@ class ProgressTransfer:
             connection.execute("DELETE FROM hideout_legacy_mode")
             modes = payload.get("legacy_hideout_modes", ProgressManager.VALID_MODES)
             connection.executemany("INSERT INTO hideout_legacy_mode VALUES (?)", ((mode,) for mode in modes))
-            store_profile(connection, payload["pmc_profile"])
+            retained = {key: value for key, value in before["pmc_profile"].items()
+                        if key.split("/", 2)[1] not in replaced_modes}
+            store_profile(connection, retained | payload["pmc_profile"])
             if setup_mode is not None:
                 finish_onboarding(connection, setup_mode)
         return backup

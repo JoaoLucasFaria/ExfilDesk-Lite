@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
+from app.models.game_modes import is_seasonal, mode_name
 from app.models.pmc_availability import evaluate_quests, QuestEvaluation
 from app.models.pmc_main_goals import MainGoalsEvaluator, main_goal_hand_in_quests, main_goals_catalog_available
 from app.models.pmc_needed_items import NeededItemsProfile
@@ -229,6 +230,8 @@ class MyPMCPage(QWidget):
     def _refresh_profile_badge(self, *_):
         name, faction, level = self.profile_identity()
         identity = [self.mode_combo.currentText(), faction, f"Level {level}"]
+        if is_seasonal(self._mode()):
+            identity.append(f"Season {self._mode().removeprefix('pvp-season-')}")
         self.profile_badge.setText(" \u00b7 ".join([name, *identity] if name else identity))
 
     def _build_overview(self):
@@ -244,6 +247,10 @@ class MyPMCPage(QWidget):
         self.mode_combo = QComboBox()
         self.mode_combo.addItem("PvP", "regular")
         self.mode_combo.addItem("PvE", "pve")
+        for index in range(self.global_mode_combo.count()):
+            key = self.global_mode_combo.itemData(index)
+            if is_seasonal(key):
+                self.mode_combo.addItem(mode_name(key), key)
         self.name_edit = QLineEdit()
         self.name_edit.setMaxLength(48)
         self.name_edit.setPlaceholderText("Optional PMC name")
@@ -740,6 +747,11 @@ class MyPMCPage(QWidget):
         if current not in (self.overview, self.main_goals):
             return
         mode = self._mode()
+        if is_seasonal(mode):
+            self.main_goals.set_snapshot(mode, None, {}, frozenset())
+            self.main_goals.set_message("Seasonal Main Goals rules are not verified.")
+            self.goals_overview.set_snapshot(frozenset(), {})
+            return
         try:
             selection = self.progress.get_main_goals_selection(mode)
             if current is self.overview and not selection.tracked:
@@ -996,7 +1008,7 @@ class MyPMCPage(QWidget):
         self._needed_enriched = {}
         self.usage_inputs_changed.emit(mode)
         self.needed_items.invalidate(mode)
-        bundle = getattr(self.cache, "bundle", None)
+        bundle = None if is_seasonal(mode) else getattr(self.cache, "bundle", None)
         bad_bundle = getattr(self.cache, "bundle_error", "")
         if not tasks:
             message = "Quest catalog unavailable. Use Download PMC Catalogs to recover."
@@ -1005,7 +1017,7 @@ class MyPMCPage(QWidget):
             self._show_empty(message)
             return
         enriched = {}
-        if not getattr(self.cache, "prefer_bundle", False):
+        if not is_seasonal(mode) and not getattr(self.cache, "prefer_bundle", False):
             try:
                 enriched = load_requirements(self.cache.cache_dir / "pmc_requirements.json")
             except (OSError, ValueError, TypeError, RecursionError):

@@ -10,6 +10,7 @@ import time
 
 from PySide6.QtCore import QObject, Signal, Slot
 
+from app.models.game_modes import SEASON_URL, api_mode, is_seasonal, require_active_season, valid_profile_mode
 from app.services.item_search_index import ITEM_ID_RE
 from app.services.trader_price_catalog import _fetch_json, parse_trader_prices
 from app.services.traders import TRADER_NAMES
@@ -137,18 +138,22 @@ def _refresh(mode, path, cached, force, emit):
         emit(mode, cached, "", True)
         return
     try:
+        if is_seasonal(mode):
+            require_active_season(_fetch_json(SEASON_URL), mode)
         names_at = cached["names_at"] if cached else 0
         translations = {}
         if time.time() - names_at >= NAMES_TTL:
             try:
-                response = _fetch_json(f"{SOURCE}/{mode}/items_en")
+                response = _fetch_json(f"{SOURCE}/{api_mode(mode)}/items_en")
                 if isinstance(response, dict) and isinstance(response.get("data"), dict):
                     translations = response["data"]
                     if translations:
                         names_at = int(time.time())
             except (OSError, ValueError, HTTPException, EOFError):
                 pass
-        payload = _fetch_json(f"{SOURCE}/{mode}/items")
+        payload = _fetch_json(f"{SOURCE}/{api_mode(mode)}/items")
+        if is_seasonal(mode):
+            require_active_season(_fetch_json(SEASON_URL), mode)
         rows = parse_market(payload, translations, cached["items"] if cached else None)
         snapshot = {"version": 1, "mode": mode, "downloaded": int(time.time()),
                     "names_at": names_at, "items": rows}
@@ -186,7 +191,7 @@ class FleaMarketPrices(QObject):
         return self._errors.get(mode, "")
 
     def ensure(self, mode, *, force=False):
-        if mode not in MODES or self.loading(mode):
+        if not valid_profile_mode(mode) or self.loading(mode):
             return
         snapshot = self.snapshot(mode)
         if not force and (self.error(mode) or snapshot and time.time() - snapshot["downloaded"] < TTL):

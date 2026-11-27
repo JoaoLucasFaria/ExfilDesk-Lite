@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QStyle, QVBoxLayout, QWidget,
 )
 
+from app.models.game_modes import mode_name
 from app.services.flea_market_prices import TTL
 from app.ui.market_labels import _quote_age, _rub
 
@@ -126,7 +127,7 @@ class CompanionItemsPage(QWidget):
             status = "Gross prices per unit"
         else:
             status = ""
-        mode = 'PvE' if self.mode == 'pve' else 'PvP'
+        mode = mode_name(self.mode)
         self.status.setText(f'{mode} · {status}' if status else mode)
         self.status.show()
         self.status.setToolTip(error or "Flea and trader values are gross prices per unit.")

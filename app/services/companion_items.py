@@ -4,6 +4,7 @@ import json
 
 from PySide6.QtCore import QObject, QSettings, Signal
 
+from app.models.game_modes import is_seasonal, valid_profile_mode
 from app.services.item_search_index import ITEM_ID_RE, search_index
 
 
@@ -36,7 +37,7 @@ class CompanionItems(QObject):
         self._identities = {}
 
     def pins(self, mode):
-        if mode not in ("regular", "pve"):
+        if not valid_profile_mode(mode):
             return {}
         try:
             raw = json.loads(self.settings.value(PIN_PREFIX + mode, "", type=str))
@@ -48,7 +49,7 @@ class CompanionItems(QObject):
                 if ITEM_ID_RE.fullmatch(item_id) and isinstance(name, str) and name.strip()}
 
     def set_pinned(self, mode, item_id, name, enabled):
-        if (mode not in ("regular", "pve") or not isinstance(item_id, str)
+        if (not valid_profile_mode(mode) or not isinstance(item_id, str)
                 or not ITEM_ID_RE.fullmatch(item_id)):
             return
         item_id = item_id.lower()
@@ -69,7 +70,7 @@ class CompanionItems(QObject):
 
     def _prepare_search(self, mode):
         snapshot = self.prices.snapshot(mode)
-        identities = self.search_catalog.items
+        identities = () if is_seasonal(mode) else self.search_catalog.items
         if (self._search_sources is not None and snapshot is self._search_sources[0]
                 and identities is self._search_sources[1]):
             return

@@ -31,7 +31,7 @@ def request_progress_replacement(parent, transfer, label, report, directory="", 
         return
     answer = QMessageBox.question(
         parent, label,
-        "Replace all current PvP and PvE progress with the selected file? "
+        "Replace PvP and PvE progress and any Seasonal profiles listed in the file? "
         "This includes quests and deliveries, My PMC profile and trader levels, Hideout, "
         "inventory and Main Goals. A safety backup will be saved first. "
         "App and Companion preferences will be preserved.",
@@ -427,7 +427,7 @@ class SettingsPage(QWidget):
         group = self._card("Data Management")
         layout = QVBoxLayout(group)
         layout.addWidget(self._note(
-            "Export or back up all progress for PvP and PvE. Imports and restores replace both modes "
+            "Export or back up PvP, PvE and recorded Seasonal profiles. Imports and restores replace PvP, PvE and listed seasons "
             "after saving a safety backup. Companion and app preferences stay on this computer."
         ))
         groups = QHBoxLayout()

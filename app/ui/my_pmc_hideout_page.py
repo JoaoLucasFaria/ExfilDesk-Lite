@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from app.models.game_modes import mode_name
 from app.models.pmc_hideout import HideoutPlanner, _station_condition
 from app.models.pmc_special_rules import read_prerequisite_groups
 from app.models.pmc_trader_levels import trader_name
@@ -260,7 +261,7 @@ class MyPMCHideoutPage(QWidget):
             self.detail_icon.setPixmap(icon.pixmap(48, 48))
 
     def _show_snapshot_status(self):
-        mode = "PvE" if self.mode == "pve" else "PvP"
+        mode = mode_name(self.mode)
         status = self.catalog.status(self.mode) if self.catalog is not None else "empty"
         metadata = self.catalog.metadata(self.mode) if self.catalog is not None else {}
         installed = metadata.get("installed_snapshot")

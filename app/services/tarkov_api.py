@@ -12,6 +12,9 @@ from PySide6.QtNetwork import (
 )
 
 
+from app.models.game_modes import SEASON_URL, is_seasonal, require_active_season
+
+
 JsonCallback = Callable[
     [object | None, str | None],
     None
@@ -62,3 +65,29 @@ class TarkovApi(QObject):
                 reply.deleteLater()
 
         reply.finished.connect(on_finished)
+
+    def get_profile_json(self, mode, url, callback):
+        if not is_seasonal(mode):
+            self.get_json(url, callback)
+            return
+
+        def verify(continuation):
+            def checked(metadata, error):
+                if error:
+                    callback(None, error)
+                    return
+                try:
+                    require_active_season(metadata, mode)
+                except ValueError as failure:
+                    callback(None, str(failure))
+                    return
+                continuation()
+            self.get_json(SEASON_URL, checked)
+
+        def received(data, error):
+            if error:
+                callback(None, error)
+            else:
+                verify(lambda: callback(data, None))
+
+        verify(lambda: self.get_json(url, received))

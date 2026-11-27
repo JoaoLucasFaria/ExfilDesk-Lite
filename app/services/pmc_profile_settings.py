@@ -6,6 +6,7 @@ from contextlib import closing
 
 from PySide6.QtCore import QSettings
 
+from app.models.game_modes import valid_profile_mode
 from app.models.pmc_story_gates import BOREAS_C1_HANDOFF
 from app.models.story_catalog import STORY_PROGRESS_FIELD
 from app.models.pmc_trader_levels import LOYALTY_TRADERS
@@ -22,12 +23,20 @@ PROFILE_KEYS = tuple(
 )
 
 
+def is_profile_key(key):
+    if not isinstance(key, str):
+        return False
+    parts = key.split("/", 2)
+    return (len(parts) == 3 and parts[0] == "pmc"
+            and valid_profile_mode(parts[1]) and parts[2] in PROFILE_FIELDS)
+
+
 def profile_snapshot(connection, settings):
     row = connection.execute("SELECT preferences FROM pmc_profile_snapshot WHERE id = 1").fetchone()
     if row is not None:
         return json.loads(row[0])
     if settings is not None:
-        return {key: settings.value(key) for key in PROFILE_KEYS if settings.contains(key)}
+        return {key: settings.value(key) for key in settings.allKeys() if is_profile_key(key)}
     return None
 
 

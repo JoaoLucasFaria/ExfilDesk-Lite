@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from app.models.game_modes import mode_name
 from app.models.pmc_item_inventory import item_shortage
 from app.ui import desktop_theme as theme
 from app.models.pmc_item_currency import CURRENCY_CODES
@@ -372,7 +373,7 @@ class MyPMCNeededItemsPage(QWidget):
                 first = rows[0].item_id
         if not expanded:
             self._before_search = None
-        mode = {"regular": "PvP", "pve": "PvE"}.get(self.mode, "")
+        mode = mode_name(self.mode)
         label = "item" if total == 1 else "items"
         self.summary.setText(" · ".join(part for part in (mode, f"{total:,} {label}", self._info) if part))
         self._select(self._selected_id if self._selected_id in matching else first)

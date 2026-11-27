@@ -5,6 +5,7 @@ from contextlib import closing
 from math import isfinite
 from pathlib import Path
 
+from app.models.game_modes import LEGACY_MODES, SQL_PROFILE_MODE, valid_profile_mode
 from app.models.pmc_item_inventory import ItemInventory, MAX_ITEM_COUNT
 from app.models.quest_status import COMPLETED, NOT_STARTED, STATUS_LABELS
 from app.services.item_recipe_catalog import _valid_id
@@ -13,7 +14,7 @@ from app.services.item_recipe_catalog import _valid_id
 class ProgressManager:
     """Manage manually recorded quest progress."""
 
-    VALID_MODES = ("regular", "pve")
+    VALID_MODES = LEGACY_MODES
 
     def __init__(self, database_path: Path, *, start_onboarding=False) -> None:
         self.database_path = Path(database_path)
@@ -104,7 +105,7 @@ class ProgressManager:
                 """)
                 connection.execute(f"""
                     CREATE TABLE IF NOT EXISTS pmc_item_inventory (
-                        mode TEXT NOT NULL CHECK(mode IN ('regular', 'pve')),
+                        mode TEXT NOT NULL CHECK({SQL_PROFILE_MODE}),
                         item_id TEXT NOT NULL,
                         owned INTEGER NOT NULL CHECK(typeof(owned) = 'integer'
                                                      AND owned BETWEEN 0 AND {MAX_ITEM_COUNT}),
@@ -112,16 +113,16 @@ class ProgressManager:
                         PRIMARY KEY (mode, item_id)
                     )
                 """)
-                connection.execute("""
+                connection.execute(f"""
                     CREATE TABLE IF NOT EXISTS pmc_tracked_goals (
-                        mode TEXT NOT NULL CHECK(mode IN ('regular', 'pve')),
+                        mode TEXT NOT NULL CHECK({SQL_PROFILE_MODE}),
                         goal_id TEXT NOT NULL,
                         PRIMARY KEY (mode, goal_id)
                     )
                 """)
-                connection.execute("""
+                connection.execute(f"""
                     CREATE TABLE IF NOT EXISTS pmc_goal_observations (
-                        mode TEXT PRIMARY KEY NOT NULL CHECK(mode IN ('regular', 'pve')),
+                        mode TEXT PRIMARY KEY NOT NULL CHECK({SQL_PROFILE_MODE}),
                         expanded_pockets INTEGER CHECK(expanded_pockets IN (0, 1)),
                         fence_reputation REAL,
                         target_ending TEXT CHECK(target_ending IN ('survivor', 'savior', 'debtor', 'fallen')),
@@ -142,11 +143,29 @@ class ProgressManager:
                         active_mode TEXT CHECK(active_mode IN ('regular', 'pve'))
                     )
                 """)
+                for table in ("pmc_item_inventory", "pmc_tracked_goals", "pmc_goal_observations"):
+                    self._allow_seasonal_modes(connection, table)
                 if fresh:
                     connection.execute("INSERT INTO pmc_onboarding (id) VALUES (1)")
 
+    @staticmethod
+    def _allow_seasonal_modes(connection, table):
+        # SQLite cannot alter a CHECK constraint in place. These tables have
+        # no foreign keys or secondary indexes in older ExfilDesk profiles.
+        schema = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,),
+        ).fetchone()[0]
+        original = "CHECK(mode IN ('regular', 'pve'))"
+        if original not in schema:
+            return
+        old_table = table + "_before_seasonal"
+        connection.execute(f"ALTER TABLE {table} RENAME TO {old_table}")
+        connection.execute(schema.replace(original, f"CHECK({SQL_PROFILE_MODE})", 1))
+        connection.execute(f"INSERT INTO {table} SELECT * FROM {old_table}")
+        connection.execute(f"DROP TABLE {old_table}")
+
     def _validate(self, mode: str, quest_id: str) -> None:
-        if mode not in self.VALID_MODES:
+        if not valid_profile_mode(mode):
             raise ValueError("Invalid game mode.")
 
         if not isinstance(quest_id, str) or not quest_id:
@@ -214,7 +233,7 @@ class ProgressManager:
 
     def get_completed_quest_ids(self, mode: str) -> set[str]:
         """Return completed IDs for legacy views and callers."""
-        if mode not in self.VALID_MODES:
+        if not valid_profile_mode(mode):
             raise ValueError("Invalid game mode.")
         with closing(self._connect()) as connection:
             rows = connection.execute("""
@@ -224,7 +243,7 @@ class ProgressManager:
 
     def get_quest_statuses(self, mode: str) -> dict[str, str]:
         """Read one mode's status snapshot. Missing IDs are Not Started."""
-        if mode not in self.VALID_MODES:
+        if not valid_profile_mode(mode):
             raise ValueError("Invalid game mode.")
         with closing(self._connect()) as connection:
             rows = connection.execute("""
@@ -235,7 +254,7 @@ class ProgressManager:
     def get_pinned_quests(self, mode: str, *, include_completed: bool = True) -> list[str]:
         """Return saved pins, optionally excluding completed quests from active lists."""
 
-        if mode not in self.VALID_MODES:
+        if not valid_profile_mode(mode):
             raise ValueError("Invalid game mode.")
 
         with closing(self._connect()) as connection:
@@ -327,7 +346,7 @@ class ProgressManager:
 
     def get_all_quest_objective_progress(self, mode: str) -> dict[str, dict[str, int]]:
         """Read recorded objective counts for one mode in a single query."""
-        if mode not in self.VALID_MODES:
+        if not valid_profile_mode(mode):
             raise ValueError("Invalid game mode.")
         with closing(self._connect()) as connection:
             rows = connection.execute("""
@@ -340,7 +359,7 @@ class ProgressManager:
 
     def get_hideout_levels(self, mode: str, *, station_ids=()) -> dict[str, int]:
         """Read saved levels and default known catalog stations in modern profiles to zero."""
-        if mode not in self.VALID_MODES:
+        if not valid_profile_mode(mode):
             raise ValueError("Invalid game mode.")
         with closing(self._connect()) as connection:
             connection.execute("BEGIN")
@@ -357,7 +376,7 @@ class ProgressManager:
 
     def set_hideout_level(self, mode: str, station_id: str, level: int | None) -> None:
         """Save a reported level. The caller validates it against the current catalog."""
-        if mode not in self.VALID_MODES:
+        if not valid_profile_mode(mode):
             raise ValueError("Invalid game mode.")
         if not isinstance(station_id, str) or not station_id.strip():
             raise ValueError("Invalid station ID.")
@@ -378,7 +397,7 @@ class ProgressManager:
 
     def initialize_hideout_levels(self, mode: str, station_ids: tuple[str, ...]) -> None:
         """Record zero for eligible missing stations without overwriting progress."""
-        if mode not in self.VALID_MODES:
+        if not valid_profile_mode(mode):
             raise ValueError("Invalid game mode.")
         if any(not isinstance(station_id, str) or not station_id.strip() for station_id in station_ids):
             raise ValueError("Invalid station ID.")
@@ -395,7 +414,7 @@ class ProgressManager:
 
     def get_item_inventory(self, mode: str) -> dict[str, ItemInventory]:
         """Read recorded counts in one mode. Missing rows have unknown quantities."""
-        if mode not in self.VALID_MODES:
+        if not valid_profile_mode(mode):
             raise ValueError("Invalid game mode.")
         with closing(self._connect()) as connection:
             rows = connection.execute(
@@ -405,7 +424,7 @@ class ProgressManager:
 
     def set_item_inventory(self, mode: str, item_id: str, counts: ItemInventory | None) -> None:
         """Set both counters atomically, or remove the record when counts is None."""
-        if mode not in self.VALID_MODES:
+        if not valid_profile_mode(mode):
             raise ValueError("Invalid game mode.")
         if not _valid_id(item_id):
             raise ValueError("Invalid item ID.")
@@ -428,7 +447,7 @@ class ProgressManager:
             MAIN_GOAL_IDS, CampaignObservations, MainGoalsObservations, MainGoalsSelection,
         )
 
-        if mode not in self.VALID_MODES:
+        if not valid_profile_mode(mode):
             raise ValueError("Invalid game mode.")
         with closing(self._connect()) as connection, connection:
             connection.execute("BEGIN")
@@ -448,7 +467,7 @@ class ProgressManager:
     def set_main_goal_tracked(self, mode: str, goal_id: str, tracked: bool) -> None:
         from app.models.pmc_main_goals import MAIN_GOAL_IDS
 
-        if mode not in self.VALID_MODES or goal_id not in MAIN_GOAL_IDS or type(tracked) is not bool:
+        if not valid_profile_mode(mode) or goal_id not in MAIN_GOAL_IDS or type(tracked) is not bool:
             raise ValueError("Invalid Main Goal selection.")
         with closing(self._connect()) as connection, connection:
             if tracked:
@@ -463,7 +482,7 @@ class ProgressManager:
         """Edit one manual fact, preserving all the other observations."""
         from app.models.pmc_main_goals import ENDING_IDS
 
-        if mode not in self.VALID_MODES:
+        if not valid_profile_mode(mode):
             raise ValueError("Invalid game mode.")
         if field == "expanded_pockets":
             valid = value is None or type(value) is bool

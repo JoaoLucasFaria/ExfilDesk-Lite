@@ -2,13 +2,14 @@
 
 from datetime import datetime, timezone
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QSignalBlocker, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFormLayout, QFrame, QGridLayout, QHeaderView, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QScrollArea, QSizePolicy, QStyle, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from app.models.game_modes import is_seasonal, valid_profile_mode
 from app.services.companion_items import best_trader_resale
 from app.services.flea_market_prices import TTL, gross_per_slot
 from app.services.item_search_index import search_index
@@ -47,18 +48,20 @@ def _plain_label(text=""):
 
 class FleaMarketPage(QWidget):
     item_requested = Signal(str, str, str)
+    season_requested = Signal()
 
-    def __init__(self, prices, items, item_catalog, thumbnails, mode):
+    def __init__(self, prices, items, item_catalog, thumbnails, global_mode):
         super().__init__()
         self.prices = prices
         self.items = items
         self.item_catalog = item_catalog
         self.thumbnails = thumbnails
-        self.mode = mode
+        self.mode = global_mode.currentData()
         self.offset = 0
         self._visible_rows = []
         self._selected_id = None
         self._selection_explicit = False
+        self._mode_selection = None
         self._placeholder = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
 
         root = QVBoxLayout(self)
@@ -73,9 +76,16 @@ class FleaMarketPage(QWidget):
         title = QLabel("Flea Market")
         title.setProperty("role", "sectionTitle")
         heading.addWidget(title, 1)
-        self.mode_label = QLabel()
-        self.mode_label.setProperty("role", "positive")
-        heading.addWidget(self.mode_label)
+        self.mode_combo = QComboBox()
+        self.mode_combo.setAccessibleName("Flea Market game mode")
+        self.mode_combo.setModel(global_mode.model())
+        self.mode_combo.setCurrentIndex(global_mode.currentIndex())
+        self.mode_combo.activated.connect(global_mode.setCurrentIndex)
+        global_mode.currentIndexChanged.connect(lambda: self.set_mode(global_mode.currentData()))
+        heading.addWidget(self.mode_combo)
+        self.season_button = QPushButton("Identify Season")
+        self.season_button.clicked.connect(self.season_requested)
+        heading.addWidget(self.season_button)
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(lambda: prices.ensure(self.mode, force=True))
         heading.addWidget(self.refresh_button)
@@ -83,6 +93,12 @@ class FleaMarketPage(QWidget):
         self.source = _plain_label()
         self.source.setProperty("role", "muted")
         header.addWidget(self.source)
+        self.season_message = _plain_label()
+        self.season_message.setProperty("role", "muted")
+        header.addWidget(self.season_message)
+        self.set_season_lookup(
+            "Seasonal PvP needs an identified season." if self.mode_combo.findData("season-unidentified") >= 0 else None
+        )
         root.addWidget(banner)
         split = QuestBrowserSplitter(Qt.Orientation.Horizontal)
         browser = QWidget()
@@ -228,12 +244,26 @@ class FleaMarketPage(QWidget):
         self._quote_timer.stop()
         super().hideEvent(event)
 
+    def set_season_lookup(self, message, *, pending=False):
+        self.season_button.setVisible(message is not None)
+        self.season_button.setEnabled(not pending)
+        self.season_message.setVisible(message is not None)
+        self.season_message.setText(message or "")
+
     def set_mode(self, mode):
-        if mode != self.mode and mode in ("regular", "pve"):
-            self.mode = mode
-            if self.isVisible():
-                self.prices.ensure(mode)
-            self._render()
+        if not valid_profile_mode(mode):
+            return
+        with QSignalBlocker(self.mode_combo):
+            self.mode_combo.setCurrentIndex(self.mode_combo.findData(mode))
+        if mode == self.mode:
+            return
+        self._mode_selection = (self._selected_id, self._selection_explicit)
+        self.offset = 0
+        self.table.verticalScrollBar().setValue(0)
+        self.mode = mode
+        if self.isVisible():
+            self.prices.ensure(mode)
+        self._render()
 
     def _prices_changed(self, mode):
         if mode == self.mode and self.isVisible():
@@ -243,6 +273,8 @@ class FleaMarketPage(QWidget):
         snapshot = self.prices.snapshot(self.mode)
         if snapshot:
             return list(snapshot["items"].values())
+        if is_seasonal(self.mode):
+            return []
         # A previously downloaded Items index remains searchable on a cold market cache.
         index = self.items.browser.index
         return list(index.items) if index is not None else []
@@ -254,6 +286,7 @@ class FleaMarketPage(QWidget):
         return self.item_catalog.names.get(item["id"]) or item["name"]
 
     def _filters_changed(self, *_):
+        self._mode_selection = None
         self.offset = 0
         self._render()
 
@@ -269,9 +302,11 @@ class FleaMarketPage(QWidget):
         self._mark_selection()
 
     def _mark_selection(self, *_):
+        self._mode_selection = None
         self._selection_explicit = self._selected_id is not None
 
     def _step(self, direction):
+        self._mode_selection = None
         self.offset += direction * PAGE_SIZE
         self._selected_id = None
         self._selection_explicit = False
@@ -279,7 +314,6 @@ class FleaMarketPage(QWidget):
 
     def _render(self):
         mode = self.mode
-        self.mode_label.setText("PvE" if mode == "pve" else "PvP")
         snapshot = self.prices.snapshot(mode)
         loading = self.prices.loading(mode)
         error = self.prices.error(mode)
@@ -303,7 +337,7 @@ class FleaMarketPage(QWidget):
         query = self.search.text().strip()
         rows = self._market_rows()
         index = self.items.browser.index
-        identity = {row["id"]: row for row in index.items} if index is not None and index.ready else {}
+        identity = {row["id"]: row for row in index.items} if not is_seasonal(mode) and index is not None and index.ready else {}
         if query:
             search_rows = [
                 {**row, "name": self._name(row),
@@ -327,6 +361,9 @@ class FleaMarketPage(QWidget):
                 return (False, -value if descending else value)
 
             rows.sort(key=price_key)
+        if self._mode_selection is not None and (snapshot or error):
+            self._selected_id, self._selection_explicit = self._mode_selection
+            self._mode_selection = None
         if self._selected_id and rows:
             position = next((i for i, row in enumerate(rows) if row["id"] == self._selected_id), None)
             if position is not None:

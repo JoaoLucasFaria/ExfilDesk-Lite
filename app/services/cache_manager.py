@@ -5,6 +5,7 @@ import json
 from tempfile import NamedTemporaryFile
 from pathlib import Path
 
+from app.models.game_modes import is_seasonal, valid_profile_mode
 from app.services.pmc_catalog_bundle import MIN_QUESTS, quest_records, read_resource
 
 
@@ -20,7 +21,7 @@ class CacheManager:
     def get_cache_path(self, mode: str) -> Path:
         """Return the cache file for a game mode."""
 
-        if mode not in ("regular", "pve"):
+        if not valid_profile_mode(mode):
             raise ValueError(f"Invalid game mode: {mode}")
 
         return self.cache_dir / f"tasks_{mode}.json"
@@ -29,13 +30,13 @@ class CacheManager:
         """Load cached quests, if valid data exists."""
 
         path = self.get_cache_path(mode)
-        if self.prefer_bundle:
+        if self.prefer_bundle and not is_seasonal(mode):
             return quest_records(self.bundle.files[path.name])
 
         try:
-            return quest_records(read_resource(path), minimum=MIN_QUESTS if self.bundle else 1)
+            return quest_records(read_resource(path), minimum=MIN_QUESTS if self.bundle and not is_seasonal(mode) else 1)
         except (OSError, ValueError, UnicodeError):
-            if self.bundle:
+            if self.bundle and not is_seasonal(mode):
                 return quest_records(self.bundle.files[path.name])
             return None
 

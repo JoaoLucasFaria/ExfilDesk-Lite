@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.models.game_modes import is_seasonal
 from app.ui import desktop_theme as theme
 from app.ui.quests_presentation import QuestBrowserSplitter
 from app.ui.key_details_html import key_details_html
@@ -144,6 +145,8 @@ class ItemsPage(QWidget):
         self.mode_combo = QComboBox()
         self.mode_combo.addItem("PvP requirements", "regular")
         self.mode_combo.addItem("PvE requirements", "pve")
+        if is_seasonal(initial_mode):
+            self.mode_combo.addItem("Seasonal PvP requirements", initial_mode)
         chosen_mode = self.mode_combo.findData(initial_mode)
         if chosen_mode >= 0:
             self.mode_combo.setCurrentIndex(chosen_mode)
@@ -268,6 +271,9 @@ class ItemsPage(QWidget):
     def set_mode(self, mode: str) -> None:
         """Optionally synchronize with an external PvP/PvE mode."""
         index = self.mode_combo.findData(mode)
+        if index < 0 and is_seasonal(mode):
+            self.mode_combo.addItem("Seasonal PvP requirements", mode)
+            index = self.mode_combo.findData(mode)
         if index >= 0:
             self.mode_combo.setCurrentIndex(index)
 
@@ -760,6 +766,8 @@ class ItemsPage(QWidget):
 
     def _recipe_html(self, item_id: str, mode: str) -> list[str]:
         parts = ["<hr><h3>Crafts &amp; barters</h3>"]
+        if is_seasonal(mode):
+            return parts + ["<p>Seasonal craft and barter integration is unavailable.</p>"]
         sections = (
             ("crafts", "for", "Craft this item"),
             ("crafts", "using", "Used in crafts"),
@@ -972,6 +980,8 @@ class ItemsPage(QWidget):
     def _purchase_offers_html(self, item_id: str, mode: str) -> list[str]:
         """Traders selling TO the player, separate from player selling TO traders."""
         parts = ["<hr><h3>Buy from traders</h3>"]
+        if is_seasonal(mode):
+            return parts + ["<p>Seasonal trader purchase offers are unavailable.</p>"]
         state = self.purchase_offers.status(mode, item_id)
         if state == "loading":
             parts.append("<p>Checking current trader purchase offers...</p>")

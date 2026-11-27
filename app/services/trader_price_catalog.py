@@ -19,6 +19,9 @@ from urllib.request import Request, urlopen
 from PySide6.QtCore import QObject, Signal, Slot
 
 
+from app.models.game_modes import SEASON_URL, api_mode, is_seasonal, require_active_season, valid_profile_mode
+
+
 API_ROOT = "https://api.tarkov-stammtisch.de/api/v2"
 CACHE_VERSION = 1
 CACHE_TTL_SECONDS = 12 * 60 * 60
@@ -201,8 +204,13 @@ def load_price_cache(path: Path) -> tuple[dict[str, list[dict]], float]:
 def _download_in_background(mode: str, destination: Path, notify) -> None:
     """Daemon worker; no QObject or GUI methods are called on this thread."""
     try:
-        traders = _fetch_json(f"{API_ROOT}/{mode}/traders")
-        items = _fetch_json(f"{API_ROOT}/{mode}/items")
+        if is_seasonal(mode):
+            require_active_season(_fetch_json(SEASON_URL), mode)
+        root = "https://json.tarkov.dev" if is_seasonal(mode) else API_ROOT
+        traders = _fetch_json(f"{root}/{api_mode(mode)}/traders")
+        items = _fetch_json(f"{root}/{api_mode(mode)}/items")
+        if is_seasonal(mode):
+            require_active_season(_fetch_json(SEASON_URL), mode)
         prices = parse_trader_prices(items, traders)
         if len(prices) < 200:
             raise ValueError(
@@ -241,8 +249,12 @@ class TraderPriceCatalog(QObject):
 
     def ensure(self, mode: str, force: bool = False) -> None:
         """Start a refresh only if needed; returns without waiting."""
-        if mode not in VALID_MODES or mode in self._loading:
+        if not valid_profile_mode(mode) or mode in self._loading:
             return
+        if is_seasonal(mode) and mode not in self._prices and mode not in self._errors:
+            cached, stamp = load_price_cache(self._path(mode))
+            if cached:
+                self._prices[mode], self._timestamps[mode] = cached, stamp
         age = time.time() - self._timestamps.get(mode, 0)
         if not force and self._prices.get(mode) and age < CACHE_TTL_SECONDS:
             return

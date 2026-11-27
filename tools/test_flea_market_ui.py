@@ -12,6 +12,7 @@ from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QScrollArea
 
+from app.models.game_modes import SEASON_URL
 from app.services.flea_market_prices import parse_market
 from app.ui.flea_market_page import _quote_age
 from app.ui.main_window import TarkovWikiLite
@@ -66,7 +67,7 @@ class FleaMarketUiTests(TestCase):
         self.assertEqual(self.refresh.call_count, 1)
 
         window.mode.setCurrentIndex(window.mode.findData("pve"))
-        self.assertEqual(page.mode_label.text(), "PvE")
+        self.assertEqual(page.mode_combo.currentText(), "PvE")
         self.assertEqual(page.values["price"].text(), "30,000 ₽")
         self.catalog._accept("regular", self.snapshot(9000), "", True)
         self.assertEqual(page.values["price"].text(), "30,000 ₽")
@@ -83,6 +84,109 @@ class FleaMarketUiTests(TestCase):
         self.assertTrue(any(f"/items/{ITEM}?" in args.args[0] for args in self.api.call_args_list))
         self.assertEqual(window.progress.get_quest_statuses("regular"), {ITEM: "active"})
         self.assertEqual(window.progress.get_quest_statuses("pve"), {OTHER: "completed"})
+
+    def test_flea_mode_selector_shares_global_mode_and_identifies_season_in_place(self):
+        window, page = self.window, self.page
+        season_id = "a" * 24
+        seasonal = f"pvp-season-{season_id}"
+        window.progress.set_quest_status("regular", ITEM, "active")
+        window.progress.set_quest_status("pve", ITEM, "completed")
+        window.progress.set_quest_status(seasonal, ITEM, "failed")
+        self.filter("BLT")
+        page.sort.setCurrentText("Flea price")
+        self.assertEqual(page._selected_id, ITEM)
+
+        def choose(combo, mode):
+            index = combo.findData(mode)
+            self.assertGreaterEqual(index, 0)
+            combo.setFocus()
+            combo.showPopup()
+            QTest.keyClick(combo.view(), Qt.Key.Key_Home)
+            for _ in range(index):
+                QTest.keyClick(combo.view(), Qt.Key.Key_Down)
+            QTest.keyClick(combo.view(), Qt.Key.Key_Return)
+            self.assertEqual(combo.currentData(), mode)
+
+        unknown = page.mode_combo.findData("season-unidentified")
+        self.assertEqual(page.mode_combo.count(), 3)
+        self.assertFalse(page.mode_combo.model().item(unknown).isEnabled())
+        self.assertTrue(page.season_button.isVisible())
+        choose(page.mode_combo, "pve")
+        self.assertEqual(window.mode.currentData(), "pve")
+        self.assertEqual(window.pmc_page.mode_combo.currentData(), "pve")
+        self.assertEqual(page.values["price"].text(), "30,000 ₽")
+        self.assertEqual(page._selected_id, ITEM)
+        self.assertEqual(page.sort.currentData(), "flea_desc")
+        self.assertEqual(page.search.text(), "BLT")
+
+        page.season_button.click()
+        self.assertEqual(self.api.call_args.args[0], SEASON_URL)
+        self.assertFalse(page.season_button.isEnabled())
+        self.api.call_args.args[1](None, "offline")
+        self.assertIn("season not identified", page.season_message.text())
+        self.assertEqual(window.mode.currentData(), "pve")
+        self.assertTrue(page.season_button.isEnabled())
+
+        page.season_button.click()
+        now = int(time.time() * 1000)
+        self.api.call_args.args[1]({"data": {
+            "id": season_id, "start": now - 1000, "end": now + 60000,
+        }}, None)
+        self.assertEqual(window.mode.currentData(), seasonal)
+        self.assertEqual(page.mode_combo.currentData(), seasonal)
+        self.assertEqual(page.mode_combo.count(), 3)
+        self.assertFalse(page.season_button.isVisible())
+        self.assertIs(window.stack.currentWidget(), page)
+        self.assertEqual(page.table.rowCount(), 0)
+        self.catalog._accept(seasonal, self.snapshot(41000), "", True)
+        self.assertEqual(page._selected_id, ITEM)
+        self.assertEqual(page.values["price"].text(), "41,000 ₽")
+        self.catalog._accept(seasonal, None, "offline", True)
+        self.assertIn("Offline", page.source.text())
+        self.assertEqual(page.values["price"].text(), "41,000 ₽")
+
+        choose(page.mode_combo, "regular")
+        self.assertEqual(window.mode.currentData(), "regular")
+        self.assertEqual(page.values["price"].text(), "24,000 ₽")
+        window.mode.setCurrentIndex(window.mode.findData(seasonal))
+        self.assertEqual(page.mode_combo.currentData(), seasonal)
+        self.assertEqual(page.values["price"].text(), "41,000 ₽")
+        window.mode.setCurrentIndex(window.mode.findData("pve"))
+        self.assertEqual(page.mode_combo.currentData(), "pve")
+        self.assertEqual(page.values["price"].text(), "30,000 ₽")
+        self.assertEqual(window.progress.get_quest_statuses("regular"), {ITEM: "active"})
+        self.assertEqual(window.progress.get_quest_statuses("pve"), {ITEM: "completed"})
+        self.assertEqual(window.progress.get_quest_statuses(seasonal), {ITEM: "failed"})
+
+    def test_mode_switch_resets_page_when_selected_item_is_missing(self):
+        page = self.page
+        market = self.snapshot(24000)
+        for n in range(1, 91):
+            item_id = f"{n:024x}"
+            market["items"][item_id] = {"id": item_id, "name": f"Fixture item {n:03}", "price": n}
+        self.catalog._accept("regular", market, "", True)
+        selected = market["items"][f"{85:024x}"]
+        pve = self.snapshot(30000)
+        pve["items"][selected["id"]] = dict(selected, price=87500)
+        self.catalog._accept("pve", pve, "", True)
+        self.filter("fixture")
+        page.sort.setCurrentText("Flea price")
+        row = next(i for i, item in enumerate(page._visible_rows) if item["id"] == selected["id"])
+        page.table.setCurrentCell(row, 0)
+        self.assertEqual(page._selected_id, selected["id"])
+        self.window.mode.setCurrentIndex(self.window.mode.findData("pve"))
+        self.assertEqual(page.offset, 0)
+        self.assertEqual(page._selected_id, selected["id"])
+        self.assertEqual(page.values["price"].text(), "87,500 ₽")
+        self.window.mode.setCurrentIndex(self.window.mode.findData("regular"))
+        page.next.click()
+        self.assertEqual(page.offset, 40)
+        self.window.mode.setCurrentIndex(self.window.mode.findData("pve"))
+        self.assertEqual(page.offset, 0)
+        self.assertEqual(page._selected_id, selected["id"])
+        self.assertFalse(page.previous.isEnabled())
+        self.assertEqual(page.sort.currentData(), "flea_desc")
+        self.assertEqual(page.search.text(), "fixture")
 
     def test_best_match_and_price_sort_keep_id_across_pages(self):
         page = self.page
@@ -181,7 +285,7 @@ class FleaMarketUiTests(TestCase):
         self.assertEqual(self.api.call_count, calls)
         self.assertEqual(self.refresh.call_count, 1)
         self.window.mode.setCurrentIndex(self.window.mode.findData("pve"))
-        self.assertEqual(page.mode_label.text(), "PvE")
+        self.assertEqual(page.mode_combo.currentText(), "PvE")
         self.assertFalse(any(row["id"] in items for row in page._visible_rows))
 
     def test_quote_age_uses_mode_scan_and_survives_offline_refresh(self):

@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
+from app.models.game_modes import valid_profile_mode
 from app.models.pmc_availability import QuestEvaluation, evaluate_quests
 from app.models.pmc_hideout import HideoutPlanner
 from app.models.pmc_progression import estimated_unlock_depth
@@ -534,7 +535,7 @@ def calculate_needed_items(profile, tasks, *, hideout=None, item_names=None, enr
     totals describe compatible consumable costs, not inventory or guaranteed
     access. Inspect conditional sources separately before choosing a route.
     """
-    if profile.mode not in {"regular", "pve"}:
+    if not valid_profile_mode(profile.mode):
         raise ValueError("Invalid game mode.")
     if hideout is not None and not isinstance(hideout, HideoutPlanner):
         raise TypeError("Expected a HideoutPlanner for the requested game mode.")
