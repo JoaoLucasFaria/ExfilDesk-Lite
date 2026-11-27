@@ -1,14 +1,14 @@
-# Internal Windows x64 build. No application data or media is collected.
+# Internal Windows x64 build with an optional authorized map pack.
 import json
 from pathlib import Path
 
-from tools.build_windows_internal import collect_external
+from tools.build_windows_internal import builtin_map_datas, collect_external
 
 root = Path(SPECPATH).parent
 analysis = Analysis(
     [str(root / "main.py")],
     pathex=[str(root)],
-    datas=[],
+    datas=builtin_map_datas(),
     excludes=["tkinter", "PySide6.QtPdf", "PySide6.QtWebEngineCore", "PySide6.QtQml",
               "PySide6.QtQuick", "PIL.ImageQt", "PIL.ImageTk", "PIL._imagingtk"],
 )

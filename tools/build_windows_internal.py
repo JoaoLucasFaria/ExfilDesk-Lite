@@ -14,6 +14,8 @@ from pathlib import Path
 from tempfile import mkdtemp
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from app.models.builtin_maps import RESOURCE_DEST, read_builtin_maps
+
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 LOCK = TOOLS / "windows-internal-requirements.txt"
@@ -102,10 +104,49 @@ def module_origin(source, base, site):
     raise ValueError(f"Unidentified module origin: {source.name}")
 
 
-def external_record(name, source, kind, base, site, work):
+def builtin_map_resources():
+    """Return only manifest-listed assets from the opted-in release pack."""
+    configured = os.environ.get("EXFILDESK_BUILTIN_MAPS")
+    if not configured:
+        return {}
+    from app.models.maps_catalog import MAPS
+
+    root = Path(configured).resolve()
+    maps = read_builtin_maps(root)
+    catalog = {(location, edition.id) for location, editions in MAPS.items() for edition in editions}
+    files = {}
+    for entry in maps:
+        if (entry.location, entry.edition_id) not in catalog:
+            raise ValueError(f"Unknown catalog edition for built-in map: {entry.id}")
+        for asset in (entry.path, entry.license_file):
+            destination = f"{RESOURCE_DEST}/{asset.relative_to(root).as_posix()}"
+            previous = files.get(destination)
+            if previous and previous[1] != entry.license_name:
+                raise ValueError(f"Conflicting licenses for {destination}")
+            files[destination] = (asset, entry.license_name, entry.source_url)
+    files[f"{RESOURCE_DEST}/manifest.json"] = (
+        (root / "manifest.json").resolve(), "Map pack index", "Maintainer-supplied map manifest",
+    )
+    if len({name.casefold() for name in files}) != len(files):
+        raise ValueError("Built-in maps have conflicting Windows filenames")
+    return files
+
+
+def builtin_map_datas():
+    return [(str(path), str(Path(name).parent))
+            for name, (path, _, _) in builtin_map_resources().items()]
+
+
+def external_record(name, source, kind, base, site, work, map_resources=None):
     path = "_internal/" + name
     if name == "base_library.zip" and kind == "DATA" and source == work / name:
         return describe(path, "CPython", PYTHON, "PSF and bundled notices", "PyInstaller subset of CPython stdlib")
+    if kind == "DATA" and map_resources and name in map_resources:
+        expected, license_name, origin = map_resources[name]
+        if source != expected.resolve():
+            raise ValueError(f"Unexpected source for bundled map resource: {name}")
+        return describe(path, "Built-in maps", "Manifest v1", license_name, origin,
+                        status="Included from explicitly supplied map pack")
     if kind not in {"BINARY", "EXTENSION"}:
         raise ValueError(f"Unexpected bundled resource: {name}")
     parent, filename = Path(name).parent.as_posix(), Path(name).name
@@ -167,11 +208,15 @@ def collect_external(entries, work):
     base = Path(sys.base_prefix).resolve()
     site = Path(sys.prefix, "Lib", "site-packages").resolve()
     records = {}
+    map_resources = builtin_map_resources()
     for name, source, kind in entries:
-        row = external_record(Path(name).as_posix(), Path(source).resolve(), kind, base, site, work)
+        row = external_record(Path(name).as_posix(), Path(source).resolve(), kind, base, site, work, map_resources)
         if row["path"] in records:
             raise ValueError(f"Duplicate collection entry: {name}")
         records[row["path"]] = row
+    missing = {f"_internal/{name}" for name in map_resources} - records.keys()
+    if missing:
+        raise ValueError(f"Built-in map assets missing from collection: {sorted(missing)}")
     return records
 
 
@@ -220,7 +265,7 @@ def inventory(staging, work, dependencies):
         "dependencies": dependencies, "files": [records[n] for n in sorted(records)],
         "resource_audit": {
             "reference": "docs/V1_0_RESOURCE_MANIFEST.md",
-            "project_data_files": [],
+            "project_data_files": sorted(name for name, row in records.items() if row["component"] == "Built-in maps"),
             "project_code": "Internal maintainer build only. Public approval pending.",
             "public_review": "Native and embedded dependency review remains open.",
         },

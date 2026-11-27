@@ -40,6 +40,7 @@ from app.services.companion_items import CompanionItems
 from app.services.flea_market_prices import FleaMarketPrices
 from app.services.item_thumbnails import ItemThumbnails
 from app.ui.flea_market_page import FleaMarketPage
+from app.ui.maps_page import MapsPage
 from app.ui.items_page import ItemsPage
 from app.ui.my_pmc_page import MyPMCPage
 from app.ui.settings_page import SettingsPage
@@ -219,6 +220,7 @@ class TarkovWikiLite(QMainWindow):
             ("quests", "☷  Quests"),
             ("items", "▣  Items"),
             ("flea", "$  Flea Market"),
+            ("maps", "Maps"),
             ("settings", "Settings"),
         ]
 
@@ -314,6 +316,11 @@ class TarkovWikiLite(QMainWindow):
         self.flea_page.usage_panel.source_requested.connect(self.open_pmc_requirement)
         self.stack.addWidget(self.pmc_page)
         self.mode.currentIndexChanged.connect(self._refresh_home_pmc)
+        self.maps_page = MapsPage(
+            self.settings, paths.cache / "maps", local_dir=paths.profile / "map_images",
+        )
+        self.page_ids["maps"] = self.stack.addWidget(self.maps_page)
+
         self.settings_page = SettingsPage(
             self.companion_preferences, self.mode, transfer, self._reload_transferred_progress,
             lambda: self._clear_item_cache(item_thumbnails),
