@@ -33,14 +33,14 @@ def handle_top(area, options):
     return area.top() + travel * options["vertical_position"] // 100
 
 
-def overlay_geometry(area, options, state):
+def overlay_geometry(area, options, state, *, minimum_height=TAB_HEIGHT):
     if state == "collapsed":
         width, height = TAB_WIDTH, TAB_HEIGHT
     else:
         width = max(650, options["panel_width"]) if state == "images" else options["panel_width"]
         height = area.height() * options.get("panel_height", OVERLAY_HEIGHT) // 100
     width = min(width, area.width())
-    height = min(max(TAB_HEIGHT, height), area.height())
+    height = min(max(minimum_height, height), area.height())
     left = area.left() if options["position"] == "left" else area.left() + area.width() - width
     # Center the panel on the fixed handle when it fits. Near a work-area
     # edge, clamp the panel and let the handle sit off-center inside it.
@@ -223,7 +223,7 @@ class CompanionOverlay(QWidget):
         if self.categories is not None:
             self.quests_button = QPushButton("← Quests")
             self.quests_button.setAccessibleName("Return to Quests")
-            self.quests_button.clicked.connect(lambda: self.categories.setCurrentIndex(0))
+            self.quests_button.clicked.connect(self.show_objectives)
             self.quests_button.hide()
             header.addWidget(self.quests_button)
         header.addWidget(self.back)
@@ -237,6 +237,7 @@ class CompanionOverlay(QWidget):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.pages.addWidget(self.scroll)
         if self.items_page is not None:
+            self.items_page.quests_requested.connect(self.show_objectives)
             self.pages.addWidget(self.items_page)
         if self.maps_page is not None:
             self.pages.addWidget(self.maps_page)
@@ -291,7 +292,18 @@ class CompanionOverlay(QWidget):
                                   else QHBoxLayout.Direction.RightToLeft)
             self.tab.set_direction(left == (self.state == "collapsed"))
             area = screen.availableGeometry()
-            bounds = overlay_geometry(area, self.options, self.state)
+            minimum_height = TAB_HEIGHT
+            if self.state == "expanded" and self.items_page is not None and self.pages.currentWidget() is self.items_page:
+                # At low panel heights the stack may shrink, but its fixed Items
+                # header and a usable slice of the scroll area must still fit.
+                page_layout = self.items_page.layout()
+                minimum_height = max(
+                    minimum_height,
+                    self.panel.minimumSizeHint().height()
+                    + self.items_page.header.sizeHint().height() + 2 * page_layout.spacing()
+                    + self.items_page.search.sizeHint().height() + 20,
+                )
+            bounds = overlay_geometry(area, self.options, self.state, minimum_height=minimum_height)
             cursor = QCursor.pos()
             if self.isVisible() and self.geometry().contains(cursor) and not bounds.contains(cursor):
                 # A layout change such as returning from Images can uncover a stationary cursor.
@@ -599,7 +611,7 @@ class CompanionOverlay(QWidget):
     def _panel_page_changed(self):
         page = self.pages.currentWidget()
         self.categories.setVisible(page in (self.scroll, self.items_page, self.maps_page))
-        self.quests_button.setVisible(page in (self.items_page, self.maps_page))
+        self.quests_button.setVisible(self.maps_page is not None and page is self.maps_page)
         if page is not self.items_page:
             self._release_search_focus()
 
@@ -610,12 +622,22 @@ class CompanionOverlay(QWidget):
         if self.items_page is None or handle is None or handle.flags() & no_focus:
             return
         self.items_page.search.clearFocus()
-        handle.setFlag(no_focus, True)
+        self._set_search_focus_flag(handle, accepts_focus=False)
         if return_focus and self.isVisible() and self.isActiveWindow():
             # Setting the native flag prevents future activation but does not
             # deactivate an already focused window on Windows.
             self.hide()
             self.show()
+
+    def _set_search_focus_flag(self, handle, *, accepts_focus):
+        no_focus = Qt.WindowType.WindowDoesNotAcceptFocus
+        if bool(handle.flags() & no_focus) == (not accepts_focus):
+            return
+        handle.setFlag(no_focus, not accepts_focus)
+        # Windows can discard the composition of a layered window when Qt
+        # changes its activation style. Repaint the whole overlay, including
+        # the siblings of the search field whose focus repaint cannot restore them.
+        self.update()
 
     def show_images(self, name, images):
         self.hover_open = False
@@ -722,7 +744,7 @@ class CompanionOverlay(QWidget):
                 self.hover_open = False
                 handle = self.windowHandle()
                 if handle is not None:
-                    handle.setFlag(Qt.WindowType.WindowDoesNotAcceptFocus, False)
+                    self._set_search_focus_flag(handle, accepts_focus=True)
                     handle.requestActivate()
                 search.setFocus(Qt.FocusReason.MouseFocusReason)
                 self.search_cursor_timer.start()

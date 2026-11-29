@@ -291,6 +291,7 @@ class CompanionWindow(QWidget):
                 leave_search.setContext(Qt.ShortcutContext.WidgetShortcut)
                 leave_search.activated.connect(search.clearFocus)
                 self.categories.addTab("Items")
+                self.items_page.quests_requested.connect(lambda: self.categories.setCurrentIndex(0))
                 pages.addWidget(self.items_page)
             if self.maps_page is not None:
                 index = self.categories.addTab("Maps")
@@ -301,6 +302,9 @@ class CompanionWindow(QWidget):
                 )
             self.categories.currentChanged.connect(pages.setCurrentIndex)
             self.categories.currentChanged.connect(lambda index: refresh_button.setVisible(index == 0))
+            self.categories.currentChanged.connect(
+                lambda index: self.mode_label.setVisible(pages.widget(index) is not self.items_page)
+            )
             navigation = QHBoxLayout()
             navigation.addWidget(self.categories)
             navigation.addStretch()
@@ -308,7 +312,11 @@ class CompanionWindow(QWidget):
             self.quests_button.setAccessibleName("Return to Quests")
             self.quests_button.clicked.connect(lambda: self.categories.setCurrentIndex(0))
             self.quests_button.hide()
-            self.categories.currentChanged.connect(lambda index: self.quests_button.setVisible(index > 0))
+            self.categories.currentChanged.connect(
+                lambda index: self.quests_button.setVisible(
+                    self.maps_page is not None and pages.widget(index) is self.maps_page
+                )
+            )
             navigation.addWidget(self.quests_button)
             root.addLayout(navigation)
             root.addWidget(pages, 1)

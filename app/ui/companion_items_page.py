@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QPushButton, QScrollArea, QSizePolicy,
     QStyle, QVBoxLayout, QWidget,
@@ -21,6 +21,8 @@ def _label(text=""):
 
 
 class CompanionItemsPage(QWidget):
+    quests_requested = Signal()
+
     def __init__(self, catalog, mode="regular"):
         super().__init__()
         self.catalog = catalog
@@ -30,6 +32,33 @@ class CompanionItemsPage(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(4)
+
+        self.header = QWidget()
+        header = QHBoxLayout(self.header)
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(4)
+        self.quests_button = QPushButton("← Quests")
+        self.quests_button.setAccessibleName("Return to Quests")
+        self.quests_button.setProperty("role", "companionAction")
+        self.quests_button.clicked.connect(self.quests_requested)
+        header.addWidget(self.quests_button)
+        self.mode_label = _label()
+        self.mode_label.setWordWrap(False)
+        self.mode_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.mode_label.setProperty("role", "companionMuted")
+        header.addWidget(self.mode_label, 1)
+        self.refresh_button = QPushButton("Refresh")
+        self.refresh_button.clicked.connect(self._refresh)
+        header.addWidget(self.refresh_button)
+        root.addWidget(self.header)
+
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search item or short name")
+        self.search.setAccessibleName("Search Companion Items")
+        self.search.setClearButtonEnabled(True)
+        self.search.setMinimumWidth(0)
+        root.addWidget(self.search)
+
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
@@ -46,17 +75,6 @@ class CompanionItemsPage(QWidget):
         self.status = _label()
         self.status.setProperty("role", "companionMuted")
         self.content_layout.addWidget(self.status)
-        tools = QHBoxLayout()
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Search item or short name")
-        self.search.setAccessibleName("Search Companion Items")
-        self.search.setClearButtonEnabled(True)
-        self.search.setMinimumWidth(0)
-        tools.addWidget(self.search, 1)
-        self.refresh_button = QPushButton("Refresh")
-        self.refresh_button.clicked.connect(self._refresh)
-        tools.addWidget(self.refresh_button)
-        self.content_layout.addLayout(tools)
         self.results = QWidget()
         self.content_layout.addWidget(self.results)
         self.content_layout.addStretch()
@@ -127,9 +145,9 @@ class CompanionItemsPage(QWidget):
             status = "Gross prices per unit"
         else:
             status = ""
-        mode = mode_name(self.mode)
-        self.status.setText(f'{mode} · {status}' if status else mode)
-        self.status.show()
+        self.mode_label.setText(mode_name(self.mode))
+        self.status.setText(status)
+        self.status.setVisible(bool(status))
         self.status.setToolTip(error or "Flea and trader values are gross prices per unit.")
         self.refresh_button.setEnabled(not loading)
         bar = self.scroll.verticalScrollBar()

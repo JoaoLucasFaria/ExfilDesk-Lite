@@ -17,6 +17,7 @@ from shiboken6 import isValid
 from app.services.companion_items import CompanionItems, RESULT_LIMIT
 from app.services.companion_preferences import PREFIX
 from app.ui.main_window import TarkovWikiLite
+from tools.test_seasonal_pvp import FIRST, metadata
 
 
 TETRIZ = "1" * 24
@@ -339,12 +340,12 @@ class CompanionItemsUiTests(TestCase):
                     companion.categories.setCurrentIndex(1)
                     self._search(page, query)
                     self.app.processEvents()
-                    self.assertTrue(companion.quests_button.isVisible())
-                    header = QRect(companion.quests_button.mapTo(companion, QPoint(0, 0)),
-                                   companion.quests_button.size())
+                    self.assertTrue(page.quests_button.isVisible())
+                    header = QRect(page.quests_button.mapTo(companion, QPoint(0, 0)),
+                                   page.quests_button.size())
                     refresh = QRect(page.refresh_button.mapTo(companion, QPoint(0, 0)), page.refresh_button.size())
                     self.assertFalse(header.intersects(refresh))
-                    companion.quests_button.click()
+                    QTest.mouseClick(page.quests_button, Qt.MouseButton.LeftButton)
                     self.assertEqual(companion.categories.currentIndex(), 0)
                     self.assertTrue(companion.isVisible())
                     self.assertTrue(companion.scroll.isVisible())
@@ -352,6 +353,122 @@ class CompanionItemsUiTests(TestCase):
                     if display == "overlay":
                         self.assertEqual(overlay.state, "expanded")
                         self.assertFalse(overlay.search_cursor_timer.isActive())
+
+    def test_items_return_follows_global_mode_and_overlay_reopen(self):
+        window = self.window
+        window.season_lookup.click()
+        self.api.call_args.args[1](metadata(), None)
+        for display in ("overlay", "second_screen"):
+            window.settings.setValue(PREFIX + "display_mode", display)
+            window.open_companion_mode()
+            companion = window.overlay_window if display == "overlay" else window.companion_window
+            if display == "overlay":
+                companion.toggle()
+            companion.categories.setCurrentIndex(1)
+            page = companion.items_page
+            for mode, label in (("regular", "PvP"), ("pve", "PvE"), (FIRST, "Seasonal PvP")):
+                with self.subTest(display=display, mode=mode):
+                    window.mode.setCurrentIndex(window.mode.findData(mode))
+                    self._search(page, "Tetriz")
+                    self.catalog.set_pinned(mode, TETRIZ, label, True)
+                    self.app.processEvents()
+                    self.assertEqual(page.mode_label.text(), label)
+                    self.assertEqual(page.quests_button.visibleRegion().boundingRect(), page.quests_button.rect())
+                    QTest.mouseClick(page.quests_button, Qt.MouseButton.LeftButton)
+                    self.assertTrue(companion.scroll.isVisible())
+                    self.assertEqual(window.mode.currentData(), mode)
+                    self.assertEqual(self.catalog.pins(mode), {TETRIZ: label})
+                    companion.categories.setCurrentIndex(1)
+            if display == "overlay":
+                companion.collapse(return_focus=False)
+                companion.toggle()
+                companion.categories.setCurrentIndex(1)
+                self.app.processEvents()
+                self.assertEqual(page.quests_button.visibleRegion().boundingRect(), page.quests_button.rect())
+                QTest.mouseClick(page.quests_button, Qt.MouseButton.LeftButton)
+                self.assertEqual(companion.state, "expanded")
+                self.assertTrue(companion.scroll.isVisible())
+
+    def test_search_focus_keeps_visible_controls_and_results_in_all_modes(self):
+        window = self.window
+        window.season_lookup.click()
+        self.api.call_args.args[1](metadata(), None)
+        morphine = "3" * 24
+        modes = ("regular", "pve", FIRST)
+        for mode in modes:
+            self.prices._accept(mode, {"downloaded": int(time.time()), "items": {
+                morphine: {"id": morphine, "name": "Morphine injector", "price": 12000},
+                TETRIZ: {"id": TETRIZ, "name": "Tetriz portable game", "price": 85000},
+            }}, "", True)
+            self.catalog.set_pinned(mode, TETRIZ, "Tetriz portable game", True)
+
+        window.settings.setValue(PREFIX + "overlay/panel_width", 320)
+        window.settings.setValue(PREFIX + "overlay/panel_height", 30)
+        for display in ("overlay", "second_screen"):
+            window.settings.setValue(PREFIX + "display_mode", display)
+            window.open_companion_mode()
+            overlay = display == "overlay"
+            companion = window.overlay_window if overlay else window.companion_window
+            if overlay:
+                companion.toggle()
+            else:
+                companion.resize(320, 350)
+            page = companion.items_page
+            for mode in modes:
+                with self.subTest(display=display, mode=mode):
+                    window.mode.setCurrentIndex(window.mode.findData(mode))
+                    companion.categories.setCurrentIndex(1)
+                    self._search(page, "")
+                    self.app.processEvents()
+                    geometry = companion.geometry()
+                    controls = (companion.categories, page.quests_button, page.mode_label,
+                                page.refresh_button, page.search, page.scroll)
+
+                    def assert_visible():
+                        self.assertEqual(companion.geometry(), geometry)
+                        for control in controls:
+                            rect = QRect(control.mapTo(companion, QPoint()), control.size())
+                            self.assertTrue(companion.rect().contains(rect), control.objectName())
+                            self.assertEqual(control.visibleRegion().boundingRect(), control.rect())
+                        if overlay:
+                            self.assertEqual(companion.state, "expanded")
+
+                    search_point = page.search.mapToGlobal(page.search.rect().center())
+                    with patch.object(QCursor, "pos", return_value=search_point) as cursor, patch.object(
+                        companion, "update", wraps=companion.update,
+                    ) as repaint:
+                        assert_visible()
+                        QTest.mouseClick(page.search, Qt.MouseButton.LeftButton)
+                        self.app.processEvents()
+                        self.assertTrue(page.search.hasFocus())
+                        if overlay:
+                            repaint.assert_any_call()
+                            self.assertFalse(companion.collapse_timer.isActive())
+                        assert_visible()
+                        QTest.keyClicks(page.search, "morphine")
+                        QTest.qWait(150)
+                        self.assertEqual([item["id"] for _, item, *_ in page._cards], [morphine, TETRIZ])
+                        self.assertIn("Pinned Items", self._text(page))
+                        assert_visible()
+                        pin = page._cards[0][0].findChild(QPushButton)
+                        self.assertEqual(pin.visibleRegion().boundingRect(), pin.rect())
+                        cursor.return_value = pin.mapToGlobal(pin.rect().center())
+                        QTest.mouseClick(pin, Qt.MouseButton.LeftButton)
+                        self.assertIn(morphine, self.catalog.pins(mode))
+                        assert_visible()
+                        search_point = page.search.mapToGlobal(page.search.rect().center())
+                        cursor.return_value = search_point
+                        QTest.mouseClick(page.search, Qt.MouseButton.LeftButton)
+                        QTest.keyClick(page.search, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+                        self.assertEqual(page.search.selectedText(), "morphine")
+                        QTest.keyClick(page.search, Qt.Key.Key_Backspace)
+                        self.assertEqual(page.search.text(), "")
+                        assert_visible()
+                        cursor.return_value = page.quests_button.mapToGlobal(page.quests_button.rect().center())
+                        QTest.mouseClick(page.quests_button, Qt.MouseButton.LeftButton)
+                        self.assertTrue(companion.scroll.isVisible())
+                        self.assertEqual(window.mode.currentData(), mode)
+                        self.catalog.set_pinned(mode, morphine, "", False)
 
     def test_navigation_stays_inside_companion_when_results_and_pins_overflow(self):
         snapshot = self.prices.snapshot("regular")
@@ -367,11 +484,12 @@ class CompanionItemsUiTests(TestCase):
         overlay.show_items()
 
         def assert_header(companion):
-            button = companion.quests_button
-            self.assertIs(button.parentWidget(), companion.categories.parentWidget())
-            self.assertFalse(companion.items_page.isAncestorOf(button))
+            page = companion.items_page
+            button = page.quests_button
+            self.assertIs(button.parentWidget(), page.header)
+            self.assertFalse(page.scroll.isAncestorOf(button))
             self.assertGreaterEqual(button.height(), button.minimumSizeHint().height())
-            controls = [companion.categories, button]
+            controls = [companion.categories, button, page.refresh_button, page.search]
             if hasattr(companion, "exit_button"):
                 controls.extend((companion.gear, companion.exit_button))
             for control in controls:
