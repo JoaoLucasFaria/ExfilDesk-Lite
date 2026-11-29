@@ -1,4 +1,4 @@
-﻿"""Season-qualified profile isolation and the Seasonal selector."""
+"""Season-qualified profile isolation and the Seasonal selector."""
 
 import hashlib
 import json
@@ -9,7 +9,7 @@ from time import time
 from unittest import TestCase
 from unittest.mock import patch
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton
 
 from app.models.game_modes import SEASON_URL, api_mode, parse_season
 from app.models.pmc_item_inventory import ItemInventory
@@ -54,15 +54,17 @@ class SeasonalTests(TestCase):
         window.identify_season()
         self.assertEqual(self.api.call_args.args[0], SEASON_URL)
         self.api.call_args.args[1](None, "offline")
-        self.assertIn("season not identified", window.status.text())
+        self.assertIn("Could not check season", window.season_message.text())
         self.assertEqual(window.mode.currentData(), "regular")
         self.assertEqual(window.mode.findData(FIRST), -1)
 
         window.identify_season()
         self.api.call_args.args[1](metadata(), None)
+        self.assertEqual(window.mode.currentData(), "regular")
+        window.mode.setCurrentIndex(window.mode.findData(FIRST))
         self.assertEqual(window.mode.currentData(), FIRST)
-        self.assertEqual(window.pmc_page.mode_combo.currentData(), FIRST)
-        self.assertEqual(window.items_page.mode_combo.currentData(), FIRST)
+        self.assertEqual(window.pmc_page.active_mode_label.text(), "Seasonal PvP")
+        self.assertEqual(window.items_page.mode, FIRST)
         self.assertEqual(window.flea_page.mode, FIRST)
         self.assertEqual(window.tasks[0]["name"], "Quest " + FIRST)
         self.assertEqual(window.progress.get_quest_statuses(FIRST), {})
@@ -105,12 +107,184 @@ class SeasonalTests(TestCase):
         self.assertEqual(reopened.mode.findData(FIRST), -1)
         reopened.identify_season()
         self.assertEqual(self.api.call_args.args[0], SEASON_URL)
-        self.api.call_args.args[1](metadata(SECOND), None)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel):
+            self.api.call_args.args[1](metadata(SECOND), None)
+        self.assertEqual(reopened.mode.findData(SECOND), -1)
+        self.assertIn("pending", reopened.season_message.text())
+        reopened.season_lookup.click()
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            self.api.call_args.args[1](metadata(SECOND), None)
+        self.assertEqual(reopened.mode.currentData(), "regular")
+        reopened.mode.setCurrentIndex(reopened.mode.findData(SECOND))
         self.assertEqual(reopened.mode.currentData(), SECOND)
         self.assertEqual(reopened.progress.get_pinned_quests(SECOND), [])
         self.assertEqual(reopened.progress.get_item_inventory(SECOND), {})
         self.assertEqual(reopened.progress.get_pinned_quests(FIRST), ["old-season"])
         self.assertEqual(reopened.progress.get_item_inventory(FIRST), {ITEM: ItemInventory(3, 1)})
+
+    def test_sidebar_mode_persists_and_reloads_each_pmc_view_and_companion(self):
+        window = self.open_window()
+        self.addCleanup(lambda: getattr(window, "companion_window", window).close())
+        window.resize(window.minimumSize())
+        window.show()
+        self.app.processEvents()
+        self.assertTrue(window.mode.isVisible())
+        self.assertTrue(window.season_lookup.isVisible())
+        sidebar = window.mode.parentWidget().parentWidget()
+        self.assertEqual(sidebar.layout().indexOf(window.nav_buttons["settings"]),
+                         sidebar.layout().indexOf(window.mode.parentWidget()) + 1)
+        window.season_lookup.click()
+        self.api.call_args.args[1](metadata(), None)
+        fixture = {"regular": "Regular fixture", "pve": "PvE fixture", FIRST: "Seasonal fixture"}
+        for index, (mode, name) in enumerate(fixture.items(), 1):
+            quest = "quest-" + str(index)
+            item = str(index) * 24
+            window.cache.save_tasks(mode, [{"id": quest, "name": name}])
+            window.progress.set_pinned(mode, quest, True)
+            window.companion_items.set_pinned(mode, item, name, True)
+        window.load_tasks()
+        window.open_companion_mode()
+        companion = window.companion_window
+        frame = companion.geometry()
+        for index, (mode, name) in enumerate(fixture.items(), 1):
+            window.mode.setCurrentIndex(window.mode.findData(mode))
+            self.assertEqual(window.tasks[0]["name"], name)
+            self.assertEqual(window.items_page.mode, mode)
+            self.assertEqual(window.flea_page.mode, mode)
+            self.assertEqual(companion.mode, mode)
+            self.assertEqual(companion.items_page.mode, mode)
+            self.assertEqual(companion.geometry(), frame)
+            self.assertEqual(window.companion_items.pins(mode), {str(index) * 24: name})
+            pmc = window.pmc_page
+            pmc.sections.setCurrentWidget(pmc.hideout)
+            self.assertEqual(pmc.hideout.mode, mode)
+            pmc.sections.setCurrentWidget(pmc.needed_items)
+            self.assertEqual(pmc.needed_items.mode, mode)
+            pmc.sections.setCurrentWidget(pmc.main_goals_tab)
+            self.assertEqual(pmc.main_goals.mode, mode)
+            self.assertIn(name, [label.text() for label in companion.scroll.widget().findChildren(QLabel)])
+            self.assertEqual(pmc.profile_identity(), ("", "USEC", 1))
+            pmc.name_edit.setText(name)
+            pmc.level_spin.setValue(index + 10)
+        window.mode.setCurrentIndex(window.mode.findData("pve"))
+        companion.close()
+        window.close()
+
+        reopened = self.open_window()
+        self.assertEqual(reopened.mode.currentData(), "pve")
+        self.assertEqual(reopened.pmc_page.profile_identity(), ("PvE fixture", "USEC", 12))
+        self.assertEqual(reopened.mode.findData(FIRST), 2)
+
+    def test_expiry_falls_back_to_last_standard_mode_without_erasing_progress(self):
+        window = self.open_window()
+        window.mode.setCurrentIndex(window.mode.findData("pve"))
+        window.season_lookup.click()
+        payload = metadata()
+        self.api.call_args.args[1](payload, None)
+        window.mode.setCurrentIndex(window.mode.findData(FIRST))
+        window.progress.set_pinned(FIRST, "keep", True)
+        with patch("app.models.game_modes.time", return_value=payload["data"]["end"] / 1000 + 1):
+            window._expire_season_if_needed()
+        self.assertEqual(window.mode.currentData(), "pve")
+        self.assertEqual(window.mode.findData(FIRST), -1)
+        self.assertIn("expired", window.season_message.text())
+        self.assertEqual(window.progress.get_pinned_quests(FIRST), ["keep"])
+
+    def test_rollover_updates_expanded_and_collapsed_overlay_in_place(self):
+        window = self.open_window()
+        window.companion_preferences.save({
+            "display_mode": "overlay", "overlay/panel_width": 360, "overlay/position": "left",
+        })
+        for mode, name in ((FIRST, "First season quest"), (SECOND, "Second season quest")):
+            window.cache.save_tasks(mode, [{"id": "overlay-fixture", "name": name}])
+            window.progress.set_pinned(mode, "overlay-fixture", True)
+        window.season_lookup.click()
+        self.api.call_args.args[1](metadata(), None)
+        window.mode.setCurrentIndex(window.mode.findData(FIRST))
+        window.open_companion_mode()
+        overlay = window.overlay_window
+        self.assertEqual(overlay.state, "collapsed")
+        window.mode.setCurrentIndex(window.mode.findData("pve"))
+        self.assertEqual(overlay.state, "collapsed")
+        self.assertEqual(overlay.items_page.mode, "pve")
+        window.mode.setCurrentIndex(window.mode.findData(FIRST))
+        overlay.toggle()
+        self.assertEqual(overlay.state, "expanded")
+        self.assertIn("First season quest", [b.text()[2:] for b in overlay.scroll.widget().findChildren(QPushButton)])
+        placement = overlay.options.copy()
+        window.season_lookup.click()
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel):
+            self.api.call_args.args[1](metadata(SECOND), None)
+        self.assertEqual(overlay.mode, FIRST)
+        self.assertEqual(window.mode.currentData(), FIRST)
+        window.season_lookup.click()
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            self.api.call_args.args[1](metadata(SECOND), None)
+        self.app.processEvents()
+        self.assertEqual(window.mode.currentData(), SECOND)
+        self.assertEqual(overlay.mode, SECOND)
+        self.assertEqual(overlay.items_page.mode, SECOND)
+        self.assertEqual(overlay.state, "expanded")
+        self.assertEqual(overlay.options, placement)
+        self.assertEqual(window.mode.findData(FIRST), -1)
+        names = [b.text()[2:] for b in overlay.scroll.widget().findChildren(QPushButton)]
+        self.assertIn("Second season quest", names)
+        self.assertNotIn("First season quest", names)
+        self.assertEqual(window.progress.get_pinned_quests(FIRST), ["overlay-fixture"])
+
+    def test_seasonal_reset_requires_current_identity_confirmation_and_backup(self):
+        window = self.open_window()
+        settings = window.settings_page
+        transfer = settings.transfer
+        progress = window.progress
+        modes = ("regular", "pve", FIRST, SECOND)
+        for mode in modes:
+            progress.set_pinned(mode, "fixture", True)
+            progress.set_main_goal_tracked(mode, "bigger_pockets", True)
+            progress.set_main_goal_observation(mode, "expanded_pockets", True)
+        profile = PMCProfileSettings(progress, window.settings)
+        profile.setValue(f"pmc/{FIRST}/name", "Seasonal character")
+        profile.setValue(f"pmc/{FIRST}/faction", "BEAR")
+        profile.setValue(f"pmc/{FIRST}/level", 42)
+        profile.sync()
+        existing = transfer.create_backup()
+        original = existing.read_bytes()
+        settings.reset_mode.setCurrentIndex(settings.reset_mode.findData("pvp-season"))
+        self.assertFalse(settings.reset_button.isEnabled())
+        self.assertIn("Identify the current season", settings.reset_message.text())
+        with self.assertRaisesRegex(ValueError, "Identify"):
+            transfer.reset_mode(FIRST)
+
+        window.season_lookup.click()
+        self.api.call_args.args[1](metadata(), None)
+        self.assertTrue(settings.reset_button.isEnabled())
+        self.assertIn("aaaaaaaa", settings.reset_message.text())
+        with self.assertRaisesRegex(ValueError, "Identify"):
+            transfer.reset_mode(SECOND)
+        fixtures = set(existing.parent.glob("*.json"))
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel):
+            settings.reset_button.click()
+        self.assertEqual(set(existing.parent.glob("*.json")), fixtures)
+        self.assertEqual(progress.get_pinned_quests(FIRST), ["fixture"])
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes) as confirm:
+            settings.reset_button.click()
+        self.assertIn("aaaaaaaa", confirm.call_args.args[2])
+        self.assertIn("Seasonal character", confirm.call_args.args[2])
+        self.assertEqual(progress.get_pinned_quests(FIRST), [])
+        self.assertEqual(progress.get_main_goals_selection(FIRST).tracked, {"bigger_pockets"})
+        self.assertIsNone(progress.get_main_goals_selection(FIRST).observations.expanded_pockets)
+        for mode in ("regular", "pve", SECOND):
+            self.assertEqual(progress.get_pinned_quests(mode), ["fixture"])
+        profile.reload()
+        self.assertEqual(profile.value(f"pmc/{FIRST}/name"), "Seasonal character")
+        self.assertEqual(profile.value(f"pmc/{FIRST}/faction"), "BEAR")
+        self.assertFalse(profile.contains(f"pmc/{FIRST}/level"))
+        self.assertEqual(existing.read_bytes(), original)
+        safety, = set(existing.parent.glob("*.json")) - fixtures
+        package = transfer.read(safety)
+        self.assertIn(FIRST, package["seasonal_profiles"])
+        self.assertIn(SECOND, package["seasonal_profiles"])
+        self.assertTrue(any(row[:2] == [FIRST, "fixture"] for row in package["tables"]["quest_progress"]))
 
     def test_v1_v2_import_preserves_seasons_and_v3_replaces_only_listed_seasons(self):
         window = self.open_window()

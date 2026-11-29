@@ -10,8 +10,10 @@ from PySide6.QtWidgets import (
     QKeySequenceEdit, QLabel, QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from app.models.game_modes import stored_season
 from app.models.pmc_main_goals import main_goals_catalog_available, main_goals_catalog_bytes
 from app.services.companion_preferences import RANGES, WINDOW_FIELDS
+from app.services.pmc_profile_settings import PMCProfileSettings
 
 
 PLACEMENT_FIELDS = {
@@ -374,19 +376,18 @@ class SettingsPage(QWidget):
         layout = QVBoxLayout(group)
         self.active_profile = self._note("")
         layout.addWidget(self.active_profile)
-        layout.addWidget(self._note("Select a mode to start a new season. The other mode is preserved."))
+        layout.addWidget(self._note("Select the PMC profile whose recorded progress you want to clear."))
         controls = QHBoxLayout()
         self.reset_mode = QComboBox()
         self.reset_mode.setAccessibleName("Mode to reset")
         self.reset_mode.addItem("Select a mode", None)
         self.reset_mode.addItem("PvP", "regular")
         self.reset_mode.addItem("PvE", "pve")
+        self.reset_mode.addItem("Seasonal PvP", "pvp-season")
         self.reset_button = QPushButton("Reset PMC")
         self.reset_button.setProperty("role", "destructive")
         self.reset_button.setEnabled(False)
-        self.reset_mode.currentIndexChanged.connect(
-            lambda: self.reset_button.setEnabled(self.reset_mode.currentData() is not None)
-        )
+        self.reset_mode.currentIndexChanged.connect(self.refresh_reset_target)
         self.reset_button.clicked.connect(self._reset_pmc)
         controls.addWidget(self.reset_mode, 1)
         controls.addWidget(self.reset_button)
@@ -397,17 +398,44 @@ class SettingsPage(QWidget):
         layout.addWidget(self.reset_message)
         sections.addWidget(group)
 
+    def refresh_reset_target(self, *_):
+        mode = self.reset_mode.currentData()
+        if mode == "pvp-season":
+            season = stored_season(self.transfer.settings)
+            self.reset_button.setEnabled(bool(season and season.active))
+            self.reset_message.setText(
+                f"Reset target: Seasonal PvP ({season.short_label})." if season and season.active
+                else "Identify the current season in the sidebar to reset its Seasonal PvP profile."
+            )
+        else:
+            self.reset_button.setEnabled(mode in ("regular", "pve"))
+            self.reset_message.clear()
+
     def _reset_pmc(self):
         mode = self.reset_mode.currentData()
         if mode is None:
             return
         label = self.reset_mode.currentText()
+        if mode == "pvp-season":
+            season = stored_season(self.transfer.settings)
+            if season is None or not season.active:
+                self.refresh_reset_target()
+                return
+            mode = season.profile_key
+            label = f"{label} ({season.short_label})"
+        try:
+            profile = PMCProfileSettings(self.transfer.progress, self.transfer.settings)
+            name = profile.value(f"pmc/{mode}/name", "")
+        except sqlite3.Error as error:
+            self.reset_message.setText(f"Could not read the {label} profile. {error}")
+            return
+        character = f"{label} character ({name})" if name else f"{label} character"
         answer = QMessageBox.question(
-            self, f"Reset {label} PMC",
-            f"Start a new season in {label}? This clears its quest status, pins and deliveries, "
-            "level, traders, Hideout, inventory, Tour, seasonal overrides and recorded Main Goals outcomes. "
-            "PMC name and faction, tracked goals and the desired ending will be kept. "
-            "A verified backup of both modes will be saved first.",
+            self, "Reset PMC progress",
+            f"Reset the {character}? This clears its quest progress, quest pins and deliveries, "
+            "PMC level, trader levels, Hideout, recorded inventory, quest overrides, Story Quests and "
+            "recorded Main Goals outcomes. Your PMC name, faction, tracked goals and desired ending "
+            "are kept. A verified backup of recorded progress will be saved first.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )

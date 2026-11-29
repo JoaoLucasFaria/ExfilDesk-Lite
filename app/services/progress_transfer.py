@@ -13,7 +13,7 @@ from uuid import uuid4
 from PySide6.QtCore import QIODevice, QSaveFile
 
 from app.branding import APP_NAME
-from app.models.game_modes import LEGACY_MODES, is_seasonal, valid_profile_mode
+from app.models.game_modes import LEGACY_MODES, is_seasonal, stored_season, valid_profile_mode
 from app.models.pmc_item_inventory import MAX_ITEM_COUNT
 from app.models.pmc_main_goals import ENDING_IDS, MAIN_GOAL_IDS
 from app.models.pmc_story_gates import BOREAS_C1_HANDOFF
@@ -370,9 +370,13 @@ class ProgressTransfer:
         return backup
 
     def reset_mode(self, mode):
-        """Return one mode to a new season, keeping identity and goal choices."""
-        if mode not in ProgressManager.VALID_MODES:
-            raise TransferError("Select PvP or PvE before resetting progress.")
+        """Clear one character's progress after writing a verified backup."""
+        if not valid_profile_mode(mode):
+            raise TransferError("Select a valid PMC profile before resetting progress.")
+        if is_seasonal(mode):
+            season = stored_season(self.settings)
+            if season is None or not season.active or season.profile_key != mode:
+                raise TransferError("Identify the current season before resetting its Seasonal PvP profile.")
         with self._backed_up_transaction() as (connection, before, backup):
             connection.execute("DELETE FROM hideout_legacy_mode WHERE mode = ?", (mode,))
             for table in TABLES:

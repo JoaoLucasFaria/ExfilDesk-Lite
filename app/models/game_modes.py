@@ -1,5 +1,6 @@
 """Game API modes and season-qualified local profile keys."""
 
+import json
 import re
 from dataclasses import dataclass
 from time import time
@@ -49,6 +50,10 @@ class Season:
         return _SEASON_PREFIX + self.id
 
     @property
+    def short_label(self):
+        return f"Season {self.id[:8]}"
+
+    @property
     def active(self):
         return self.start <= time() * 1000 < self.end
 
@@ -62,6 +67,13 @@ def parse_season(payload):
             or type(start) is not int or type(end) is not int or not 0 < start < end <= 2**53):
         return None
     return Season(identifier, start, end)
+
+def stored_season(settings):
+    try:
+        return parse_season(json.loads(settings.value("seasonal/identity", "{}", str)))
+    except (TypeError, ValueError):
+        return None
+
 
 def require_active_season(payload, mode):
     season = parse_season(payload)

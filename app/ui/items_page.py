@@ -16,7 +16,6 @@ from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtNetwork import QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -34,7 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.models.game_modes import is_seasonal
+from app.models.game_modes import is_seasonal, valid_profile_mode
 from app.ui import desktop_theme as theme
 from app.ui.quests_presentation import QuestBrowserSplitter
 from app.ui.key_details_html import key_details_html
@@ -142,15 +141,7 @@ class ItemsPage(QWidget):
         self.search_input.setPlaceholderText("Search by item name or short name...")
         toolbar.addWidget(self.search_input, 1)
 
-        self.mode_combo = QComboBox()
-        self.mode_combo.addItem("PvP requirements", "regular")
-        self.mode_combo.addItem("PvE requirements", "pve")
-        if is_seasonal(initial_mode):
-            self.mode_combo.addItem("Seasonal PvP requirements", initial_mode)
-        chosen_mode = self.mode_combo.findData(initial_mode)
-        if chosen_mode >= 0:
-            self.mode_combo.setCurrentIndex(chosen_mode)
-        toolbar.addWidget(self.mode_combo)
+        self.mode = initial_mode if valid_profile_mode(initial_mode) else "regular"
 
         self.refresh_button = QPushButton("Refresh")
         toolbar.addWidget(self.refresh_button)
@@ -163,7 +154,6 @@ class ItemsPage(QWidget):
         self.search_timer.timeout.connect(self._start_search)
         self.search_input.textChanged.connect(self._schedule_search)
         self.refresh_button.clicked.connect(self._start_search)
-        self.mode_combo.currentIndexChanged.connect(self._render_details)
 
         splitter = QuestBrowserSplitter(Qt.Orientation.Horizontal)
         splitter.setChildrenCollapsible(False)
@@ -269,13 +259,10 @@ class ItemsPage(QWidget):
         return True
 
     def set_mode(self, mode: str) -> None:
-        """Optionally synchronize with an external PvP/PvE mode."""
-        index = self.mode_combo.findData(mode)
-        if index < 0 and is_seasonal(mode):
-            self.mode_combo.addItem("Seasonal PvP requirements", mode)
-            index = self.mode_combo.findData(mode)
-        if index >= 0:
-            self.mode_combo.setCurrentIndex(index)
+        """Show item requirements and prices for the active game profile."""
+        if valid_profile_mode(mode) and mode != self.mode:
+            self.mode = mode
+            self._render_details()
 
     def _schedule_search(self, _text: str) -> None:
         if self._started:
@@ -475,7 +462,7 @@ class ItemsPage(QWidget):
         parts.extend(self._where_to_find_html(item))
 
         # Trader data is requested only after an item is selected.
-        mode = str(self.mode_combo.currentData() or "regular")
+        mode = self.mode
         self.trader_prices.ensure(mode)
         parts.extend(self._trader_prices_html(item, mode))
         self.purchase_offers.ensure(
@@ -738,7 +725,7 @@ class ItemsPage(QWidget):
         return label
 
     def _single_recipe_html(self, recipe: dict, kind: str) -> str:
-        mode = self.mode_combo.currentData() or "regular"
+        mode = self.mode
         source = esc(resolve_recipe_source_name(
             mode, recipe, self.recipes, self.hideout_requirements
         ))
@@ -866,7 +853,7 @@ class ItemsPage(QWidget):
         return parts
 
     def _on_trader_prices_updated(self, mode: str) -> None:
-        if mode == self.mode_combo.currentData():
+        if mode == self.mode:
             self._render_details()
 
     @staticmethod
@@ -1059,7 +1046,7 @@ class ItemsPage(QWidget):
         return summaries
 
     def _quest_requirements_html(self, item_id: str) -> list[str]:
-        mode = str(self.mode_combo.currentData() or "regular")
+        mode = self.mode
         summaries = self._summaries_for_mode(mode)
         if summaries is None:
             return [
@@ -1212,12 +1199,12 @@ class ItemsPage(QWidget):
             self._render_details()
             return
         if url.scheme() == "hideout" and url.host() == "refresh":
-            mode = str(self.mode_combo.currentData() or "regular")
+            mode = self.mode
             self.hideout_requirements.ensure(mode, self._render_details, force=True)
             self._render_details()
             return
         if url.scheme() == "purchase" and url.host() == "refresh":
-            mode = str(self.mode_combo.currentData() or "regular")
+            mode = self.mode
             item = self.browser.selected_item
             if isinstance(item, dict):
                 self.purchase_offers.ensure(
@@ -1228,7 +1215,7 @@ class ItemsPage(QWidget):
         if url.scheme() == "recipes":
             action = url.host()
             if action == "refresh":
-                mode = str(self.mode_combo.currentData() or "regular")
+                mode = self.mode
                 self.recipes.ensure(mode, self._on_recipes_updated, force=True)
             elif action == "show-all":
                 self._recipe_show_all = True
@@ -1252,7 +1239,7 @@ class ItemsPage(QWidget):
             self.items_list.setCurrentItem(row)
             return
         if url.scheme() == "price" and url.host() == "refresh":
-            mode = str(self.mode_combo.currentData() or "regular")
+            mode = self.mode
             self.trader_prices.ensure(mode, force=True)
             self._render_details()
             return
@@ -1263,7 +1250,7 @@ class ItemsPage(QWidget):
                 and len(quest_id) == 24
                 and all(c in "0123456789abcdefABCDEF" for c in quest_id)
             ):
-                self.open_quest(quest_id, str(self.mode_combo.currentData()))
+                self.open_quest(quest_id, self.mode)
             return
         if url.scheme() == "https" and url.host():
             QDesktopServices.openUrl(url)

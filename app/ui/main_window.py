@@ -13,7 +13,7 @@ import json
 import sqlite3
 import sys
 from pathlib import Path
-from app.models.game_modes import LEGACY_MODES, SEASON_URL, api_mode, is_seasonal, mode_name, parse_season, valid_profile_mode
+from app.models.game_modes import LEGACY_MODES, SEASON_URL, api_mode, is_seasonal, mode_name, parse_season, stored_season, valid_profile_mode
 from app.branding import APP_NAME, COMPANION_TITLE, OVERLAY_TITLE
 from app.services.traders import get_trader_name
 from urllib.parse import urlparse
@@ -24,7 +24,7 @@ from app.services.pmc_enriched import SOURCE_MIRROR_URL, SOURCE_URL, save_requir
 from app.services.cache_maintenance import clear_downloaded_image_cache
 from app.services.progress_manager import ProgressManager
 from app.services.profile_storage import ProfilePaths, ProfileSession, seed_catalogs, user_data_root
-from app.services.pmc_onboarding import onboarding_state, preferences_are_blank, save_active_mode
+from app.services.pmc_onboarding import onboarding_state, preferences_are_blank
 from app.services.progress_transfer import ProgressTransfer
 from app.services.companion_preferences import CompanionPreferences
 from app.ui.companion_window import CompanionWindow
@@ -52,7 +52,7 @@ from app.ui.onboarding_page import OnboardingPage
 from app.ui.windows_caption import apply_dark_caption
 
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtCore import QSettings, QSignalBlocker, Qt
+from PySide6.QtCore import QSettings, QSignalBlocker, QSize, QTimer, Qt
 from PySide6.QtWidgets import (
     QFrame,
     QLayout,
@@ -74,6 +74,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QTextBrowser,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -168,7 +169,8 @@ class TarkovWikiLite(QMainWindow):
             str(paths.preferences), QSettings.Format.IniFormat, self,
         )
         self.settings.setFallbacksEnabled(False)
-        self._season = self._cached_season()
+        previous_season = stored_season(self.settings)
+        self._season = previous_season if previous_season and previous_season.active else None
         self.guide_catalog = GuideCatalog(
             paths.profile / "guide_catalogs",
             external=self.settings.value("guides/external_folder", "", str),
@@ -206,7 +208,7 @@ class TarkovWikiLite(QMainWindow):
 
         sidebar_layout = QVBoxLayout(sidebar)
         sidebar_layout.setContentsMargins(12, 17, 12, 13)
-        sidebar_layout.setSpacing(5)
+        sidebar_layout.setSpacing(4)
 
         brand = QWidget()
         brand.setObjectName("BrandBlock")
@@ -245,6 +247,7 @@ class TarkovWikiLite(QMainWindow):
         sidebar_layout.addWidget(companion)
         sidebar_layout.addStretch()
         sidebar_layout.addWidget(self._theme_divider())
+        sidebar_layout.addWidget(self._create_game_mode_control())
         sidebar_layout.addWidget(self._nav_button("settings", "Settings"))
 
         root_layout.addWidget(sidebar)
@@ -289,8 +292,7 @@ class TarkovWikiLite(QMainWindow):
             self.items_page.browser.index, self.item_catalog, item_thumbnails, self,
         )
         self.flea_page.item_requested.connect(self.open_item_in_items)
-        self.flea_page.season_requested.connect(self.identify_season)
-        self.mode.currentIndexChanged.connect(self._sync_seasonal_items)
+        self.mode.currentIndexChanged.connect(lambda: self.items_page.set_mode(self.mode.currentData()))
         self.stack.addWidget(self.flea_page)
 
         transfer = ProgressTransfer(self.progress, self.settings, paths.backups)
@@ -333,6 +335,11 @@ class TarkovWikiLite(QMainWindow):
             main_goals_path=paths.profile / "pmc_catalogs" / "pmc_main_goals_catalog.json",
         )
         self.page_ids["settings"] = self.stack.addWidget(self.settings_page)
+        self.mode.currentIndexChanged.connect(self._load_active_quests)
+        self._season_expiry_timer = QTimer(self)
+        self._season_expiry_timer.setInterval(60_000)
+        self._season_expiry_timer.timeout.connect(self._expire_season_if_needed)
+        self._season_expiry_timer.start()
         if self._onboarding_pending:
             self.onboarding_page = OnboardingPage(
                 self.progress, self.settings, transfer, self._onboarding_finished,
@@ -353,11 +360,14 @@ class TarkovWikiLite(QMainWindow):
     def _onboarding_finished(self, mode):
         with QSignalBlocker(self.mode):
             self.mode.setCurrentIndex(self.mode.findData(mode))
-        self.items_page.mode_combo.setCurrentIndex(self.items_page.mode_combo.findData(mode))
+        self.mode.setEnabled(True)
+        self.season_lookup.setEnabled(True)
+        self.items_page.set_mode(mode)
         self.settings_page._show_profile(self.mode)
         self.flea_page.set_mode(mode)
         self._initial_mode = mode
         self._onboarding_pending = False
+        self._persist_active_mode()
         self._reload_transferred_progress()
         for button in self.nav_buttons.values():
             button.setEnabled(True)
@@ -365,61 +375,146 @@ class TarkovWikiLite(QMainWindow):
         self.home_setup_hint.show()
         self.open_page("home")
 
-    def _sync_seasonal_items(self):
-        mode = self.mode.currentData()
-        if is_seasonal(mode) or is_seasonal(self.items_page.mode_combo.currentData()):
-            self.items_page.set_mode(mode)
+    def _create_game_mode_control(self):
+        block = QWidget()
+        block.setObjectName("SidebarProfile")
+        layout = QVBoxLayout(block)
+        layout.setContentsMargins(0, 2, 0, 0)
+        layout.setSpacing(2)
+        title = self._theme_label("CURRENT PROFILE", "sidebarCaption")
+        title.setFixedHeight(14)
+        layout.addWidget(title)
+        self.mode = QComboBox()
+        self.mode.setObjectName("SidebarMode")
+        self.mode.setFixedHeight(32)
+        self.mode.setAccessibleName("Active game mode")
+        for mode in LEGACY_MODES:
+            self.mode.addItem(mode_name(mode), mode)
+        if self._season is not None:
+            self.mode.addItem("Seasonal PvP", self._season.profile_key)
+        saved = self.settings.value("game/active_mode", "", str)
+        if not self._onboarding_pending:
+            restored = self.mode.findData(saved or self.settings.value("seasonal/selected", "", str))
+            fallback = self.mode.findData(self.settings.value("game/last_standard_mode", self._initial_mode))
+            self.mode.setCurrentIndex(restored if restored >= 0 else max(0, fallback))
+        self.mode.setEnabled(not self._onboarding_pending)
+        layout.addWidget(self.mode)
+        season_row = QHBoxLayout()
+        season_row.setSpacing(4)
+        self.season_indicator = self._theme_label("Season identified", "sidebarSeason")
+        season_row.addWidget(self.season_indicator, 1)
+        self.season_message = self._theme_label("", "sidebarFeedback")
+        self.season_message.setTextFormat(Qt.TextFormat.PlainText)
+        self.season_message.setWordWrap(True)
+        self.season_message.setMinimumHeight(30)
+        season_row.addWidget(self.season_message, 1)
+        self.season_lookup = QToolButton()
+        self.season_lookup.setObjectName("SidebarSeasonAction")
+        self.season_lookup.setIcon(theme.icon("refresh", 14))
+        self.season_lookup.setIconSize(QSize(14, 14))
+        self.season_lookup.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.season_lookup.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.season_lookup.clicked.connect(self.identify_season)
+        self.season_lookup.setEnabled(not self._onboarding_pending)
+        season_row.addWidget(self.season_lookup, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addLayout(season_row)
+        self._show_season_status()
+        self.mode.currentIndexChanged.connect(self._persist_active_mode)
+        return block
 
-    def _cached_season(self):
-        try:
-            season = parse_season(json.loads(self.settings.value("seasonal/identity", "{}", str)))
-        except (ValueError, TypeError):
-            return None
-        return season if season and season.active else None
+    def _expire_season_if_needed(self):
+        season = self._season
+        if season is None or season.active:
+            return
+        active = self.mode.currentData()
+        with QSignalBlocker(self.mode):
+            index = self.mode.findData(season.profile_key)
+            if index >= 0:
+                self.mode.removeItem(index)
+            if active == season.profile_key:
+                self.mode.setCurrentIndex(-1)
+        self._season = None
+        if active == season.profile_key:
+            fallback = self.mode.findData(self.settings.value("game/last_standard_mode", "", str))
+            self.mode.setCurrentIndex(max(fallback, 0))
+        self.settings_page.refresh_reset_target()
+        self._show_season_status("Season expired.")
+
+    def _show_season_status(self, message=None):
+        season = self._season
+        action = "Check Current Season" if season else "Identify Season"
+        self.season_lookup.setText("Check" if season else ("Identify" if message else action))
+        self.season_lookup.setAccessibleName(action)
+        self.season_lookup.setToolTip(action)
+        self.season_indicator.setVisible(season is not None and not message)
+        self.season_indicator.setToolTip(f"Season ID: {season.id}" if season else "")
+        self.season_message.setText(message or "")
+        self.season_message.setToolTip(message or "")
+        self.season_message.setVisible(bool(message))
 
     def identify_season(self):
         if not self.season_lookup.isEnabled():
             return
         self.season_lookup.setEnabled(False)
-        self.flea_page.set_season_lookup("Checking Seasonal PvP season…", pending=True)
+        self._show_season_status("Checking current season...")
 
         def received(payload, error):
-            self.season_lookup.setEnabled(True)
-            season = parse_season(payload)
-            if error or not season or not season.active:
-                message = "Seasonal PvP: season not identified. Retry when season data is available."
-                self.status.setText(message)
-                self.flea_page.set_season_lookup(message)
-                return
-            self._season = season
-            self.settings.setValue("seasonal/identity", json.dumps({
-                "data": {"id": season.id, "start": season.start, "end": season.end},
-            }))
-            self.settings.sync()
-            key = season.profile_key
-            if self.mode.findData(key) < 0:
-                placeholder = self.mode.findData("season-unidentified")
-                if placeholder >= 0:
-                    self.mode.removeItem(placeholder)
-                self.mode.addItem("Seasonal PvP", key)
-                self.pmc_page.mode_combo.addItem("Seasonal PvP", key)
-            self.season_lookup.hide()
-            self.flea_page.set_season_lookup(None)
-            self.mode.setCurrentIndex(self.mode.findData(key))
+            try:
+                season = parse_season(payload)
+                if error or not season or not season.active:
+                    message = "Could not check season." if error else "No valid season found."
+                    self._show_season_status(message)
+                    return
+                previous = stored_season(self.settings)
+                if previous and previous.id != season.id:
+                    self._show_season_status("New season found.")
+                    answer = QMessageBox.question(
+                        self, "New Seasonal PvP profile",
+                        f"{season.short_label} replaces {previous.short_label} as the current season. "
+                        "Enable the new Seasonal profile? Progress in the previous season will be kept.",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                        QMessageBox.StandardButton.Cancel,
+                    )
+                    if answer != QMessageBox.StandardButton.Yes:
+                        self._show_season_status("New season pending.")
+                        return
+                active = self.mode.currentData()
+                self._season = season
+                self.settings.setValue("seasonal/identity", json.dumps({
+                    "data": {"id": season.id, "start": season.start, "end": season.end},
+                }))
+                self.settings.sync()
+                with QSignalBlocker(self.mode):
+                    if previous and previous.id != season.id:
+                        old = self.mode.findData(previous.profile_key)
+                        if old >= 0:
+                            self.mode.removeItem(old)
+                    if self.mode.findData(season.profile_key) < 0:
+                        self.mode.addItem("Seasonal PvP", season.profile_key)
+                    if not is_seasonal(active):
+                        self.mode.setCurrentIndex(self.mode.findData(active))
+                    elif active != season.profile_key:
+                        self.mode.setCurrentIndex(-1)
+                if is_seasonal(active) and active != season.profile_key:
+                    self.mode.setCurrentIndex(self.mode.findData(season.profile_key))
+                self.settings_page.refresh_reset_target()
+                self._show_season_status()
+            finally:
+                self.season_lookup.setEnabled(True)
 
         self.api.get_json(SEASON_URL, received)
 
     def _persist_active_mode(self, *_):
         mode = self.mode.currentData()
+        if not valid_profile_mode(mode):
+            return
+        self.settings.setValue("game/active_mode", mode)
         if is_seasonal(mode):
             self.settings.setValue("seasonal/selected", mode)
-        elif self.settings.contains("seasonal/selected"):
+        else:
+            self.settings.setValue("game/last_standard_mode", mode)
             self.settings.remove("seasonal/selected")
-        if self._initial_mode is not None and mode in LEGACY_MODES:
-            try:
-                save_active_mode(self.progress, mode)
-            except sqlite3.Error:
-                self.status.setText("Could not save the active game mode.")
+        self.settings.sync()
 
     def open_companion_mode(self) -> None:
         """Open the independent companion window."""
@@ -589,11 +684,11 @@ class TarkovWikiLite(QMainWindow):
         mode = self.mode.currentData()
         for name in ("overlay_window", "companion_window"):
             window = getattr(self, name, None)
-            if window is not None and window.isVisible():
-                if window.mode == mode:
-                    window.refresh()
-                else:
+            if window is not None:
+                if window.mode != mode:
                     window.set_mode(mode)
+                elif window.isVisible():
+                    window.refresh()
 
         mode_label = mode_name(mode)
         pinned_ids = self.progress.get_pinned_quests(mode, include_completed=False)
@@ -1059,28 +1154,6 @@ class TarkovWikiLite(QMainWindow):
         self.search.textChanged.connect(self.filter_tasks)
         toolbar.addWidget(self.search, 1)
 
-        self.mode = QComboBox()
-        self.mode.setAccessibleName("Quest game mode")
-        self.mode.addItem("PvP", "regular")
-        self.mode.addItem("PvE", "pve")
-        if self._initial_mode is not None:
-            self.mode.setCurrentIndex(self.mode.findData(self._initial_mode))
-        if self._season is not None:
-            self.mode.addItem("Seasonal PvP", self._season.profile_key)
-            if not self._onboarding_pending and self.settings.value("seasonal/selected") == self._season.profile_key:
-                self.mode.setCurrentIndex(self.mode.findData(self._season.profile_key))
-        else:
-            self.mode.addItem("Seasonal PvP (unidentified)", "season-unidentified")
-            self.mode.model().item(self.mode.count() - 1).setEnabled(False)
-        self.mode.currentIndexChanged.connect(self._persist_active_mode)
-        self.mode.currentIndexChanged.connect(lambda _: self.load_tasks())
-        toolbar.addWidget(self.mode)
-        self.season_lookup = QPushButton("Identify Season")
-        self.season_lookup.clicked.connect(self.identify_season)
-        self.season_lookup.setVisible(self._season is None)
-        self.season_lookup.setToolTip("Seasonal PvP: season not identified. Verify before opening seasonal progress.")
-        toolbar.addWidget(self.season_lookup)
-
         refresh = QPushButton("Refresh")
         refresh.clicked.connect(lambda: self.load_tasks(force=True))
         toolbar.addWidget(refresh)
@@ -1250,6 +1323,8 @@ class TarkovWikiLite(QMainWindow):
 
         if page_id == "my_pmc":
             self.pmc_page.refresh()
+        if page_id == "settings" and self.settings_page.reset_mode.currentData() == "pvp-season":
+            self.settings_page.refresh_reset_target()
 
     def open_pmc_requirement(self, mode, kind, source_id):
         if mode != self.mode.currentData():
@@ -1267,27 +1342,19 @@ class TarkovWikiLite(QMainWindow):
         self.open_item_in_items(item_id, name, self.pmc_page.hideout.mode)
 
     def open_item_in_items(self, item_id: str, name: str, mode: str) -> None:
-        self.items_page.set_mode(mode)
+        if mode != self.mode.currentData():
+            return
         if self.items_page.open_item(item_id, name):
             self.open_page("items")
 
     def open_quest_from_items(self, quest_id: str, mode: str) -> None:
         """Navigate from an item requirement to its quest."""
 
-        if not valid_profile_mode(mode) or not quest_id:
+        if mode != self.mode.currentData() or not quest_id:
             return
 
         self.pending_quest_id = str(quest_id)
         self.search.clear()
-
-        if self.mode.currentData() != mode:
-            target_index = self.mode.findData(mode)
-            if target_index < 0:
-                return
-
-            # Changing the combo box starts loading the requested mode.
-            self.quests_loaded = True
-            self.mode.setCurrentIndex(target_index)
 
         self.open_page("quests")
         self._select_pending_quest()
@@ -1353,6 +1420,11 @@ class TarkovWikiLite(QMainWindow):
             self.pmc_page.refresh()
 
         self.api.get_json(SOURCE_URL, lambda data, error: received(data, error, allow_mirror=True))
+
+    def _load_active_quests(self, *_):
+        self.pending_quest_id = None
+        self.quests_loaded = True
+        self.load_tasks()
 
     def load_tasks(self, force: bool = False, *, require_full_catalog=False) -> None:
         """Load quests from cache or download fresh data."""

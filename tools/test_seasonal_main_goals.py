@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.models.pmc_main_goals import (
     COLLECTOR, KAPPA_ITEM, KORD_BREACH, OLD_PATTERNS, GoalState, MainGoalsEvaluator,
@@ -87,6 +87,7 @@ class SeasonalGoalsTests(TestCase):
         with patch.object(window.api, "get_profile_json") as scoped:
             window.identify_season()
             api.call_args.args[1](metadata(KORD_BREACH), None)
+            window.mode.setCurrentIndex(window.mode.findData(KORD_BREACH))
             page.select_goal(KAPPA)
             self.assertEqual(page.goals[KAPPA].state, GoalState.LOADING)
             self.assertTrue(page.detail.isHidden())
@@ -141,7 +142,9 @@ class SeasonalGoalsTests(TestCase):
             self.assertTrue(page.endings)
         reopened.cache.save_tasks(SECOND, quests())
         reopened.identify_season()
-        api.call_args.args[1](metadata(SECOND), None)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            api.call_args.args[1](metadata(SECOND), None)
+        reopened.mode.setCurrentIndex(reopened.mode.findData(SECOND))
         self.assertEqual(reopened.mode.currentData(), SECOND)
         self.assertFalse(page.cards[KAPPA].track.isChecked())
         self.assertNotEqual(page.goals[KAPPA].state, GoalState.COMPLETED)

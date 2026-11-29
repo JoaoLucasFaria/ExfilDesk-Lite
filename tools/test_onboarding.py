@@ -137,7 +137,7 @@ class OnboardingTests(TestCase):
                     self.assertEqual(first.stack.currentIndex(), first.page_ids["home"])
                     self.assertTrue(first.nav_buttons["my_pmc"].isEnabled())
                     self.assertEqual(first.mode.currentData(), mode)
-                    self.assertEqual(first.pmc_page.mode_combo.currentData(), mode)
+                    self.assertEqual(first.pmc_page.active_mode_label.text(), {"regular": "PvP", "pve": "PvE"}[mode])
                     self.assertEqual(first.pmc_page.level_spin.value(), 1)
                     self.assertEqual(first.pmc_page.faction_combo.currentText(), faction)
                     self.assertEqual(first.pmc_page.name_edit.text(), "New Bear" if mode == "pve" else "")

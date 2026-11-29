@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from PySide6.QtCore import Qt, QSignalBlocker, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFormLayout, QFrame, QGridLayout, QHeaderView, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QScrollArea, QSizePolicy, QStyle, QTableWidget,
@@ -48,7 +48,6 @@ def _plain_label(text=""):
 
 class FleaMarketPage(QWidget):
     item_requested = Signal(str, str, str)
-    season_requested = Signal()
 
     def __init__(self, prices, items, item_catalog, thumbnails, global_mode):
         super().__init__()
@@ -76,16 +75,7 @@ class FleaMarketPage(QWidget):
         title = QLabel("Flea Market")
         title.setProperty("role", "sectionTitle")
         heading.addWidget(title, 1)
-        self.mode_combo = QComboBox()
-        self.mode_combo.setAccessibleName("Flea Market game mode")
-        self.mode_combo.setModel(global_mode.model())
-        self.mode_combo.setCurrentIndex(global_mode.currentIndex())
-        self.mode_combo.activated.connect(global_mode.setCurrentIndex)
         global_mode.currentIndexChanged.connect(lambda: self.set_mode(global_mode.currentData()))
-        heading.addWidget(self.mode_combo)
-        self.season_button = QPushButton("Identify Season")
-        self.season_button.clicked.connect(self.season_requested)
-        heading.addWidget(self.season_button)
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(lambda: prices.ensure(self.mode, force=True))
         heading.addWidget(self.refresh_button)
@@ -93,12 +83,6 @@ class FleaMarketPage(QWidget):
         self.source = _plain_label()
         self.source.setProperty("role", "muted")
         header.addWidget(self.source)
-        self.season_message = _plain_label()
-        self.season_message.setProperty("role", "muted")
-        header.addWidget(self.season_message)
-        self.set_season_lookup(
-            "Seasonal PvP needs an identified season." if self.mode_combo.findData("season-unidentified") >= 0 else None
-        )
         root.addWidget(banner)
         split = QuestBrowserSplitter(Qt.Orientation.Horizontal)
         browser = QWidget()
@@ -244,17 +228,9 @@ class FleaMarketPage(QWidget):
         self._quote_timer.stop()
         super().hideEvent(event)
 
-    def set_season_lookup(self, message, *, pending=False):
-        self.season_button.setVisible(message is not None)
-        self.season_button.setEnabled(not pending)
-        self.season_message.setVisible(message is not None)
-        self.season_message.setText(message or "")
-
     def set_mode(self, mode):
         if not valid_profile_mode(mode):
             return
-        with QSignalBlocker(self.mode_combo):
-            self.mode_combo.setCurrentIndex(self.mode_combo.findData(mode))
         if mode == self.mode:
             return
         self._mode_selection = (self._selected_id, self._selection_explicit)

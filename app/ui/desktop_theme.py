@@ -47,6 +47,10 @@ _STROKES = {
              (6, 13), (9, 10), (9, 7), (8, 4)), ((12, 15), (12, 21))),
     "companion": (((3, 5), (21, 5), (21, 17), (3, 17), (3, 5)),
                   ((8, 21), (16, 21)), ((12, 17), (12, 21)), ((7, 12), (10, 12), (12, 9), (15, 12), (17, 12))),
+    "refresh": (((20, 5), (20, 10), (15, 10)),
+                ((20, 10), (17, 6), (12, 4), (7, 6), (4, 10)),
+                ((4, 19), (4, 14), (9, 14)),
+                ((4, 14), (7, 18), (12, 20), (17, 18), (20, 14))),
     "settings": (((5, 6), (19, 6)), ((5, 12), (19, 12)), ((5, 18), (19, 18)),
                  ((9, 4), (9, 8)), ((15, 10), (15, 14)), ((10, 16), (10, 20))),
 }
@@ -138,6 +142,30 @@ QPushButton#NavButton:checked {{
 }}
 QPushButton#CompanionAction {{ color: {OLIVE}; background-color: transparent; border-color: #63765f; }}
 QPushButton#CompanionAction:hover {{ color: {OLIVE}; background-color: #293537; border-color: {OLIVE}; }}
+
+QWidget#SidebarProfile {{ background-color: transparent; }}
+QWidget#SidebarProfile QLabel[role="sidebarCaption"] {{
+    color: {MUTED}; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 9px;
+}}
+QWidget#SidebarProfile QLabel[role="sidebarSeason"],
+QWidget#SidebarProfile QLabel[role="sidebarFeedback"] {{
+    color: {MUTED}; font-size: 11px; padding-left: 9px;
+}}
+QComboBox#SidebarMode {{
+    background-color: {RAISED}; border-color: {BORDER};
+    padding: 4px 24px 4px 9px; font-weight: 600;
+}}
+QToolButton#SidebarSeasonAction {{
+    color: {MUTED}; background-color: transparent; border: 1px solid transparent;
+    border-radius: 6px; padding: 3px 7px; font-size: 11px;
+}}
+QComboBox#SidebarMode:hover, QToolButton#SidebarSeasonAction:hover {{
+    color: {TEXT}; background-color: #2a383d;
+}}
+QComboBox#SidebarMode:focus, QToolButton#SidebarSeasonAction:focus {{ border-color: {OLIVE}; }}
+QComboBox#SidebarMode:disabled, QToolButton#SidebarSeasonAction:disabled {{
+    color: {DISABLED}; background-color: transparent; border-color: transparent;
+}}
 
 QPushButton[role="mapLocation"] {{
     background-color: {SURFACE}; border-color: {BORDER};

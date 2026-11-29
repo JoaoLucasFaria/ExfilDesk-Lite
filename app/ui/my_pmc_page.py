@@ -225,7 +225,6 @@ class MyPMCPage(QWidget):
         self.sections.currentChanged.connect(self._refresh_hideout)
         self.sections.currentChanged.connect(self._refresh_main_goals)
 
-        self.mode_combo.currentIndexChanged.connect(self._user_mode_changed)
         self.faction_combo.currentIndexChanged.connect(self._profile_changed)
         self.level_spin.valueChanged.connect(self._profile_changed)
         self.name_edit.textChanged.connect(self._name_changed)
@@ -237,9 +236,7 @@ class MyPMCPage(QWidget):
 
     def _refresh_profile_badge(self, *_):
         name, faction, level = self.profile_identity()
-        identity = [self.mode_combo.currentText(), faction, f"Level {level}"]
-        if is_seasonal(self._mode()):
-            identity.append(f"Season {self._mode().removeprefix('pvp-season-')}")
+        identity = [mode_name(self._mode()), faction, f"Level {level}"]
         self.profile_badge.setText(" \u00b7 ".join([name, *identity] if name else identity))
 
     def _build_overview(self):
@@ -252,13 +249,7 @@ class MyPMCPage(QWidget):
         grid = QGridLayout()
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
-        self.mode_combo = QComboBox()
-        self.mode_combo.addItem("PvP", "regular")
-        self.mode_combo.addItem("PvE", "pve")
-        for index in range(self.global_mode_combo.count()):
-            key = self.global_mode_combo.itemData(index)
-            if is_seasonal(key):
-                self.mode_combo.addItem(mode_name(key), key)
+        self.active_mode_label = QLabel(mode_name(self._mode()))
         self.name_edit = QLineEdit()
         self.name_edit.setMaxLength(48)
         self.name_edit.setPlaceholderText("Optional PMC name")
@@ -266,14 +257,13 @@ class MyPMCPage(QWidget):
         self.faction_combo.addItems(["USEC", "BEAR"])
         self.level_spin = QSpinBox()
         self.level_spin.setRange(1, 79)
-        self.mode_combo.currentIndexChanged.connect(self._refresh_profile_badge)
         self.faction_combo.currentTextChanged.connect(self._refresh_profile_badge)
         self.level_spin.valueChanged.connect(self._refresh_profile_badge)
         self.name_edit.textChanged.connect(self._refresh_profile_badge)
         self._refresh_profile_badge()
 
         for row, label1, control1, label2, control2 in (
-            (0, "GAME MODE", self.mode_combo, "PMC NAME", self.name_edit),
+            (0, "GAME MODE", self.active_mode_label, "PMC NAME", self.name_edit),
             (1, "FACTION", self.faction_combo, "PMC LEVEL", self.level_spin),
         ):
             grid.addWidget(QLabel(label1), row, 0)
@@ -281,7 +271,8 @@ class MyPMCPage(QWidget):
             grid.addWidget(QLabel(label2), row, 2)
             grid.addWidget(control2, row, 3)
         body.addLayout(grid)
-        body.addWidget(self._muted("All values are configured manually. PvP and PvE profiles are independent."))
+        self.profile_setup_hint = self._muted("Set your faction and level for this profile.")
+        body.addWidget(self.profile_setup_hint)
         layout.addWidget(profile)
 
         traders, trader_body = self._panel("TRADER LOYALTY LEVELS")
@@ -838,29 +829,9 @@ class MyPMCPage(QWidget):
     def _mode(self):
         return self.global_mode_combo.currentData() or "regular"
 
-    def _sync_mode_control(self, mode):
-        index = self.mode_combo.findData(mode)
-        old = self.mode_combo.blockSignals(True)
-        if index >= 0:
-            self.mode_combo.setCurrentIndex(index)
-        self.mode_combo.blockSignals(old)
-
     def _global_mode_changed(self, *_):
-        mode = self._mode()
-        self._sync_mode_control(mode)
-        self._load_profile(mode)
+        self._load_profile(self._mode())
         self.refresh()
-
-    def _user_mode_changed(self, *_):
-        target = self.mode_combo.currentData()
-        index = self.global_mode_combo.findData(target)
-        if index < 0:
-            return
-        if index != self.global_mode_combo.currentIndex():
-            # Keep global PvP/PvE mode authoritative for Home and Quests.
-            self.global_mode_combo.setCurrentIndex(index)
-        else:
-            self._global_mode_changed()
 
     def profile_identity(self) -> tuple[str, str, int]:
         """Return the normalized identity displayed for the active mode."""
@@ -869,10 +840,11 @@ class MyPMCPage(QWidget):
     def reload_progress_profile(self):
         self._profile_settings.reload()
         mode = self._mode()
-        self._sync_mode_control(mode)
         self._load_profile(mode)
 
     def _load_profile(self, mode):
+        self.active_mode_label.setText(mode_name(mode))
+        self.profile_setup_hint.setVisible(not self._profile_settings.contains(f"pmc/{mode}/level"))
         faction = str(self._profile_settings.value(f"pmc/{mode}/faction", "USEC"))
         raw_level = self._profile_settings.value(f"pmc/{mode}/level", 1)
         try:
@@ -1008,6 +980,7 @@ class MyPMCPage(QWidget):
             for name, combo in self.trader_combos.items():
                 self._profile_settings.setValue(f"pmc/{mode}/traders/{name}", int(combo.currentData()))
         self._profile_settings.sync()
+        self.profile_setup_hint.setVisible(not self._profile_settings.contains(f"pmc/{mode}/level"))
         self.refresh()
 
     def _configured_traders(self):
