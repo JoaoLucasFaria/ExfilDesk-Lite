@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as tmp:
     updates = []
     catalog.ensure('regular', lambda: updates.append('refresh'))
     assert len(api.requests) == 2
-    api.respond('/v2/regular/crafts', v2_craft)
+    api.respond('/regular/crafts', v2_craft)
     # Workbench is a verified lightweight fallback even while translation loads.
     assert catalog.source_name('regular', recipes[0]) == 'Workbench'
     assert catalog.source_name('regular', recipes[1]) == 'Unknown station'
@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory() as tmp:
     cat_api = FakeApi()
     other = ItemRecipeCatalog(cat_api, directory)
     other.ensure('pve', lambda: None)
-    cat_api.respond('/v2/pve/crafts', v2_craft)
+    cat_api.respond('/pve/crafts', v2_craft)
     assert other.source_name('pve', recipes[1]) == 'Unknown station'
     cat_api.respond('/v2/pve/hideout', base)
     cat_api.respond('/v2/pve/hideout_en', english)
@@ -104,7 +104,7 @@ with tempfile.TemporaryDirectory() as tmp:
     failed_api = FakeApi()
     failed = ItemRecipeCatalog(failed_api, directory / 'failed')
     failed.ensure('regular', lambda: None)
-    failed_api.respond('/v2/regular/crafts', v2_craft)
+    failed_api.respond('/regular/crafts', v2_craft)
     failed_api.respond('/v2/regular/hideout', None, 'offline')
     failed_api.respond('/hideout?lang=en', None, 'offline')
     assert failed.source_name('regular', recipes[0]) == 'Workbench'

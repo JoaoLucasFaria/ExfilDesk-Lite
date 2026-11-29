@@ -1,7 +1,6 @@
-"""Small PvP/PvE-aware index of Hideout crafts and trader barter recipes.
+"""Mode-specific index of Hideout crafts and trader barter recipes.
 
-Crafts prioritize the game-mode-specific v2 mirror; barter offers use the
-mode-aware REST endpoint with v2 fallback. Both REST and v2 data are parsed.
+The official JSON API is primary. Legacy REST and mirror formats remain readable.
 No Flea Market values, profitability, or player inventory are used here.
 """
 from __future__ import annotations
@@ -13,8 +12,13 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from app.models.game_modes import api_mode, is_seasonal, valid_profile_mode
+from app.services.traders import TRADER_NAMES
+from app.models.quest_status import COMPLETED
+
+JSON_ROOT = "https://json.tarkov.dev"
 API_ROOT = "https://api.tarkov-stammtisch.de/api"
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 STATION_CACHE_VERSION = 1
 STATION_CACHE_TTL = 7 * 24 * 60 * 60
 # Confirmed Tarkov Workbench identifier; remaining stations resolve from the API.
@@ -25,6 +29,7 @@ CACHE_TTL = 24 * 60 * 60
 CACHE_MAX_BYTES = 6 * 1024 * 1024
 MODES = {"regular", "pve"}
 KINDS = ("crafts", "barters")
+GENERIC_DOGTAG = "customdogtags12345678910"
 
 
 def _valid_id(value: object) -> bool:
@@ -87,22 +92,27 @@ def _items(raw: object) -> list[dict]:
     found: list[dict] = []
     for value in raw:
         if isinstance(value, str):
-            value = {"item": value, "count": 1}
+            value = {"item": value}
         if not isinstance(value, dict):
             continue
         ref = _first(value, "item", "itemId", "item_id", "itemID", "id")
         item_id, name = _item_ref(ref)
+        if ref == GENERIC_DOGTAG:
+            item_id, name = GENERIC_DOGTAG, "Dogtags"
         if not item_id:
             continue
         if not name:
             name = _text(value) if _text(value) != item_id else ""
         count = _qty(_first(value, "count", "quantity", "amount", "qty", "itemCount"))
         # Missing quantity is shown as unknown; never invent item counts.
+        attrs = value.get("attributes") if isinstance(value.get("attributes"), dict) else {}
         found.append({
             "id": item_id,
             "name": name,
             "count": count,
-            "reusable": bool(_first(value, "isTool", "isReusable", "reusable", "tool")),
+            "reusable": attrs.get("tool") is True or bool(_first(value, "isTool", "isReusable", "reusable", "tool")),
+            "functional": attrs.get("functional") is True,
+            "min_level": attrs.get("minLevel") if type(attrs.get("minLevel")) is int else None,
         })
     return found
 
@@ -178,24 +188,30 @@ def parse_recipes(payload: object, kind: str) -> list[dict]:
         raise ValueError("Unknown recipe kind")
     rows = _collection(payload, kind)
     if not rows:
+        value = payload.get("data", payload) if isinstance(payload, dict) else payload
+        if value == [] or (isinstance(value, dict) and value.get(kind) in ([], {})):
+            return []
         raise ValueError(f"No {kind} records in API response")
     result: list[dict] = []
+    seen_ids = set()
     for key, row in rows:
-        needed = _items(_first(
-            row, "requiredItems", "inputItems", "ingredients", "inputs",
-            "itemsRequired", "neededItems",
-        ))
+        raw_needed = _first(row, "requiredItems", "inputItems", "ingredients", "inputs",
+                            "itemsRequired", "neededItems")
+        needed = _items(raw_needed)
         rewards = _items(_first(
             row, "rewardItems", "outputItems", "producedItems", "outputs",
             "itemsRewarded", "itemsReceived", "rewards",
         ))
         if not rewards:
             rewards = _v2_single_reward(row, kind)
-        if not needed or not rewards:
+        if not rewards or (not needed and not (kind == "crafts" and raw_needed == [])):
             continue
         source = _first(row, "station", "trader", "source")
         source_name = _text(source)
-        source_id = source_name.lower() if _valid_id(source_name) else None
+        raw_source_id = _first(source, "id", "_id") if isinstance(source, dict) else source
+        source_id = raw_source_id.lower() if _valid_id(raw_source_id) else None
+        if kind == "barters" and source_id:
+            source_name = TRADER_NAMES.get(source_id, source_name if not _valid_id(source_name) else "Unknown trader")
         if not source_name:
             source_name = _text(_first(row, "stationName", "traderName", "sourceName"))
         if not source_name:
@@ -208,6 +224,14 @@ def parse_recipes(payload: object, kind: str) -> list[dict]:
         duration = duration if type(duration) is int and duration >= 0 else None
         unlock = _first(row, "taskUnlock", "unlockTask", "questUnlock", "requiredQuest")
         recipe_id = _first(row, "id", "_id") or key or ""
+        if recipe_id and str(recipe_id) in seen_ids:
+            continue
+        if recipe_id:
+            seen_ids.add(str(recipe_id))
+        quest_id = unlock.get("id") if isinstance(unlock, dict) else unlock
+        editions = row.get("gameEditions")
+        quest_items = row.get("requiredQuestItems")
+        buy_limit = row.get("buyLimit")
         result.append({
             "id": str(recipe_id),
             "kind": kind,
@@ -216,6 +240,16 @@ def parse_recipes(payload: object, kind: str) -> list[dict]:
             "level": level,
             "duration": duration,
             "unlock": bool(unlock),
+            "unlock_id": quest_id.lower() if _valid_id(quest_id) else None,
+            "unlock_name": _text(unlock) if isinstance(unlock, dict) else "",
+            "buy_limit": buy_limit if type(buy_limit) is int and buy_limit > 0 else None,
+            "game_editions": [edition for edition in editions if isinstance(edition, str)] if isinstance(editions, list) else [],
+            "quest_items": _items(quest_items),
+            "special_requirements": bool(editions or quest_items)
+                or (isinstance(raw_needed, list) and len(needed) != len(raw_needed))
+                or any(item["functional"] or item["min_level"] is not None for item in needed),
+            "gate_fields_known": any(field in row for field in ("taskUnlock", "questUnlock", "unlockTask", "requiredQuest"))
+                or (kind == "crafts" and "requiredQuestItems" in row and "gameEditions" in row),
             "required": needed,
             "rewards": rewards,
         })
@@ -226,6 +260,37 @@ def parse_recipes(payload: object, kind: str) -> list[dict]:
             f"first_record_keys={examples!r}"
         )
     return result
+
+
+def offer_availability(profile, *, location, minimum, trader=False, quest=None,
+                       quest_known=False, special=False, pmc_level=None):
+    """Evaluate access gates only. Material inventory and live stock are separate."""
+    blocked, unknown = [], []
+    values = profile.get("traders" if trader else "stations", {})
+    current = values.get(location)
+    label = "Trader loyalty" if trader else "Hideout station"
+    if type(minimum) is not int or type(current) is not int or current < 0:
+        unknown.append(f"{label} requirement or progress unverified")
+    elif current < minimum:
+        blocked.append(f"{label} {current}/{minimum}")
+    if pmc_level:
+        player_level = profile.get("level")
+        if type(player_level) is not int:
+            unknown.append("PMC level not recorded")
+        elif player_level < pmc_level:
+            blocked.append(f"PMC level {player_level}/{pmc_level}")
+    if quest:
+        status = profile.get("quests", {}).get(quest)
+        if status is None:
+            unknown.append("Quest completion not recorded")
+        elif status != COMPLETED:
+            blocked.append("Quest incomplete")
+    elif not quest_known:
+        unknown.append("Quest gate unverified")
+    if special:
+        unknown.append("Special requirements need verification")
+    state = "Blocked" if blocked else "Unknown" if unknown else "Available by known requirements"
+    return state, (*blocked, *unknown)
 
 
 def parse_station_names(payload: object, translations: object = None) -> dict[str, str]:
@@ -357,15 +422,21 @@ def _read_cache(path: Path) -> tuple[list[dict] | None, float]:
         if path.stat().st_size > CACHE_MAX_BYTES:
             return None, 0.0
         payload = json.loads(path.read_text(encoding="utf-8"))
-        if payload.get("version") != CACHE_VERSION:
+        if payload.get("version") not in (2, CACHE_VERSION):
             return None, 0.0
         recipes = payload.get("recipes")
         fetched_at = payload.get("fetched_at")
-        if not isinstance(recipes, list) or not recipes:
+        if not isinstance(recipes, list):
             return None, 0.0
         if not isinstance(fetched_at, (float, int)):
             return None, 0.0
-        if not all(isinstance(row, dict) and "required" in row and "rewards" in row
+        if not all(isinstance(row, dict)
+                   and bool(row.get("rewards"))
+                   and all(isinstance(row.get(field), list)
+                           and all(isinstance(part, dict) and (
+                               _valid_id(part.get("id")) or part.get("id") == GENERIC_DOGTAG
+                           ) for part in row[field])
+                           for field in ("required", "rewards"))
                    for row in recipes):
             return None, 0.0
         return recipes, float(fetched_at)
@@ -407,6 +478,7 @@ class ItemRecipeCatalog:
         self._station_fetched: dict[str, float] = {}
         self._station_loading: set[str] = set()
         self._station_failed: set[str] = set()
+        self._season_caches: set[str] = set()
         for mode in MODES:
             names, stamp = _read_station_cache(self._station_cache_path(mode))
             self._station_names[mode] = names
@@ -415,7 +487,7 @@ class ItemRecipeCatalog:
             for kind in KINDS:
                 key = (mode, kind)
                 data, stamp = _read_cache(self._cache_path(mode, kind))
-                if data:
+                if data is not None:
                     self._set_data(key, data, stamp)
 
     def _cache_path(self, mode: str, kind: str) -> Path:
@@ -437,7 +509,7 @@ class ItemRecipeCatalog:
         return any(_valid_id(str(row.get("source") or "")) for row in crafts)
 
     def _ensure_station_names(self, mode: str) -> None:
-        if not self._needs_station_names(mode):
+        if is_seasonal(mode) or not self._needs_station_names(mode):
             return
         if mode in self._station_loading or mode in self._station_failed:
             return
@@ -503,8 +575,16 @@ class ItemRecipeCatalog:
 
     def ensure(self, mode: str, on_updated: Callable[[], None], force: bool = False) -> None:
         """Load missing/stale recipes without blocking the GUI."""
-        if mode not in MODES:
+        if not valid_profile_mode(mode):
             return
+        seasonal = is_seasonal(mode)
+        if seasonal and mode not in self._season_caches:
+            self._season_caches.add(mode)
+            for kind in KINDS:
+                key = (mode, kind)
+                data, stamp = _read_cache(self._cache_path(*key))
+                if data is not None:
+                    self._set_data(key, data, stamp)
         if on_updated not in self._listeners:
             self._listeners.append(on_updated)
         for kind in KINDS:
@@ -519,13 +599,8 @@ class ItemRecipeCatalog:
                 continue
             self._errors.pop(key, None)
             self._loading.add(key)
-            game = "eft" if mode == "regular" else "pve"
-            if kind == "crafts":
-                # The v2 mirror is mode-aware. The REST crafts endpoint isn't.
-                url = f"{API_ROOT}/v2/{mode}/crafts"
-            else:
-                url = f"{API_ROOT}/barters?game={game}&lang=en"
-            self._request(key, url, fallback=False)
+            url = f"{JSON_ROOT}/{api_mode(mode)}/{kind}"
+            self._request(key, url, fallback=seasonal)
         self._ensure_station_names(mode)
 
     def _request(self, key: tuple[str, str], url: str, fallback: bool) -> None:
@@ -551,8 +626,8 @@ class ItemRecipeCatalog:
             else:
                 error_text = str(error)
             if not fallback:
-                # Barters: REST -> mode-specific v2 mirror.
-                # Crafts: mode-specific v2 -> normalized REST, but only for
+                # Barters can retry via the mode-specific mirror. Crafts can
+                # retry via normalized REST only for
                 # regular mode. REST crafts has no game mode argument and
                 # must not be silently reused as PvE-specific data.
                 if key[1] == "barters":
@@ -573,7 +648,10 @@ class ItemRecipeCatalog:
             self._errors[key] = f"Recipe source(s) failed: {error_text}"
             self._signal()
 
-        self.api.get_json(url, received)
+        if is_seasonal(key[0]):
+            self.api.get_profile_json(key[0], url, received)
+        else:
+            self.api.get_json(url, received)
 
     def _signal(self) -> None:
         for listener in list(self._listeners):
@@ -593,7 +671,7 @@ class ItemRecipeCatalog:
         return self._errors.get((mode, kind), "")
 
     def recipes_for(self, mode: str, kind: str, item_id: str, side: str) -> list[dict]:
-        if mode not in MODES or kind not in KINDS or side not in {"for", "using"}:
+        if not valid_profile_mode(mode) or kind not in KINDS or side not in {"for", "using"}:
             return []
         key = (mode, kind)
         ids = self._indexes.get(key, {}).get(item_id.lower(), {}).get(side, [])

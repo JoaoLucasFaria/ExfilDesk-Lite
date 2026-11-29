@@ -110,8 +110,8 @@ with tempfile.TemporaryDirectory() as folder:
     updates = []
     catalog.ensure("regular", lambda: updates.append("regular"))
     assert len(api.requests) == 2
-    assert "/api/v2/regular/crafts" in api.requests[0][0]
-    assert "game=eft" in api.requests[1][0]
+    assert "json.tarkov.dev/regular/crafts" in api.requests[0][0]
+    assert "/regular/barters" in api.requests[1][0]
     api.respond(0, rest_crafts)
     api.respond(1, rest_barters)
     assert catalog.status("regular", "crafts") == "ready"
@@ -128,7 +128,7 @@ with tempfile.TemporaryDirectory() as folder:
     # PvE must use a separate endpoint and independent cache.
     catalog.ensure("pve", lambda: None)
     assert len(api.requests) == 4
-    assert "game=pve" in api.requests[3][0]
+    assert "/pve/barters" in api.requests[3][0]
     api.respond(2, v2_crafts)
     api.respond(3, {"data": [{
         "trader": {"name": "Prapor"},

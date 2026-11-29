@@ -833,6 +833,23 @@ class MyPMCPage(QWidget):
         self._load_profile(self._mode())
         self.refresh()
 
+    def item_offer_profile(self, mode):
+        settings = self._profile_settings
+        prefix = f"pmc/{mode}/"
+        modern = str(settings.value(prefix + "ll_semantics_version", "")) == "2"
+        traders = {}
+        for trader in self.trader_combos:
+            raw = settings.value(f"{prefix}traders/{trader}")
+            if str(raw) in (("0", "1", "2", "3", "4") if modern else ("1", "2", "3", "4")):
+                traders[trader] = int(raw)
+        level = settings.value(prefix + "level")
+        return {
+            "level": int(level) if str(level).isdigit() else None,
+            "stations": self.progress.get_hideout_levels(mode),
+            "quests": self.progress.get_quest_statuses(mode),
+            "traders": traders,
+        }
+
     def profile_identity(self) -> tuple[str, str, int]:
         """Return the normalized identity displayed for the active mode."""
         return self.name_edit.text().strip(), self.faction_combo.currentText(), self.level_spin.value()

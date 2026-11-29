@@ -313,6 +313,7 @@ class TarkovWikiLite(QMainWindow):
               download_catalogs=self._download_pmc_catalogs,
               open_data_settings=lambda: self.open_page("settings"),
           )
+        self.items_page.offer_profile = self.pmc_page.item_offer_profile
         self.pmc_page.hideout.item_requested.connect(self.open_item_from_hideout)
         self.flea_page.usage_panel.bind(self.pmc_page)
         self.flea_page.usage_panel.source_requested.connect(self.open_pmc_requirement)
@@ -1320,6 +1321,7 @@ class TarkovWikiLite(QMainWindow):
         # Start item browsing only when Items is opened.
         if page_id == "items":
             self.items_page.ensure_loaded()
+            self.items_page._render_details()
 
         if page_id == "my_pmc":
             self.pmc_page.refresh()

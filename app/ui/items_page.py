@@ -7,13 +7,14 @@ quest requirements are read from the existing local PvP/PvE quest caches.
 from __future__ import annotations
 
 import html
+import sqlite3
 from datetime import datetime
 from collections import OrderedDict
 from collections.abc import Callable
 from urllib.parse import urlparse
 
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtGui import QDesktopServices, QPixmap, QTextDocument
 from PySide6.QtNetwork import QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
     QDialog,
@@ -33,7 +34,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.models.game_modes import is_seasonal, valid_profile_mode
+from app.models.game_modes import valid_profile_mode
+from app.models.pmc_trader_levels import trader_name
 from app.ui import desktop_theme as theme
 from app.ui.quests_presentation import QuestBrowserSplitter
 from app.ui.key_details_html import key_details_html
@@ -43,8 +45,7 @@ from app.services.item_browser import ITEM_ID_PATTERN, ItemBrowser
 from app.services.item_spawn_locations import ItemSpawnLocations
 from app.services.item_loot_guides import get_container_guide
 from app.services.trader_price_catalog import TraderPriceCatalog
-from app.services.trader_purchase_offers import TraderPurchaseOffers
-from app.services.item_recipe_catalog import ItemRecipeCatalog, resolve_recipe_source_name
+from app.services.item_recipe_catalog import ItemRecipeCatalog, offer_availability, resolve_recipe_source_name
 from app.services.item_hideout_requirements import ItemHideoutRequirements
 from app.services.item_image_decoder import decode_item_pixmap
 from app.services.item_requirements import extract_item_requirements
@@ -94,9 +95,11 @@ class ItemsPage(QWidget):
             cache_dir, self
         )
         self.trader_prices.updated.connect(self._on_trader_prices_updated)
-        self.purchase_offers = TraderPurchaseOffers(
-            api, cache_dir
-        )
+        self.offer_profile = lambda mode: {}
+        self._recipe_icons = set()
+        self._offer_quests = None
+        if self.thumbnails is not None:
+            self.thumbnails.updated.connect(self._on_recipe_icon)
         self.recipes = ItemRecipeCatalog(
             api, cache_dir
         )
@@ -463,12 +466,11 @@ class ItemsPage(QWidget):
 
         # Trader data is requested only after an item is selected.
         mode = self.mode
-        self.trader_prices.ensure(mode)
+        self.trader_prices.ensure(mode, include_purchases=True)
+        self._offer_quests = None
+        offer_profile = self._offer_profile(mode)
         parts.extend(self._trader_prices_html(item, mode))
-        self.purchase_offers.ensure(
-            mode, str(item.get("id") or ""), self._render_details
-        )
-        parts.extend(self._purchase_offers_html(str(item.get("id") or ""), mode))
+        parts.extend(self._purchase_offers_html(str(item.get("id") or ""), mode, offer_profile))
         price = item.get("basePrice")
         if isinstance(price, (int, float)) and not isinstance(price, bool):
             parts.append(
@@ -480,8 +482,9 @@ class ItemsPage(QWidget):
         parts.extend(self._quest_requirements_html(str(item.get("id") or "")))
         # Craft and barter relationships belong to the public encyclopedia.
         self.recipes.ensure(mode, self._on_recipes_updated)
-        parts.extend(self._recipe_html(str(item.get("id") or ""), mode))
         self.hideout_requirements.ensure(mode, self._render_details)
+        self._recipe_icons.clear()
+        parts.extend(self._recipe_html(str(item.get("id") or ""), mode, offer_profile))
         parts.extend(self._hideout_html(str(item.get("id") or ""), mode))
         parts.append(
             "<hr><p><small>Personal Hideout station levels, stash inventory and "
@@ -722,9 +725,53 @@ class ItemsPage(QWidget):
             label = f'<a href="item://{esc(item_id)}">{label}</a>'
         if entry.get("reusable"):
             label += " <small>(reusable tool)</small>"
+        if entry.get("functional"):
+            label += " <small>(functional item required)</small>"
+        if type(entry.get("min_level")) is int:
+            label += f" <small>(item level {entry['min_level']}+)</small>"
         return label
 
-    def _single_recipe_html(self, recipe: dict, kind: str) -> str:
+    def _on_recipe_icon(self, url):
+        if any(item_id in url for item_id in self._recipe_icons):
+            QTimer.singleShot(0, self, self._render_details)
+
+    def _recipe_product_html(self, item):
+        label = self._ingredient_html(item)
+        if self.thumbnails is None:
+            return label
+        item_id = item["id"]
+        self._recipe_icons.add(item_id)
+        icon = self.thumbnails.request(item_id)
+        if icon.isNull():
+            return label
+        url = QUrl(f"recipe-icon://{item_id}")
+        self.details.document().addResource(QTextDocument.ResourceType.ImageResource, url,
+                                            icon.pixmap(22, 22).toImage())
+        return f'<img src="{url.toString()}" width="22" height="22"> {label}'
+
+    def _offer_profile(self, mode):
+        try:
+            return self.offer_profile(mode)
+        except (OSError, sqlite3.Error, ValueError):
+            return {}
+
+    def _quest_label(self, quest_id, fallback=""):
+        if not quest_id:
+            return esc(fallback or "Unknown quest")
+        if self._offer_quests is None:
+            self._offer_quests = {row["id"]: row for row in (self.cache.load_tasks(self.mode) or [])
+                                  if isinstance(row, dict) and isinstance(row.get("id"), str)}
+        task = self._offer_quests.get(quest_id)
+        label = (task.get("name") if task else None) or fallback or f"Quest {quest_id[:8]}"
+        return f'<a href="quest://{quest_id}">{esc(label)}</a>' if task else esc(label)
+
+    @staticmethod
+    def _offer_status_html(state, reasons):
+        color = {"Available by known requirements": theme.OLIVE, "Blocked": theme.AMBER, "Unknown": theme.MUTED}[state]
+        reason = f" ({esc(', '.join(reasons))})" if reasons else ""
+        return f'<small style="color:{color}">{state}{reason}</small>'
+
+    def _single_recipe_html(self, recipe: dict, kind: str, profile=None) -> str:
         mode = self.mode
         source = esc(resolve_recipe_source_name(
             mode, recipe, self.recipes, self.hideout_requirements
@@ -738,23 +785,41 @@ class ItemsPage(QWidget):
             hours, remainder = divmod(duration, 3600)
             minutes = (remainder + 59) // 60
             extras.append(f"{hours}h {minutes}m" if hours else f"{minutes}m")
-        if recipe.get("unlock"):
-            extras.append("Quest unlock required")
+        if recipe.get("buy_limit"):
+            extras.append(f"Purchase limit {recipe['buy_limit']}")
+        if recipe.get("game_editions"):
+            extras.append("Edition: " + ", ".join(recipe["game_editions"]))
         head = f"<b>{source}</b>"
         if extras:
-            head += f" <small>({esc(' • '.join(extras))})</small>"
-        required = ", ".join(self._ingredient_html(x) for x in recipe["required"])
-        rewards = ", ".join(self._ingredient_html(x) for x in recipe["rewards"])
+            head += f" <small>({esc(' / '.join(extras))})</small>"
+        quest_id = recipe.get("unlock_id")
+        if recipe.get("unlock"):
+            head += "<br><small>Quest unlock: " + self._quest_label(quest_id, recipe.get("unlock_name") or "") + "</small>"
+        location = recipe.get("source_id") or recipe.get("source")
+        if kind == "crafts" and location and len(location) != 24:
+            location = next((row["station_id"] for row in self.hideout_requirements.stations(mode)
+                             if row.get("station_name", "").casefold() == location.casefold()), location)
+        if kind == "barters":
+            location = trader_name(location)
+        state, reasons = offer_availability(
+            profile or {}, location=location, minimum=level, trader=kind == "barters",
+            quest=quest_id, quest_known=recipe.get("gate_fields_known") and (not recipe.get("unlock") or bool(quest_id)),
+            special=recipe.get("special_requirements", False),
+        )
+        required = ", ".join(self._ingredient_html(x) for x in recipe["required"]) or "No item inputs listed"
+        if recipe.get("quest_items"):
+            required += "; quest items: " + ", ".join(self._ingredient_html(x) for x in recipe["quest_items"])
+        render_output = self._recipe_product_html if kind == "crafts" else self._ingredient_html
+        rewards = ", ".join(render_output(x) for x in recipe["rewards"])
+        status = self._offer_status_html(state, reasons)
         return (
-            f'<p style="margin: 0 0 7px 10px;">{head}<br>'
+            f'<p style="margin: 0 0 7px 10px;">{head}<br>{status}<br>'
             f"<b>Requires:</b> {required}<br>"
             f'<b style="color: {theme.OLIVE};">Gives:</b> {rewards}</p>'
         )
 
-    def _recipe_html(self, item_id: str, mode: str) -> list[str]:
+    def _recipe_html(self, item_id: str, mode: str, profile=None) -> list[str]:
         parts = ["<hr><h3>Crafts &amp; barters</h3>"]
-        if is_seasonal(mode):
-            return parts + ["<p>Seasonal craft and barter integration is unavailable.</p>"]
         sections = (
             ("crafts", "for", "Craft this item"),
             ("crafts", "using", "Used in crafts"),
@@ -762,6 +827,7 @@ class ItemsPage(QWidget):
             ("barters", "using", "Used as barter payment"),
         )
         pending_shown: set[str] = set()
+        profile = self._offer_profile(mode) if profile is None else profile
         for kind, side, title in sections:
             state = self.recipes.status(mode, kind)
             if state == "loading":
@@ -779,7 +845,13 @@ class ItemsPage(QWidget):
                     pending_shown.add(kind)
                 continue
             if state == "empty":
+                if kind not in pending_shown:
+                    parts.append(f"<p>{esc(kind.capitalize())} catalog has not been downloaded.</p>")
+                    pending_shown.add(kind)
                 continue
+            if self.recipes.error(mode, kind) and kind not in pending_shown:
+                parts.append(f"<p><small>Refresh failed. Showing cached {esc(kind)}.</small></p>")
+                pending_shown.add(kind)
             recipes = self.recipes.recipes_for(mode, kind, item_id, side)
             parts.append(f'<h4 style="margin-top: 10px;">{esc(title)} ({len(recipes)})</h4>')
             if not recipes:
@@ -787,7 +859,7 @@ class ItemsPage(QWidget):
                 continue
             limit = len(recipes) if self._recipe_show_all else 12
             for recipe in recipes[:limit]:
-                parts.append(self._single_recipe_html(recipe, kind))
+                parts.append(self._single_recipe_html(recipe, kind, profile))
             if len(recipes) > limit:
                 parts.append(
                     f'<p><a href="recipes://show-all">Show all {len(recipes)} recipes</a></p>'
@@ -796,7 +868,7 @@ class ItemsPage(QWidget):
             parts.append('<p><a href="recipes://collapse">Show fewer recipes</a></p>')
         parts.append(
             '<p><small><a href="recipes://refresh">Refresh crafts &amp; barters</a>. '
-            "Data is cached by PvP/PvE. Recipe costs and profitability "
+            "Catalogs are cached by game profile. Materials and live stock are excluded from access checks. Recipe costs and profitability "
             "are not calculated.</small></p>"
         )
         return parts
@@ -943,93 +1015,46 @@ class ItemsPage(QWidget):
             return f"{value:,.0f}" if float(value).is_integer() else f"{value:g}"
         return "?"
 
-    def _purchase_requirement_html(self, part: dict) -> str:
-        """Show actual required currency/items; never infer a price from summaryCost."""
-        currency = str(part.get("currency") or "")
-        count = self._purchase_number(part.get("count"))
-        if currency:
-            return f"{esc(count)} {esc(currency)}"
-        req_type = str(part.get("type") or "")
-        if req_type == "DogtagRequirement":
-            side = str(part.get("side") or "Any faction")
-            level = part.get("level")
-            label = f"Dogtags ({side}"
-            if type(level) is int:
-                label += f", level {level}+"
-            return f"{esc(label + ')')} ×{esc(count)}"
-        item_id = str(part.get("item_id") or "").lower()
-        if len(item_id) == 24 and all(c in "0123456789abcdef" for c in item_id):
-            name = self._item_names().get(item_id) or f"Item …{item_id[-6:]}"
-            return f'<a href="item://{esc(item_id)}">{esc(name)}</a> ×{esc(count)}'
-        label = req_type.replace("Requirement", "") or "Unknown requirement"
-        return f"{esc(label)} ×{esc(count)}"
-
-    def _purchase_offers_html(self, item_id: str, mode: str) -> list[str]:
-        """Traders selling TO the player, separate from player selling TO traders."""
+    def _purchase_offers_html(self, item_id: str, mode: str, profile=None) -> list[str]:
         parts = ["<hr><h3>Buy from traders</h3>"]
-        if is_seasonal(mode):
-            return parts + ["<p>Seasonal trader purchase offers are unavailable.</p>"]
-        state = self.purchase_offers.status(mode, item_id)
-        if state == "loading":
-            parts.append("<p>Checking current trader purchase offers...</p>")
-            return parts
-        if state == "error":
-            parts.append(
-                f"<p>Trader purchase offers unavailable: "
-                f"{esc(self.purchase_offers.error(mode, item_id))}</p>"
-                '<p><a href="purchase://refresh">Retry offers</a></p>'
-            )
-            return parts
-        offers = self.purchase_offers.offers_for(mode, item_id)
-        if not offers:
-            parts.append("<p>No trader purchase offers found for this item.</p>")
+        catalog = self.trader_prices
+        stamp = catalog.purchase_stamp(mode)
+        rows = catalog.purchases_for(mode, item_id)
+        if not stamp:
+            message = ("Loading trader purchases..." if catalog.is_loading(mode) else
+                       "Trader purchase data is unavailable for this mode.")
+            parts.append(f"<p>{message}</p>")
+        elif not rows:
+            parts.append("<p>No cash purchase offers published for this item.</p>")
         else:
-            cash = [row for row in offers if row.get("cash_only")]
-            barter = [row for row in offers if not row.get("cash_only")]
-            for title, rows in (("Currency purchases", cash), ("Item / special trades", barter)):
-                if not rows:
-                    continue
-                parts.append(f"<h4>{esc(title)} ({len(rows)})</h4><ul>")
-                for offer in rows[:16]:
-                    trader = esc(offer.get("trader") or "Unknown trader")
-                    conditions = []
-                    if type(offer.get("loyalty")) is int:
-                        conditions.append(f"LL {offer['loyalty']}")
-                    if type(offer.get("pmc_level")) is int:
-                        conditions.append(f"PMC level {offer['pmc_level']}+")
-                    if type(offer.get("buy_limit")) is int:
-                        conditions.append(f"Purchase limit {offer['buy_limit']}")
-                    stack = offer.get("stack_count")
-                    stack_text = f" ×{stack}" if type(stack) is int and stack > 1 else ""
-                    price = " + ".join(
-                        self._purchase_requirement_html(req)
-                        for req in offer.get("requirements", [])
-                    )
-                    extras = f" <small>({esc(' • '.join(conditions))})</small>" if conditions else ""
-                    parts.append(f"<li><b>{trader}</b>{esc(stack_text)}{extras}<br>"
-                                 f"<small>Cost:</small> {price}</li>")
-                parts.append("</ul>")
-                if len(rows) > 16:
-                    parts.append(f"<p><small>Showing first 16 of {len(rows)} offers.</small></p>")
-        stamp = self.purchase_offers.fetched_at(mode, item_id)
-        detail = (
-            f"Snapshot: {datetime.fromtimestamp(stamp).strftime('%d %b %Y %H:%M')} (local)"
-            if stamp else "Trader offer availability can change"
-        )
-        parts.append(
-            f"<p><small>{esc(detail)}. "
-            "Loyalty and level requirements are informational, not checks "
-            "against your character. "
-            '<a href="purchase://refresh">Refresh offers</a>. '
-            "No Flea Market prices used.</small></p>"
-        )
-        if state == "stale":
-            parts.append(
-                "<p><small>Refresh failed; showing previously cached offers. "
-                f"{esc(self.purchase_offers.error(mode, item_id))}</small></p>"
-            )
-        elif state == "refreshing":
-            parts.append("<p><small>Updating trader offers...</small></p>")
+            profile = self._offer_profile(mode) if profile is None else profile
+            parts.append("<ul>")
+            for row in rows:
+                conditions = []
+                if row["loyalty"]:
+                    conditions.append(f"LL {row['loyalty']}")
+                if row["pmc_level"]:
+                    conditions.append(f"PMC level {row['pmc_level']}+")
+                if row["buy_limit"]:
+                    conditions.append(f"Purchase limit {row['buy_limit']}")
+                state, reasons = offer_availability(
+                    profile, location=trader_name(row["trader_id"]), minimum=row["loyalty"], trader=True,
+                    quest=row["quest_id"], quest_known=row["quest_known"], pmc_level=row["pmc_level"],
+                )
+                price = f"{self._purchase_number(row['price'])} {row['currency']}" if row["price"] and row["currency"] else (
+                    "Price unverified"
+                )
+                extra = f" <small>({esc(', '.join(conditions))})</small>" if conditions else ""
+                quest = (f"<br>Quest unlock: {self._quest_label(row['quest_id'])}" if row["quest_id"] else "")
+                parts.append(f"<li><b>{esc(row['trader'])}</b>{extra}<br>{esc(price)}{quest}<br>"
+                             f"{self._offer_status_html(state, reasons)}</li>")
+            parts.append("</ul>")
+        if stamp and catalog.purchase_refresh_failed(mode):
+            parts.append("<p><small>Refresh failed. Showing cached purchases.</small></p>")
+        if stamp:
+            parts.append(f"<p><small>Snapshot: {datetime.fromtimestamp(stamp):%d %b %Y %H:%M}. "
+                         "Live stock is unavailable.</small></p>")
+        parts.append('<p><small><a href="purchase://refresh">Refresh offers</a></small></p>')
         return parts
 
     def _summaries_for_mode(self, mode: str) -> list[dict] | None:
@@ -1204,13 +1229,8 @@ class ItemsPage(QWidget):
             self._render_details()
             return
         if url.scheme() == "purchase" and url.host() == "refresh":
-            mode = self.mode
-            item = self.browser.selected_item
-            if isinstance(item, dict):
-                self.purchase_offers.ensure(
-                    mode, str(item.get("id") or ""), self._render_details, force=True
-                )
-                self._render_details()
+            self.trader_prices.ensure(self.mode, force=True)
+            self._render_details()
             return
         if url.scheme() == "recipes":
             action = url.host()
