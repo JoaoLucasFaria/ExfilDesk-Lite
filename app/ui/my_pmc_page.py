@@ -6,6 +6,7 @@ separate from side tasks; existing completion data is never rewritten.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 import html
 import json
 import re
@@ -16,13 +17,16 @@ from PySide6.QtCore import Qt, QSettings, QSignalBlocker, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
-    QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStyle, QTableWidget,
+    QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QSplitter, QStyle, QTableWidget,
     QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
 from app.models.game_modes import is_seasonal, mode_name
 from app.models.pmc_availability import evaluate_quests, QuestEvaluation
-from app.models.pmc_main_goals import MainGoalsEvaluator, main_goal_hand_in_quests, main_goals_catalog_available
+from app.models.pmc_main_goals import (
+    GoalState, MainGoalsEvaluator, main_goal_hand_in_quests,
+    main_goals_catalog_available, seasonal_goal_notice,
+)
 from app.models.pmc_needed_items import NeededItemsProfile
 from app.models.pmc_progression import (
     estimated_unlock_depth, immediate_prerequisites,
@@ -34,7 +38,7 @@ from app.models.pmc_story_gates import BOREAS_C1_HANDOFF
 from app.models.pmc_special_rules import read_prerequisite_groups, resolve_variant_requirements
 from app.models.quest_status import ACTIVE, COMPLETED, FAILED, NOT_STARTED, STATUS_LABELS, status_matches
 from app.models.pmc_visibility import TOUR_STAGES, lane_for
-from app.models.story_catalog import CHAPTERS
+from app.models.story_catalog import CHAPTERS, STORY_PROGRESS_FIELD, load_progress
 from app.ui.story_checklist import StoryChecklist
 from app.ui.table_header_sorting import bind_sort_header
 from app.ui import desktop_theme as theme
@@ -119,15 +123,18 @@ class MyPMCPage(QWidget):
         self._main_goals_inputs = None
         self._main_goal_results = {}
         self._main_goal_items = frozenset()
+        self._seasonal_quests = (None, None, None)
         self._has_goal_rules = main_goals_catalog_available()
-        if self._has_goal_rules:
-            self.main_goals = MyPMCMainGoalsPage(
-                self._track_main_goal, self._observe_main_goal, self._open_main_goal_quest,
-                thumbnails=item_thumbnails, item_names=self._preview_item_names,
-            )
-        else:
-            self.main_goals = QWidget()
-            column = QVBoxLayout(self.main_goals)
+        self.main_goals = MyPMCMainGoalsPage(
+            self._track_main_goal, self._observe_main_goal, self._open_main_goal_quest,
+            thumbnails=item_thumbnails, item_names=self._preview_item_names,
+        )
+        self.main_goals_tab = self.main_goals
+        if not self._has_goal_rules:
+            self.main_goals_tab = QStackedWidget()
+            self.main_goals_tab.addWidget(self.main_goals)
+            legacy = QWidget()
+            column = QVBoxLayout(legacy)
             message = QLabel(RULES_UNAVAILABLE)
             message.setWordWrap(True)
             message.setProperty("role", "warning")
@@ -137,6 +144,7 @@ class MyPMCPage(QWidget):
                 settings_button.clicked.connect(open_data_settings)
                 column.addWidget(settings_button)
             column.addStretch()
+            self.main_goals_tab.addWidget(legacy)
         self.tasks_by_id = {}
         self._quest_statuses = {}
         self._completed_ids = set()
@@ -212,7 +220,7 @@ class MyPMCPage(QWidget):
         self.sections.addTab(self._build_story(), "Story Quests")
         self.sections.addTab(self.hideout, "Hideout")
         self.sections.addTab(self.needed_items, "Needed Items")
-        self.sections.addTab(self.main_goals, "Main Goals")
+        self.sections.addTab(self.main_goals_tab, "Main Goals")
         root.addWidget(self.sections, 1)
         self.sections.currentChanged.connect(self._refresh_hideout)
         self.sections.currentChanged.connect(self._refresh_main_goals)
@@ -697,7 +705,7 @@ class MyPMCPage(QWidget):
     def _open_main_goal(self, goal_id):
         if goal_id is not None:
             self.main_goals.select_goal(goal_id)
-        self.sections.setCurrentWidget(self.main_goals)
+        self.sections.setCurrentWidget(self.main_goals_tab)
 
     def _open_main_goal_quest(self, mode, quest_id):
         entry = self.evaluations.get(quest_id)
@@ -740,17 +748,24 @@ class MyPMCPage(QWidget):
         if item_id in self._main_goal_items:
             self._refresh_main_goals()
 
+    def set_seasonal_quest_state(self, mode, state, tasks=None):
+        if is_seasonal(mode) and mode == self._mode():
+            previous_mode, _, previous_tasks = self._seasonal_quests
+            self._seasonal_quests = (mode, state, tasks if state is None else
+                                     (previous_tasks if previous_mode == mode else None))
+            self.refresh()
+
     def _refresh_main_goals(self, *_):
-        if not self._has_goal_rules:
-            return
-        current = self.sections.currentWidget()
-        if current not in (self.overview, self.main_goals):
-            return
         mode = self._mode()
-        if is_seasonal(mode):
-            self.main_goals.set_snapshot(mode, None, {}, frozenset())
-            self.main_goals.set_message("Seasonal Main Goals rules are not verified.")
-            self.goals_overview.set_snapshot(frozenset(), {})
+        seasonal = is_seasonal(mode)
+        if not self._has_goal_rules:
+            self.main_goals_tab.setCurrentIndex(0 if seasonal else 1)
+            self.goals_overview.set_catalog_available(seasonal)
+            if not seasonal:
+                self.goals_overview.set_snapshot(frozenset(), {})
+                return
+        current = self.sections.currentWidget()
+        if current not in (self.overview, self.main_goals_tab):
             return
         try:
             selection = self.progress.get_main_goals_selection(mode)
@@ -758,6 +773,17 @@ class MyPMCPage(QWidget):
                 self.goals_overview.set_snapshot(selection.tracked, {})
                 return
             results = self._evaluate_main_goals(mode, selection.observations)
+            if seasonal and not self._needed_tasks:
+                results = results.copy()
+                source_mode, state, _ = self._seasonal_quests
+                state = state if source_mode == mode else None
+                message = {
+                    GoalState.LOADING: "Downloading the Seasonal quest catalog?",
+                    GoalState.LOAD_ERROR: "Could not load the Seasonal quest catalog. Use Download PMC Catalogs to retry.",
+                }.get(state, "No Seasonal quest catalog is available for this season.")
+                for goal_id in ("kappa_container", "bigger_pockets"):
+                    if results[goal_id].state != GoalState.COMPLETED:
+                        results[goal_id] = seasonal_goal_notice(goal_id, mode, state or GoalState.UNKNOWN, message)
         except (sqlite3.Error, OSError, ValueError, TypeError):
             self.main_goals.set_snapshot(mode, None, {}, frozenset())
             self.main_goals.set_message("Could not load Main Goals. Reopen the tab to retry.")
@@ -769,6 +795,15 @@ class MyPMCPage(QWidget):
         self.goals_overview.set_snapshot(selection.tracked, results, navigable)
 
     def _evaluate_main_goals(self, mode, observations):
+        if is_seasonal(mode):
+            raw_story = self._profile_settings.value(f"pmc/{mode}/{STORY_PROGRESS_FIELD}")
+            try:
+                done, _ = load_progress(raw_story)
+            except (TypeError, ValueError, RecursionError):
+                done = ()
+            observations = replace(observations, campaign=replace(
+                observations.campaign, tour_checklist_started=any(key.startswith("tour/") for key in done),
+            ))
         catalog = (mode, self._needed_tasks, self._needed_enriched)
         if catalog != self._main_goals_catalog:
             self._main_goals_evaluator = MainGoalsEvaluator(
@@ -776,7 +811,7 @@ class MyPMCPage(QWidget):
             )
             self._main_goals_catalog = catalog
             self._main_goals_inputs = None
-        hand_in_quests = main_goal_hand_in_quests()
+        hand_in_quests = main_goal_hand_in_quests(mode)
         objective_progress = {quest_id: counts for quest_id, counts
                               in self.progress.get_all_quest_objective_progress(mode).items()
                               if quest_id in hand_in_quests}
@@ -1002,6 +1037,8 @@ class MyPMCPage(QWidget):
             self._main_goals_catalog = self._main_goals_evaluator = self._main_goals_inputs = None
             goal_catalog = None
         tasks = self.cache.load_tasks(mode) or []
+        if is_seasonal(mode) and self._seasonal_quests[0] == mode and self._seasonal_quests[2]:
+            tasks = self._seasonal_quests[2]
         if goal_catalog is not None and tasks == goal_catalog[1]:
             tasks = goal_catalog[1]
         self._needed_tasks = tasks

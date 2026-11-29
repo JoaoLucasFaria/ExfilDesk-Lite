@@ -13,13 +13,14 @@ from math import isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from app.models.game_modes import is_seasonal, valid_profile_mode
 from app.models.pmc_availability import evaluate_quests
 from app.models.pmc_special_rules import (
     Requirement, read_failure_requirements, read_prerequisite_groups,
     resolve_variant_requirements,
 )
 from app.models.pmc_story_gates import BOREAS_C1_HANDOFF
-from app.models.pmc_trader_levels import evaluate_trader_gates
+from app.models.pmc_trader_levels import evaluate_trader_gates, trader_name
 from app.models.pmc_visibility import TOUR_STAGES
 from app.models.quest import name_of
 from app.models.quest_dependencies import get_quest_id
@@ -32,6 +33,14 @@ if TYPE_CHECKING:
 
 
 MAIN_GOAL_IDS = ("kappa_container", "bigger_pockets", "escape_tarkov")
+GOAL_NAMES = dict(zip(MAIN_GOAL_IDS, ("Kappa Container", "Bigger Pockets", "Escape Tarkov")))
+COLLECTOR = "5c51aac186f77432ea65c552"
+KAPPA_ITEM = "5c093ca986f7740a1867ab12"
+OLD_PATTERNS = "666314a50aa5c7436c00908a"
+SEASONAL_TASKS_URL = "https://json.tarkov.dev/pvp-season/tasks"
+KORD_BREACH = "pvp-season-69e232a764dfe95549003f0f"
+SEASONAL_PERKS_URL = "https://json.tarkov.dev/pvp-season/season_en"
+SEASONAL_TOUR_SOURCE = "https://escapefromtarkov.party/en/guides/tour-quest-walkthrough/"
 ENDING_IDS = ("survivor", "savior", "debtor", "fallen")
 
 
@@ -42,6 +51,9 @@ class GoalState(str, Enum):
     BLOCKED = "blocked"
     VERIFY = "verify"
     UNKNOWN = "unknown"
+    UNAVAILABLE = "unavailable"
+    LOADING = "loading"
+    LOAD_ERROR = "load_error"
 
 
 @dataclass(frozen=True)
@@ -53,6 +65,7 @@ class CampaignObservations:
     achieved_ending: str | None = None
     armored_case: str | None = None  # kept / gave_to_prapor
     kerman_offer: str | None = None  # accepted / refused
+    tour_checklist_started: bool = False
 
 
 @dataclass(frozen=True)
@@ -169,6 +182,7 @@ class GoalEvaluation:
     campaign_observations: CampaignObservations | None = None
     percentage: int | None = None
     progress_limit: str = ""
+    status_only: bool = False
 
 
 _CATALOG_PATH = Path(__file__).with_name("pmc_main_goals_catalog.json")
@@ -220,7 +234,9 @@ def campaign_ending_names() -> dict[str, str]:
     return {ending["id"]: ending["name"] for ending in _load_catalog()["escape_tarkov"]["endings"]}
 
 
-def main_goal_hand_in_quests() -> frozenset[str]:
+def main_goal_hand_in_quests(mode=None) -> frozenset[str]:
+    if is_seasonal(mode):
+        return frozenset((COLLECTOR, OLD_PATTERNS))
     catalog = _load_catalog()
     return frozenset((catalog["kappa_container"]["quest_id"], catalog["bigger_pockets"]["turn_in"]["quest_id"]))
 
@@ -251,12 +267,12 @@ class MainGoalsEvaluator:
     """Reuse this mode's catalog across evaluations of successive profile snapshots."""
 
     def __init__(self, mode: str, tasks: Sequence[dict] = (), *, enriched_by_id: dict | None = None):
-        if mode not in ("regular", "pve"):
-            raise ValueError("Main Goals mode must be regular or pve.")
+        if not valid_profile_mode(mode):
+            raise ValueError("Invalid Main Goals mode.")
         self.mode = mode
         self._tasks = list(tasks)
         self._by_id = {get_quest_id(task.get("id")): task for task in self._tasks if isinstance(task, dict)}
-        self._enriched = resolve_variant_requirements(self._tasks, enriched_by_id)
+        self._enriched = resolve_variant_requirements(self._tasks, None if is_seasonal(mode) else enriched_by_id)
 
     def evaluate(
         self, profile: NeededItemsProfile, *,
@@ -268,6 +284,15 @@ class MainGoalsEvaluator:
         observations = observations or MainGoalsObservations(self.mode)
         if profile.mode != self.mode or observations.mode != self.mode:
             raise ValueError("Profile, observations and quest catalog must share a game mode.")
+        if goals is not None and set(goals) - set(MAIN_GOAL_IDS):
+            raise ValueError("Unknown Main Goal ID.")
+        if is_seasonal(self.mode):
+            context = _Evaluation(self, profile, observations, inventory or {})
+            return tuple(evaluator(context) for key, evaluator in (
+                ("kappa_container", _seasonal_collector),
+                ("bigger_pockets", _seasonal_pockets),
+                ("escape_tarkov", _seasonal_escape),
+            ) if goals is None or key in goals)
         catalog = _load_catalog()
         _validate_observations(observations, catalog["escape_tarkov"])
         context = _Evaluation(self, profile, observations, inventory or {})
@@ -276,8 +301,6 @@ class MainGoalsEvaluator:
             ("kappa_container", _kappa),
             ("escape_tarkov", _escape_tarkov),
         )
-        if goals is not None and set(goals) - {key for key, _ in evaluators}:
-            raise ValueError("Unknown Main Goal ID.")
         return tuple(evaluate(key, catalog[key], context) for key, evaluate in evaluators
                      if goals is None or key in goals)
 
@@ -294,8 +317,17 @@ class _Evaluation:
     def quests(self):
         # The full catalog supplies valid IDs, exclusive variants and counter producers.
         # One evaluation pass is shared by both quest goals.
+        tasks = self.catalog._tasks
+        if is_seasonal(self.profile.mode):
+            tasks = [
+                {**task, "traderRequirements": [row for row in task["traderRequirements"]
+                                               if not _seasonal_fence_requirement(row)]}
+                if isinstance(task, dict) and get_quest_id(task.get("id")) == COLLECTOR
+                and isinstance(task.get("traderRequirements"), list) else task
+                for task in tasks
+            ]
         return evaluate_quests(
-            self.catalog._tasks, None, self.evaluation_level, self.profile.faction,
+            tasks, None, self.evaluation_level, self.profile.faction,
             self.catalog._enriched, self.profile.trader_levels, self.profile.story_flags,
             mode=self.profile.mode, tour_stage=self.profile.tour_stage,
             quest_statuses=self.profile.quest_statuses,
@@ -314,7 +346,11 @@ class _Evaluation:
         task = self.catalog._by_id.get(quest_id)
         status = self.status(quest_id)
         name = name_of(task.get("name")) if task else fallback or quest_id
-        evidence = _evidence("recorded", "profile") if status != NOT_STARTED else _evidence("catalog", "quests")
+        if is_seasonal(self.profile.mode):
+            evidence = (Evidence("recorded", ("Same-season recorded My PMC progress",))
+                        if status != NOT_STARTED else Evidence("catalog", (SEASONAL_TASKS_URL,)))
+        else:
+            evidence = _evidence("recorded", "profile") if status != NOT_STARTED else _evidence("catalog", "quests")
         if task is None:
             state, reasons = {
                 COMPLETED: (GoalState.COMPLETED, ()),
@@ -322,7 +358,8 @@ class _Evaluation:
                 FAILED: (GoalState.BLOCKED, ("Quest is recorded as Failed. Verify whether it can be retried.",)),
             }.get(status, (GoalState.UNKNOWN, ("Quest is missing from this mode's local catalog.",)))
             if state == GoalState.UNKNOWN:
-                evidence = _evidence("unknown", "quests")
+                evidence = (Evidence("unknown", (SEASONAL_TASKS_URL,)) if is_seasonal(self.profile.mode)
+                            else _evidence("unknown", "quests"))
             stage = GoalStage(quest_id, name, state, evidence, reasons, quest_id, recorded_status=status)
         else:
             extra = (self.catalog._enriched or {}).get(quest_id, {})
@@ -423,7 +460,7 @@ def _quest_goal_state(stages):
     return GoalState.VERIFY
 
 
-def _hand_ins(quest_id, task, saved, inventory, expected_count, audited_item=None):
+def _hand_ins(quest_id, task, saved, inventory, expected_count, audited_item=None, *, evidence=None):
     """Read exactly identified giveItem steps and preserve recorded counts separately."""
     objectives = task.get("objectives")
     if isinstance(objectives, dict):
@@ -445,7 +482,7 @@ def _hand_ins(quest_id, task, saved, inventory, expected_count, audited_item=Non
                 audited_item["item_id"], audited_item["count"], audited_item["found_in_raid"],
             ):
                 continue
-        elif not fir:
+        elif not fir and evidence is None:
             continue
         objective_id = row.get("id")
         objective_id = objective_id if isinstance(objective_id, str) and objective_id and ids[objective_id] == 1 else None
@@ -455,7 +492,7 @@ def _hand_ins(quest_id, task, saved, inventory, expected_count, audited_item=Non
         description = row.get("description")
         verified.append(HandIn(quest_id, objective_id, item_id, description if isinstance(description, str) else item_id,
                                count, fir, delivered, counts.owned if counts else None,
-                               counts.fir if counts else None, _evidence("catalog", "quests")))
+                               counts.fir if counts else None, evidence or _evidence("catalog", "quests")))
         seen_items.add(item_id)
     covered = (len(verified) == len(seen_items) == expected_count
                and raw_count == expected_count and all(row.objective_id for row in verified))
@@ -477,7 +514,24 @@ def _goal_hand_ins(ctx, quest_id, expected_count, audited_item=None):
 
 def tracked_goal_hand_ins(report, selection):
     """Yield current goal demands from exact catalog rows, without quest-route forecasts."""
-    if selection is None or selection.observations.mode != report.mode or not main_goals_catalog_available():
+    if selection is None or selection.observations.mode != report.mode:
+        return
+    if is_seasonal(report.mode):
+        for goal_id, quest_id in (("kappa_container", COLLECTOR), ("bigger_pockets", OLD_PATTERNS)):
+            entry = report.quest_evaluations.get(quest_id)
+            if goal_id not in selection.tracked or entry is None or entry.incompatible:
+                continue
+            if entry.state in (COMPLETED, FAILED, "faction_locked"):
+                continue
+            task = report._tasks[quest_id]
+            if quest_id == COLLECTOR and not _publishes_kappa_reward(task):
+                continue
+            if quest_id == OLD_PATTERNS and selection.observations.expanded_pockets:
+                continue
+            hands, _ = _seasonal_hand_ins(quest_id, task, report.profile.objective_progress, {})
+            yield from ((GOAL_NAMES[goal_id], item) for item in hands if item.objective_id)
+        return
+    if not main_goals_catalog_available():
         return
     catalog = _load_catalog()
     for goal_id in ("kappa_container", "bigger_pockets"):
@@ -746,4 +800,173 @@ def _escape_tarkov(goal_id, spec, ctx):
          GoalSubtotal("confirmed_ending", int(completed), 1)),
         completion, ending_routes=tuple(routes), campaign_observations=facts,
         progress_limit="Chapter coverage is partial. One confirmed outcome completes the campaign goal.",
+    )
+
+
+def seasonal_goal_notice(goal_id, mode, state, detail):
+    evidence = Evidence("unknown", (SEASONAL_TASKS_URL,))
+    return GoalEvaluation(
+        goal_id, GOAL_NAMES[goal_id], detail, mode, state, evidence, (), (), (),
+        GoalCheck(goal_id, GOAL_NAMES[goal_id], state, detail, evidence), status_only=True,
+    )
+
+
+def _seasonal_quest_goal(ctx, goal_id, root, description, coverage, *, checks=(), completed=False):
+    sources = (SEASONAL_TASKS_URL,)
+    if goal_id == "kappa_container" and ctx.profile.mode == KORD_BREACH:
+        sources += (SEASONAL_PERKS_URL,)
+    evidence = Evidence("catalog", sources)
+    # List the published route even when a later quest already has a recorded status.
+    roots = {root: None}
+    pending = [root]
+    while pending:
+        quest_id = pending.pop()
+        stage = ctx.quest_stage(quest_id)
+        for edge in (*stage.all_of, *stage.any_of):
+            if edge.quest_id not in roots:
+                roots[edge.quest_id] = None
+                pending.append(edge.quest_id)
+    task = ctx.catalog._by_id[root]
+    level = task.get("minPlayerLevel")
+    if type(level) is int and level > 0:
+        checks = (_seasonal_threshold("PMC level", ctx.profile.level if ctx.profile.level_recorded else None,
+                                      level, evidence), *checks)
+    hands, covered = _seasonal_hand_ins(root, task, ctx.profile.objective_progress, ctx.inventory)
+    recorded = ctx.status(root)
+    if recorded == NOT_STARTED:
+        stage = ctx.quest_stage(root)
+        blockers = tuple(check.detail for check in checks if check.state == GoalState.BLOCKED)
+        unresolved = tuple(check.detail for check in checks if check.state == GoalState.VERIFY)
+        if blockers or unresolved:
+            gate_state = (GoalState.BLOCKED if blockers or stage.state == GoalState.BLOCKED
+                          else GoalState.VERIFY)
+            ctx.stage_cache[root] = replace(
+                stage, state=gate_state, reasons=tuple(dict.fromkeys((*stage.reasons, *blockers, *unresolved))),
+                uncertainties=tuple(dict.fromkeys((*stage.uncertainties, *unresolved))),
+            )
+    stages = tuple(ctx.quest_stage(quest_id) for quest_id in reversed(roots))
+    state = GoalState.COMPLETED if completed else _quest_goal_state(stages)
+    if recorded == COMPLETED and not completed:
+        state = GoalState.VERIFY
+    detail = ("Collector completion is recorded for this character." if goal_id == "kappa_container"
+              else "Expanded pockets are confirmed for this character.") if completed else description
+    if goal_id == "bigger_pockets" and recorded == COMPLETED and not completed:
+        detail = "Old Patterns is recorded as completed. Confirm expanded pockets on this character."
+    completion = GoalCheck(goal_id, GOAL_NAMES[goal_id], state, detail, evidence, quest_id=root)
+    actions = () if completed else _ordered_actions(tuple(_quest_actions(ctx.quest_path({root: None}))))
+    if recorded == COMPLETED and not completed:
+        actions = (GoalAction("confirm_pockets", detail, GoalState.VERIFY),)
+    subtotals = [GoalSubtotal("seasonal_quests_completed", sum(s.state == GoalState.COMPLETED for s in stages),
+                              len(stages))]
+    if covered and hands:
+        subtotals.append(GoalSubtotal("seasonal_hand_ins", sum(
+            h.recorded_delivered == h.required for h in hands
+        ), len(hands)))
+    return GoalEvaluation(
+        goal_id, GOAL_NAMES[goal_id], description, ctx.profile.mode, state, evidence,
+        stages, actions, tuple(subtotals), completion, unlock_checks=checks, hand_ins=hands,
+        progress_limit=coverage,
+    )
+
+
+def _seasonal_fence_requirement(row):
+    if not isinstance(row, dict):
+        return False
+    value = row.get("value")
+    return (row.get("compareMethod") == ">=" and row.get("requirementType") == "reputation"
+            and trader_name(row.get("trader")) == "Fence" and type(value) in (int, float)
+            and isfinite(value))
+
+
+def _seasonal_hand_ins(quest_id, task, objective_progress, inventory):
+    objectives = task.get("objectives")
+    expected = len(objectives) if isinstance(objectives, (list, dict)) else 0
+    return _hand_ins(quest_id, task, objective_progress.get(quest_id, {}), inventory, expected,
+                     evidence=Evidence("catalog", (SEASONAL_TASKS_URL,)))
+
+
+def _publishes_kappa_reward(task):
+    rewards = task.get("finishRewards") or {}
+    items = rewards.get("items") if isinstance(rewards, dict) else None
+    return isinstance(items, list) and any(
+        isinstance(item, dict) and get_quest_id(item.get("item")) == KAPPA_ITEM for item in items
+    )
+
+
+def _seasonal_collector(ctx):
+    goal_id = "kappa_container"
+    task = ctx.catalog._by_id.get(COLLECTOR, {})
+    if not _publishes_kappa_reward(task):
+        return seasonal_goal_notice(goal_id, ctx.profile.mode, GoalState.UNKNOWN,
+                                    "The Seasonal quest catalog does not confirm Kappa as a Collector reward.")
+    evidence = Evidence("catalog", (SEASONAL_TASKS_URL,))
+    checks = []
+    requirements = task.get("traderRequirements")
+    if isinstance(requirements, list):
+        for requirement in requirements:
+            if not isinstance(requirement, dict) or requirement.get("compareMethod") != ">=":
+                continue
+            trader = trader_name(requirement.get("trader"))
+            kind = requirement.get("requirementType")
+            value = requirement.get("value")
+            if trader and kind == "level" and type(value) is int and 1 <= value <= 4:
+                checks.append(_seasonal_threshold(f"{trader} loyalty", (ctx.profile.trader_levels or {}).get(trader),
+                                                  value, evidence))
+            elif _seasonal_fence_requirement(requirement):
+                checks.append(_seasonal_threshold("Fence reputation", ctx.observations.fence_reputation,
+                                                  value, evidence))
+    coverage = "This route follows the Seasonal catalog's published Collector prerequisites and item requirements."
+    if ctx.profile.mode == KORD_BREACH:
+        coverage += " The Kappa Protocol modifier can grant Kappa immediately. Its selection is not tracked."
+    return _seasonal_quest_goal(
+        ctx, goal_id, COLLECTOR, "Track the Collector route to the Kappa container.", coverage,
+        checks=tuple(checks), completed=ctx.status(COLLECTOR) == COMPLETED,
+    )
+
+
+def _seasonal_threshold(name, observed, minimum, evidence):
+    state = (GoalState.VERIFY if observed is None else
+             GoalState.COMPLETED if observed >= minimum else GoalState.BLOCKED)
+    value = "Verify your current value in game." if observed is None else f"Recorded: {observed}."
+    return GoalCheck(name, name, state, f"{name} requires {minimum}. {value}", evidence, observed)
+
+
+def _seasonal_pockets(ctx):
+    goal_id = "bigger_pockets"
+    observed = ctx.observations.expanded_pockets is True
+    if OLD_PATTERNS not in ctx.catalog._by_id:
+        return seasonal_goal_notice(
+            goal_id, ctx.profile.mode, GoalState.COMPLETED if observed else GoalState.UNKNOWN,
+            "Expanded pockets are confirmed for this character." if observed else
+            "Old Patterns is missing from the Seasonal quest catalog. Its requirements are unverified.",
+        )
+    return _seasonal_quest_goal(
+        ctx, goal_id, OLD_PATTERNS, "Follow Old Patterns and confirm expanded pockets on this character.",
+        "The Seasonal catalog confirms the quest route and hand-in. The pocket reward and edition rules "
+        "are not specified in that catalog.",
+        completed=observed,
+    )
+
+
+def _seasonal_escape(ctx):
+    mode = ctx.profile.mode
+    goal_id = "escape_tarkov"
+    detail = "Seasonal campaign requirements and ending conditions are unverified."
+    if mode != KORD_BREACH:
+        return seasonal_goal_notice(goal_id, mode, GoalState.UNKNOWN, detail)
+    evidence = Evidence("partial", (SEASONAL_TOUR_SOURCE, SEASONAL_TASKS_URL))
+    tour = ctx.profile.tour_stage
+    if "tour" in ctx.observations.campaign.completed_chapters or tour == len(TOUR_STAGES) - 1:
+        state, reason = GoalState.COMPLETED, "Tour completion is recorded for this character."
+    elif ctx.observations.campaign.tour_checklist_started or (type(tour) is int and 0 < tour < len(TOUR_STAGES)):
+        state, reason = GoalState.IN_PROGRESS, "Tour progress is recorded in Story Quests."
+    else:
+        state, reason = GoalState.UNKNOWN, "Record Tour progress in Story Quests."
+    return GoalEvaluation(
+        goal_id, GOAL_NAMES[goal_id], detail, mode,
+        GoalState.IN_PROGRESS if state != GoalState.UNKNOWN else GoalState.VERIFY, evidence,
+        (GoalStage("tour", "Tour", state, evidence, (reason,), chapter_id="tour"),), (),
+        (GoalSubtotal("recorded_completed_chapters", int(state == GoalState.COMPLETED), None),),
+        GoalCheck(goal_id, GOAL_NAMES[goal_id], GoalState.UNKNOWN, detail, evidence),
+        progress_limit="Tour is documented for KORD BREACH. Other chapter requirements and endings remain unverified.",
     )

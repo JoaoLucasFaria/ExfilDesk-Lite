@@ -10,8 +10,9 @@ from PySide6.QtWidgets import (
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from app.models.game_modes import is_seasonal
 from app.models.pmc_main_goals import (
-    GoalState, campaign_ending_names, main_goal_names, main_goals_catalog_available,
+    GOAL_NAMES, GoalState, campaign_ending_names, main_goal_names, main_goals_catalog_available,
 )
 from app.models.quest_status import ACTIVE, STATUS_LABELS
 from app.ui.pmc_collector_gallery import CollectorGallery
@@ -22,11 +23,14 @@ STATE_LABELS = {
     GoalState.COMPLETED: "Completed", GoalState.IN_PROGRESS: "In Progress",
     GoalState.AVAILABLE: "Available", GoalState.BLOCKED: "Blocked",
     GoalState.VERIFY: "Verify", GoalState.UNKNOWN: "Unknown",
+    GoalState.UNAVAILABLE: "Unavailable in this mode",
+    GoalState.LOADING: "Loading", GoalState.LOAD_ERROR: "Load failed",
 }
 STATE_COLORS = {
     label: PMC_STATUS_COLORS[tone] for label, tone in (
         ("Completed", "positive"), ("Available", "available"), ("Active", "active"),
         ("In Progress", "active"), ("Blocked", "negative"), ("Verify", "warning"), ("Unknown", "muted"),
+        ("Unavailable in this mode", "muted"), ("Loading", "muted"), ("Load failed", "warning"),
     )
 }
 SUBTOTAL_LABELS = {
@@ -36,6 +40,8 @@ SUBTOTAL_LABELS = {
     "recorded_fir_hand_ins": "FIR hand-ins recorded",
     "recorded_completed_chapters": "Chapters recorded complete",
     "confirmed_ending": "Confirmed ending",
+    "seasonal_quests_completed": "Published route quests completed",
+    "seasonal_hand_ins": "Hand-ins recorded complete",
 }
 GOAL_ICONS = {
     "kappa_container": QStyle.StandardPixmap.SP_DriveHDIcon,
@@ -118,9 +124,9 @@ class _GoalCard(QFrame):
             self.description.setText(goal.description if goal else "")
             _status_label(self.state, goal)
             summary = ""
-            if goal:
-                subtotal = goal.subtotals[-1] if goal.id == "kappa_container" else goal.subtotals[0]
-                summary = _subtotal_text(subtotal)
+            if goal and goal.subtotals:
+                summary = (_card_summary(goal) if is_seasonal(goal.mode) else
+                           _subtotal_text(goal.subtotals[-1 if goal.id == "kappa_container" else 0]))
             self.summary.setText(summary)
             self.next_action.setText(goal.actions[0].text if goal and goal.actions else "")
         self.summary.setVisible(bool(self.summary.text()))
@@ -136,8 +142,9 @@ class MyPMCMainGoalsPage(QWidget):
         self.mode = None
         self.selection = None
         self.goals = {}
-        self.names = main_goal_names()
-        self.endings = campaign_ending_names()
+        legacy_rules = main_goals_catalog_available()
+        self.names = main_goal_names() if legacy_rules else GOAL_NAMES
+        self.endings = campaign_ending_names() if legacy_rules else {}
         self.selected_id = next(iter(self.names))
         self._icons = {}
         self._detail_key = None
@@ -339,13 +346,18 @@ class MyPMCMainGoalsPage(QWidget):
         tracked = selection.tracked if selection is not None else ()
         for key, card in self.cards.items():
             card.update_goal(goals.get(key))
-            card.track.setEnabled(selection is not None)
+            goal = goals.get(key)
+            card.track.setEnabled(selection is not None and
+                                  (goal is None or goal.state != GoalState.UNAVAILABLE or key in tracked))
             with QSignalBlocker(card.track):
                 card.track.setChecked(key in tracked)
         self.controls.setEnabled(selection is not None)
         facts = selection.observations if selection is not None else None
         old = previous.observations if previous is not None and previous_mode == mode else None
         self._sync_controls(facts, old)
+        self._control_pages["escape_tarkov"].setVisible(
+            self.selected_id == "escape_tarkov" and not is_seasonal(mode),
+        )
         self._show_details()
 
     def _sync_controls(self, facts, old):
@@ -376,7 +388,7 @@ class MyPMCMainGoalsPage(QWidget):
         for key, card in self.cards.items():
             card.set_selected(key == self.selected_id)
         for key, page in self._control_pages.items():
-            page.setVisible(key == self.selected_id)
+            page.setVisible(key == self.selected_id and (key != "escape_tarkov" or not is_seasonal(self.mode)))
         self._show_details()
         self.card_scroll.ensureWidgetVisible(self.cards[self.selected_id], 0, 6)
 
@@ -398,8 +410,10 @@ class MyPMCMainGoalsPage(QWidget):
         self.detail_description.setText(goal.description if goal else "")
         _status_label(self.detail_state, goal)
         self.detail.clear()
-        self.collector_gallery.setVisible(selected == "kappa_container" and goal is not None)
-        if goal is None:
+        has_details = goal is not None and not goal.status_only
+        self.detail.setVisible(has_details or not is_seasonal(self.mode))
+        self.collector_gallery.setVisible(selected == "kappa_container" and has_details)
+        if not has_details:
             return
         status = self._section("completion", "Completion and progress")
         if selected == "kappa_container":
@@ -421,14 +435,15 @@ class MyPMCMainGoalsPage(QWidget):
                           else STATE_LABELS[action.state],
                           quest_id=action.quest_id if action.can_open_quest else None)
         if goal.unlock_checks:
-            unlocks = self._section("unlocks", "Collector unlock requirements")
+            title = "Quest unlock requirements" if is_seasonal(goal.mode) else "Collector unlock requirements"
+            unlocks = self._section("unlocks", title)
             for check in goal.unlock_checks:
                 parent = self._row(unlocks, check.name, STATE_LABELS[check.state], detail=check.detail)
                 self._row(parent, check.detail, quest_id=check.quest_id)
                 if check.accepted_quest_statuses and isinstance(check.observed, str):
                     self._row(parent, f"Recorded quest status · {STATUS_LABELS.get(check.observed, check.observed)}")
 
-        stages = self._section("stages", "Chapters" if goal.ending_routes else "Quest progression")
+        stages = self._section("stages", "Chapters" if selected == "escape_tarkov" else "Quest progression")
         names = {step.id: step.name for step in goal.stages}
         for index, step in enumerate(goal.stages):
             name = f"{index + 1}. {step.name}" if selected == "bigger_pockets" and index < 5 else step.name
@@ -534,13 +549,15 @@ class MainGoalsOverview(QWidget):
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(5)
-        if not main_goals_catalog_available():
-            column.addWidget(_label(RULES_UNAVAILABLE))
-            return
+        self.rules_notice = _label(RULES_UNAVAILABLE)
+        column.addWidget(self.rules_notice)
+        legacy_rules = main_goals_catalog_available()
+        self.rules_notice.setVisible(not legacy_rules)
         self.invite = QPushButton("Choose goals to track")
         self.invite.clicked.connect(lambda: open_goal(None))
         column.addWidget(self.invite, 0, Qt.AlignmentFlag.AlignLeft)
-        for goal_id, name in main_goal_names().items():
+        self.invite.setVisible(legacy_rules)
+        for goal_id, name in (main_goal_names() if legacy_rules else GOAL_NAMES).items():
             wrapper = QWidget()
             row = QHBoxLayout(wrapper)
             row.setContentsMargins(0, 0, 0, 0)
@@ -559,6 +576,10 @@ class MainGoalsOverview(QWidget):
             wrapper.hide()
             column.addWidget(wrapper)
 
+    def set_catalog_available(self, available):
+        self.rules_notice.setVisible(not available)
+        self.invite.setVisible(available and (self._snapshot is None or not self._snapshot[0]))
+
     def _open_action(self, goal_id, quest_id):
         goal = self._snapshot[1].get(goal_id)
         if goal is not None and quest_id in self._snapshot[2]:
@@ -569,12 +590,12 @@ class MainGoalsOverview(QWidget):
         if self._snapshot == key:
             return
         self._snapshot = key
-        self.invite.setVisible(not tracked)
+        self.invite.setVisible(self.rules_notice.isHidden() and not tracked)
         for goal_id, (wrapper, _, state, summary) in self.rows.items():
             goal = goals.get(goal_id)
             wrapper.setVisible(goal_id in tracked)
             _status_label(state, goal)
-            parts = [escape(_card_summary(goal))]
+            parts = [escape(goal.description if goal and goal.status_only else _card_summary(goal))]
             if goal and goal.actions:
                 action = goal.actions[0]
                 text = escape(action.text)

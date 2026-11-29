@@ -32,7 +32,7 @@ from app.ui.companion_overlay import CompanionOverlay
 from app.services.item_catalog import ItemCatalog
 from app.models.quest_status import ACTIVE, COMPLETED, NOT_STARTED, STATUS_LABELS
 from app.models.guide_catalog import GuideCatalog
-from app.models.pmc_main_goals import configure_main_goals_catalog
+from app.models.pmc_main_goals import GoalState, configure_main_goals_catalog
 from app.services.guide_images import GuideImageCache
 from app.services.item_key_guides import KeyDetailsCatalog
 from app.ui.guide_viewer import GuideDialog
@@ -1309,7 +1309,7 @@ class TarkovWikiLite(QMainWindow):
                 return
             self.load_tasks(force=True)
             self.items_page.hideout_requirements.ensure(mode, self.pmc_page.refresh, force=True)
-            self._show_catalog_download("Refreshing Seasonal quests and Hideout. Supplemental rules are unavailable.")
+            self._show_catalog_download("Refreshing Seasonal quests and Hideout. Main Goals use the Seasonal quest catalog.")
             return
         if self.cache.prefer_bundle:
             self._show_catalog_download(
@@ -1383,6 +1383,8 @@ class TarkovWikiLite(QMainWindow):
                 return
 
         # Request fresh data if the cache is unavailable
+        if is_seasonal(mode):
+            self.pmc_page.set_seasonal_quest_state(mode, GoalState.LOADING)
         self.status.setText("Downloading quest data...")
         self.refresh_home_pins()
 
@@ -1455,6 +1457,7 @@ class TarkovWikiLite(QMainWindow):
         )
 
 
+        tasks_cached = False
         try:
             self.cache.save_tasks(mode, tasks)
 
@@ -1464,12 +1467,16 @@ class TarkovWikiLite(QMainWindow):
             )
 
         else:
+            tasks_cached = True
             self.status.setText(
                 f"Downloaded {len(tasks)} quests"
             )
 
         self.set_tasks(tasks)
-        self.pmc_page.refresh()
+        if is_seasonal(mode):
+            self.pmc_page.set_seasonal_quest_state(mode, None, None if tasks_cached else tasks)
+        else:
+            self.pmc_page.refresh()
 
 
     def show_error(self, message: str) -> None:
@@ -1478,6 +1485,9 @@ class TarkovWikiLite(QMainWindow):
             self.set_tasks(cached)
             self.status.setText(f"Quest update failed. Showing the existing catalog. {message}")
             return
+        mode = self.mode.currentData()
+        if is_seasonal(mode):
+            self.pmc_page.set_seasonal_quest_state(mode, GoalState.LOAD_ERROR)
         self.status.setText("Could not download quests")
         self.details.setHtml(
             f"<h2>Connection error</h2><p>{esc(message)}</p>"
