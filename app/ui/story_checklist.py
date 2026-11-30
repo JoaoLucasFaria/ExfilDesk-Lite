@@ -1,23 +1,25 @@
 """Manual chapter objectives, branches, and coverage details."""
 
-import json
-
-from PySide6.QtCore import QSettings, QSignalBlocker, Qt
+from PySide6.QtCore import QSettings, QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from app.models.story_catalog import (
-    C1_OBJECTIVE, CHAPTERS, DECISIONS, OBJECTIVES, STORY_PROGRESS_FIELD,
-    active_objectives, blocked, load_progress, next_objective,
+    C1_OBJECTIVE, DECISIONS, EMPTY_STORY_PROGRESS, KORD_BREACH, OBJECTIVES,
+    TOUR_COMPLETION, TOUR_STAGES, read_story_progress, seasonal_tour_next, seasonal_tour_progress, story_chapters,
+    active_objectives, blocked, next_objective, write_story_progress,
 )
 
-EMPTY_PROGRESS = '{"done":[],"choices":{}}'
+EMPTY_PROGRESS = EMPTY_STORY_PROGRESS
 
 
 class StoryChecklist(QWidget):
-    def __init__(self, profile, mode, boreas_checkbox):
+    progress_changed = Signal()
+
+    def __init__(self, profile, mode, boreas_checkbox, legacy_stage=lambda: None):
         super().__init__()
         self.profile = profile
         self.mode = mode
+        self.legacy_stage = legacy_stage
         self.boreas_checkbox = boreas_checkbox
         self.boreas_checkbox.setParent(self)
         self.boreas_checkbox.hide()
@@ -59,16 +61,14 @@ class StoryChecklist(QWidget):
         return label
 
     def show_chapter(self, chapter_id):
-        self._chapter = CHAPTERS[chapter_id]
+        self._chapter = chapter_id
         self.refresh()
-
-    def _key(self):
-        return f"pmc/{self.mode()}/{STORY_PROGRESS_FIELD}"
 
     def _save(self, done, choices):
         if self._writable:
-            self.profile.setValue(self._key(), json.dumps({"done": sorted(done), "choices": choices}))
-            self.profile.sync()
+            write_story_progress(self.profile, self.mode(), done, choices)
+            if self.profile.status() == QSettings.Status.NoError:
+                self.progress_changed.emit()
         self.refresh()
 
     def _mark(self, key, checked):
@@ -88,11 +88,13 @@ class StoryChecklist(QWidget):
         self._save(self._done, choices)
 
     def refresh(self):
-        chapter = self._chapter
-        if chapter is None:
+        if self._chapter is None:
             return
+        mode = self.mode()
+        chapter = story_chapters(mode)[self._chapter]
+        seasonal_tour = mode == KORD_BREACH and chapter.id == "tour"
         try:
-            self._done, self._choices = load_progress(self.profile.value(self._key(), EMPTY_PROGRESS))
+            self._done, self._choices = read_story_progress(self.profile, mode)
             self._done.discard(C1_OBJECTIVE)
             self._writable = self.profile.status() == QSettings.Status.NoError
         except (ValueError, TypeError, RecursionError):
@@ -100,7 +102,11 @@ class StoryChecklist(QWidget):
         done = self._done | ({C1_OBJECTIVE} if self.boreas_checkbox.isChecked() else set())
         active = active_objectives(chapter, self._choices)
         required = [obj for obj in active if not obj.optional]
-        next_step = next_objective(chapter, done, self._choices)
+        guidance = ""
+        if seasonal_tour:
+            next_step, guidance = seasonal_tour_next(done, self._choices, self.legacy_stage())
+        else:
+            next_step = next_objective(chapter, done, self._choices)
         needs_choice = any(self._choices.get(obj.decision) not in dict(DECISIONS[obj.decision].options)
                            for obj in chapter.objectives if obj.decision)
         finished = sum(obj.key in done for obj in required)
@@ -114,27 +120,43 @@ class StoryChecklist(QWidget):
         else:
             state = "In progress" if any(obj.key in done for obj in active) else "Not started"
         self.summary.setText(f"{chapter.title} \u00b7 {chapter.coverage}")
-        self.progress_caption.setText(f"{finished}/{len(required)} required \u00b7 {state}")
+        if seasonal_tour:
+            count, total, _, _, status = seasonal_tour_progress(done, self.legacy_stage())
+            self.progress_caption.setText(f"{count}/{total} tracked steps marked. {status}.")
+        elif chapter.objectives:
+            self.progress_caption.setText(f"{finished}/{len(required)} required \u00b7 {state}")
+        else:
+            self.progress_caption.setText("No verified objectives to track.")
+
         self.guidance.setText(chapter.entry)
         self.next_caption.setText(
             "Next tracked objective: " + next_step.description if next_step
+            else guidance if seasonal_tour
             else "All applicable tracked requirements marked." if required and not needs_choice and finished == len(required)
             else "No tracked objective is currently available."
         )
+        self.next_caption.setVisible(bool(chapter.objectives and self.next_caption.text()))
         message = ("Record the applicable decision to show its branch." if needs_choice else "")
         if needs_choice and chapter.id == "boreas":
             message = "Record the armored-case decision in Falling Skies to show the corresponding Boreas step."
         self.notice.setText(message if self._writable else "Story progress is unreadable or could not be saved.")
         self.notice.setVisible(bool(self.notice.text()))
         self.gaps.setText(chapter.gaps)
-        links = " · ".join(f'<a href="{url}">{"Aquapado" if i == 0 else url.split("/")[2]}</a>'
-                           for i, url in enumerate(chapter.sources))
-        self.references.setText(f"{links} · {chapter.revision}")
+        links = " · ".join(f'<a href="{url}">{url.split("/")[2]}</a>'
+                           for url in chapter.sources)
+        self.references.setText(f"{links} \u00b7 {chapter.revision}" if links else "")
+        self.references.setVisible(bool(links))
 
         signature = (chapter.id, self.mode(), tuple(sorted(self._choices.items())))
         if signature != self._signature:
             self._rebuild(chapter, active)
             self._signature = signature
+        if seasonal_tour:
+            with QSignalBlocker(self.confirm_tour):
+                legacy_complete = self.legacy_stage() == len(TOUR_STAGES) - 1
+                self.confirm_tour.setChecked(legacy_complete or TOUR_COMPLETION in self._done)
+                self.confirm_tour.setEnabled(self._writable and not legacy_complete)
+                self.confirm_tour.setToolTip("Completion came from the saved Tour milestones." if legacy_complete else "")
         for obj in active:
             checkbox, status = self._rows[obj.key]
             checked = obj.key in done
@@ -181,6 +203,10 @@ class StoryChecklist(QWidget):
             self.content.addWidget(choice)
             self.content.addWidget(self._label("muted", decision.consequence))
 
+        if self.mode() == KORD_BREACH and chapter.id == "tour":
+            self.confirm_tour = QCheckBox("I confirmed Tour complete in game")
+            self.confirm_tour.toggled.connect(lambda checked: self._mark(TOUR_COMPLETION, checked))
+            self.content.addWidget(self.confirm_tour)
         if active:
             self.content.addWidget(self._label("sectionTitle", "Objectives"))
         for obj in active:

@@ -42,7 +42,7 @@ UNRESOLVED_START_SOURCES = {
 }
 
 
-def collect_trader_requirements(task: dict, enriched: dict) -> tuple[list[dict], tuple[str, ...]]:
+def collect_trader_requirements(task: dict, enriched: dict, *, include_curated=True) -> tuple[list[dict], tuple[str, ...]]:
     """Return all known trader gates, plus schema warnings.
 
     Current snapshot has three shapes:
@@ -92,7 +92,7 @@ def collect_trader_requirements(task: dict, enriched: dict) -> tuple[list[dict],
                 })
 
     qid = task.get('id')
-    for trader, level in CURATED_TRADER_GATES.get(qid, ()):
+    for trader, level in (CURATED_TRADER_GATES.get(qid, ()) if include_curated else ()):
         result.append({
             'trader': trader, 'kind': 'loyalty',
             'compareMethod': '>=', 'value': level,

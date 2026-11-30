@@ -277,6 +277,8 @@ class GuideCatalog:
         return ("Checkout guides" if GUIDES_DIR.is_dir() else "No catalog available"), GUIDES_DIR
 
     def lookup(self, task):
+        if task.get("seasonalQuestline"):
+            return QuestGuide(message="Image guide unavailable for this Seasonal quest.")
         quest = str(task.get("id") or "")
         version, guides = self.active_wiki()
         if version and quest in guides:

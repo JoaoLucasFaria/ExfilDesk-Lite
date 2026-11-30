@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from app.branding import COMPANION_TITLE
 from app.models.game_modes import mode_name, valid_profile_mode
 from app.models.quest import name_of
+from app.models.seasonal_questline import with_seasonal_questline
 from app.models.quest_status import ACTIVE, FAILED, STATUS_LABELS
 from app.services.cache_manager import CacheManager
 from app.services.progress_manager import ProgressManager
@@ -42,7 +43,7 @@ def pinned_tasks(progress, cache, mode):
     if not pinned:
         return []
     indexed = {
-        str(task["id"]): task for task in (cache.load_tasks(mode) or [])
+        str(task["id"]): task for task in with_seasonal_questline(mode, cache.load_tasks(mode) or [])
         if isinstance(task, dict) and task.get("id")
     }
     return [(quest_id, indexed.get(quest_id)) for quest_id in pinned]

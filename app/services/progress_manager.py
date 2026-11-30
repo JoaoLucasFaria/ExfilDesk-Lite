@@ -7,7 +7,9 @@ from pathlib import Path
 
 from app.models.game_modes import LEGACY_MODES, SQL_PROFILE_MODE, valid_profile_mode
 from app.models.pmc_item_inventory import ItemInventory, MAX_ITEM_COUNT
-from app.models.quest_status import COMPLETED, NOT_STARTED, STATUS_LABELS
+from app.models.quest_status import ACTIVE, COMPLETED, FAILED, NOT_STARTED, STATUS_LABELS
+from app.models.seasonal_questline import local_seasonal_quest, seasonal_quest_id, seasonal_questline
+from app.models.story_catalog import read_story_progress, write_story_progress
 from app.services.item_recipe_catalog import _valid_id
 
 
@@ -17,6 +19,7 @@ class ProgressManager:
     VALID_MODES = LEGACY_MODES
 
     def __init__(self, database_path: Path, *, start_onboarding=False) -> None:
+        self.story_profile = None
         self.database_path = Path(database_path)
 
         self.database_path.parent.mkdir(
@@ -171,6 +174,44 @@ class ProgressManager:
         if not isinstance(quest_id, str) or not quest_id:
             raise ValueError("Invalid quest ID.")
 
+    def _seasonal_progress(self, mode, quest_id):
+        if self.story_profile is None:
+            return None
+        return local_seasonal_quest(mode, quest_id)
+
+    @staticmethod
+    def _story_quest_status(quest, done):
+        if quest.completion_key in done:
+            return COMPLETED
+        if quest.progress_key("failed") in done:
+            return FAILED
+        if quest.acceptance_key in done:
+            return ACTIVE
+        return NOT_STARTED
+
+    def _story_quest_statuses(self, mode):
+        catalog = seasonal_questline(mode)
+        if self.story_profile is None or catalog is None:
+            return {}
+        done = self._read_story_done(mode)
+        return {
+            seasonal_quest_id(mode, quest.key): status
+            for quest in catalog.quests.values()
+            if (status := self._story_quest_status(quest, done)) != NOT_STARTED
+        }
+
+    def _read_story_done(self, mode):
+        try:
+            done, _ = read_story_progress(self.story_profile, mode)
+            return done
+        except (TypeError, ValueError, RecursionError):
+            return set()
+
+    def _write_story_quest(self, mode, done, choices):
+        write_story_progress(self.story_profile, mode, done, choices)
+        if self.story_profile.status().value:
+            raise OSError("Could not save Seasonal quest progress.")
+
     def get_state(self, mode: str, quest_id: str) -> dict:
         """Return the recorded status and the existing completion/pin view."""
         self._validate(mode, quest_id)
@@ -180,6 +221,9 @@ class ProgressManager:
                 WHERE mode = ? AND quest_id = ?
             """, (mode, quest_id)).fetchone()
         status, pinned = row or (NOT_STARTED, 0)
+        if quest := self._seasonal_progress(mode, quest_id):
+            done = self._read_story_done(mode)
+            status = self._story_quest_status(quest, done)
         return {"status": status, "completed": status == COMPLETED, "pinned": bool(pinned)}
 
     def set_quest_status(self, mode: str, quest_id: str, status: str) -> None:
@@ -187,6 +231,21 @@ class ProgressManager:
         self._validate(mode, quest_id)
         if not isinstance(status, str) or status not in STATUS_LABELS:
             raise ValueError("Invalid quest status.")
+        if quest := self._seasonal_progress(mode, quest_id):
+            done, choices = read_story_progress(self.story_profile, mode)
+            failed_key = quest.progress_key("failed")
+            done.difference_update((quest.completion_key, failed_key))
+            if status == COMPLETED:
+                done.add(quest.completion_key)
+            elif status == ACTIVE:
+                done.add(quest.acceptance_key)
+            elif status == FAILED:
+                done.discard(quest.acceptance_key)
+                done.add(failed_key)
+            else:
+                done.discard(quest.acceptance_key)
+            self._write_story_quest(mode, done, choices)
+            return
         with closing(self._connect()) as connection:
             with connection:
                 connection.execute("""
@@ -202,6 +261,12 @@ class ProgressManager:
             self.set_quest_status(mode, quest_id, COMPLETED)
             return
         self._validate(mode, quest_id)
+        if quest := self._seasonal_progress(mode, quest_id):
+            done, choices = read_story_progress(self.story_profile, mode)
+            if quest.completion_key in done:
+                done.remove(quest.completion_key)
+                self._write_story_quest(mode, done, choices)
+            return
         with closing(self._connect()) as connection:
             with connection:
                 connection.execute("""
@@ -212,6 +277,12 @@ class ProgressManager:
     def complete_pinned_quest(self, mode: str, quest_id: str) -> bool:
         """Complete a quest still on the active pin list, preserving its pin."""
         self._validate(mode, quest_id)
+        if self._seasonal_progress(mode, quest_id):
+            state = self.get_state(mode, quest_id)
+            if state["completed"] or not state["pinned"]:
+                return False
+            self.set_completed(mode, quest_id, True)
+            return True
         with closing(self._connect()) as connection, connection:
             changed = connection.execute("""
                 UPDATE quest_progress SET status = ?, updated_at = CURRENT_TIMESTAMP
@@ -239,7 +310,9 @@ class ProgressManager:
             rows = connection.execute("""
                 SELECT quest_id FROM quest_progress WHERE mode = ? AND status = ?
             """, (mode, COMPLETED)).fetchall()
-        return {row[0] for row in rows}
+        return {row[0] for row in rows} | {
+            qid for qid, status in self._story_quest_statuses(mode).items() if status == COMPLETED
+        }
 
     def get_quest_statuses(self, mode: str) -> dict[str, str]:
         """Read one mode's status snapshot. Missing IDs are Not Started."""
@@ -249,7 +322,7 @@ class ProgressManager:
             rows = connection.execute("""
                 SELECT quest_id, status FROM quest_progress WHERE mode = ? AND status <> ?
             """, (mode, NOT_STARTED)).fetchall()
-        return dict(rows)
+        return dict(rows) | self._story_quest_statuses(mode)
 
     def get_pinned_quests(self, mode: str, *, include_completed: bool = True) -> list[str]:
         """Return saved pins, optionally excluding completed quests from active lists."""
@@ -265,7 +338,8 @@ class ProgressManager:
                 ORDER BY updated_at DESC
             """, (mode, include_completed, COMPLETED)).fetchall()
 
-        return [row[0] for row in rows]
+        story_statuses = {} if include_completed else self._story_quest_statuses(mode)
+        return [row[0] for row in rows if story_statuses.get(row[0]) != COMPLETED]
 
     
     def get_objective_progress(
@@ -281,6 +355,8 @@ class ProgressManager:
         if not objective_id:
             raise ValueError("Invalid objective ID.")
 
+        if quest := self._seasonal_progress(mode, quest_id):
+            return self.get_quest_objective_progress(mode, quest_id).get(objective_id, 0)
         with closing(self._connect()) as connection:
             row = connection.execute("""
                 SELECT progress
@@ -310,6 +386,17 @@ class ProgressManager:
         if type(progress) is not int or progress < 0:
             raise ValueError("Progress must be a non-negative integer.")
 
+        if quest := self._seasonal_progress(mode, quest_id):
+            if objective_id not in dict(quest.objectives) or progress > 1:
+                raise ValueError("Invalid Seasonal objective progress.")
+            done, choices = read_story_progress(self.story_profile, mode)
+            key = quest.progress_key(objective_id)
+            if progress:
+                done.add(key)
+            else:
+                done.discard(key)
+            self._write_story_quest(mode, done, choices)
+            return
         with closing(self._connect()) as connection:
             with connection:
                 connection.execute("""
@@ -332,6 +419,9 @@ class ProgressManager:
     
         self._validate(mode, quest_id)
     
+        if quest := self._seasonal_progress(mode, quest_id):
+            done = self._read_story_done(mode)
+            return {step: 1 for step, _ in quest.objectives if quest.progress_key(step) in done}
         with closing(self._connect()) as connection:
             rows = connection.execute("""
                 SELECT objective_id, progress
@@ -355,6 +445,13 @@ class ProgressManager:
             result = {}
             for quest_id, objective_id, value in rows:
                 result.setdefault(quest_id, {})[objective_id] = int(value)
+        catalog = seasonal_questline(mode)
+        if self.story_profile is not None and catalog:
+            done = self._read_story_done(mode)
+            for quest in catalog.quests.values():
+                counts = {step: 1 for step, _ in quest.objectives if quest.progress_key(step) in done}
+                if counts:
+                    result[seasonal_quest_id(mode, quest.key)] = counts
         return result
 
     def get_hideout_levels(self, mode: str, *, station_ids=()) -> dict[str, int]:

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from app.models.game_modes import is_seasonal
 from app.models.quest import name_of
+from app.models.seasonal_questline import seasonal_quest_id, seasonal_questline
 from app.models.quest_dependencies import get_quest_id
 from app.models.pmc_special_rules import (
     Requirement, read_failed_by, read_failure_requirements, read_prerequisite_groups,
@@ -14,7 +16,7 @@ from app.models.quest_status import (
     ACTIVE, COMPLETE, COMPLETED, FAILED, NOT_STARTED, STATUS_LABELS,
     TRACKED_REQUIREMENT_STATUSES, status_matches,
 )
-from app.models.pmc_trader_levels import evaluate_trader_gates, evaluate_issuer_access
+from app.models.pmc_trader_levels import evaluate_trader_gates, evaluate_issuer_access, trader_name
 from app.models.pmc_story_gates import TOUR_GATES_BY_QUEST, story_blockers, resolved_initial_dialogue, evaluate_tour_gate
 from app.models.pmc_requirement_catalog import collect_trader_requirements, UNRESOLVED_START_REQUIREMENTS
 from app.models.pmc_group_gates import (
@@ -92,7 +94,26 @@ def evaluate_quests(
         if any(not isinstance(status, str) or status not in STATUS_LABELS for status in statuses.values()):
             raise ValueError('Invalid recorded quest status.')
     completed = {qid for qid, status in statuses.items() if status == COMPLETED}
-    enriched_by_id = resolve_variant_requirements(tasks, enriched_by_id)
+    seasonal = is_seasonal(mode)
+    enriched_by_id = None if seasonal else resolve_variant_requirements(tasks, enriched_by_id)
+    if seasonal:
+        trader_levels = dict(trader_levels or {})
+        # Published unlock rewards establish access without assuming a higher LL.
+        for task in tasks:
+            if not isinstance(task, dict):
+                continue
+            status = statuses.get(get_quest_id(task.get('id')))
+            reward_fields = ('startRewards', 'finishRewards') if status == COMPLETED else (
+                ('startRewards',) if status == ACTIVE else ()
+            )
+            for field in reward_fields:
+                rewards = task.get(field)
+                unlocks = rewards.get('traderUnlock') if isinstance(rewards, dict) else None
+                if isinstance(unlocks, list):
+                    for trader in unlocks:
+                        name = trader_name(trader)
+                        if name:
+                            trader_levels.setdefault(name, 1)
     # Counter membership comes from the rule catalog. A refreshed quest cache
     # can omit a quest whose same-mode completion is still valid.
     group_counts = count_group_completions(completed, mode, faction)
@@ -121,6 +142,8 @@ def evaluate_quests(
         required_faction = task.get('factionName')
         if isinstance(required_faction, dict):
             required_faction = required_faction.get('name')
+        if seasonal and required_faction is None:
+            unknown.append('Faction requirement not published')
         if required_faction is None:
             required_faction = 'Any'
         if not isinstance(required_faction, str):
@@ -144,6 +167,8 @@ def evaluate_quests(
         extra_level = enriched.get('minPlayerLevel')
         if type(extra_level) in (int, float) and extra_level > 0:
             minimum = max(minimum, extra_level) if type(minimum) in (int, float) else extra_level
+        if seasonal and minimum is None:
+            unknown.append('Minimum PMC level not published')
         if minimum is None:
             minimum = 1
         if type(minimum) not in (int, float):
@@ -153,6 +178,8 @@ def evaluate_quests(
 
         pending_pmc_level = minimum if type(minimum) is int and minimum > level else None
         level_blockers = tuple(blockers) if pending_pmc_level is None else ()
+        if seasonal and not isinstance(task.get('taskRequirements'), list):
+            unknown.append('Quest prerequisites not published')
         and_requirements, alternative_edges, parse_errors = read_prerequisite_groups(task, enriched)
         alternatives = tuple(edge.quest_id for edge in alternative_edges)
         unknown.extend(parse_errors)
@@ -242,27 +269,37 @@ def evaluate_quests(
 
         # Story milestones are not part of the public side-quest prerequisite
         # schema. Apply only independently verified quest-ID relationships.
-        blockers.extend(story_blockers(qid, story_flags))
-        tour_blockers, tour_unknown = evaluate_tour_gate(qid, tour_stage)
+        if not seasonal:
+            blockers.extend(story_blockers(qid, story_flags))
+        tour_blockers, tour_unknown = ((), ()) if seasonal else evaluate_tour_gate(qid, tour_stage)
         pending_tour_stage = TOUR_GATES_BY_QUEST[qid][0] if tour_blockers else None
         blockers.extend(tour_blockers)
         unknown.extend(tour_unknown)
 
         # Issuing trader must be accessible even when the task omits any
         # explicit LL gate; this was a source of false Available results.
-        access_blockers, access_unknown = evaluate_issuer_access(
-            task.get('trader'), trader_levels
-        )
+        issuer = task.get('trader')
+        issuer_name = trader_name(issuer)
+        access_levels = trader_levels
+        if seasonal and issuer_name in {'Prapor', 'Therapist', 'Fence', 'Skier',
+                                        'Peacekeeper', 'Mechanic', 'Ragman'}:
+            # For these issuers, unknown LL alone isn't a published Seasonal gate.
+            # Still honor LL0 and evaluate any explicit loyalty/reputation gate.
+            if issuer_name not in trader_levels:
+                access_levels = None
+        access_blockers, access_unknown = evaluate_issuer_access(issuer, access_levels)
+        if seasonal and not issuer:
+            unknown.append('Issuing trader not published')
         blockers.extend(access_blockers)
         unknown.extend(access_unknown)
 
         # The public sources represent LL in multiple fields. Evaluate all
         # gates together, including supplemental `loyalty` and curated fixes.
         trader_requirements, requirement_warnings = collect_trader_requirements(
-            task, enriched
+            task, enriched, include_curated=not seasonal
         )
         unknown.extend(requirement_warnings)
-        if qid in UNRESOLVED_START_REQUIREMENTS:
+        if not seasonal and qid in UNRESOLVED_START_REQUIREMENTS:
             unknown.append(UNRESOLVED_START_REQUIREMENTS[qid])
         trader_blockers, trader_unknown = evaluate_trader_gates(
             trader_requirements, trader_levels
@@ -273,14 +310,15 @@ def evaluate_quests(
         # Reuse the current catalog and profile counter snapshot for every quest.
 
         extra_blockers, extra_unknown = evaluate_other_gates(
-            task, completed, trader_levels, resolved_initial_dialogue, counts=group_counts, mode=mode
+            task, completed, trader_levels,
+            (lambda *_: False) if seasonal else resolved_initial_dialogue, counts=group_counts, mode=mode
         )
         blockers.extend(extra_blockers)
         unknown.extend(extra_unknown)
 
         # Opening trader dialogue exceptions.
         # Other requirements remain unchanged.
-        if is_opening_trader_dialogue(task):
+        if not seasonal and is_opening_trader_dialogue(task):
             unknown = [
                 warning
                 for warning in unknown
@@ -330,5 +368,39 @@ def evaluate_quests(
             pending_tour_stage=pending_tour_stage,
             predicted_state=predicted_state,
             has_known_blockers=bool(blockers or missing or conflict_matches),
+        )
+    return results
+
+
+
+def evaluate_seasonal_questline(mode, done, choices, level, statuses):
+    """Evaluate the local chain using its verified story keys and laptop choice."""
+    catalog = seasonal_questline(mode)
+    if not catalog:
+        return {}
+    routes = dict(catalog.route_options)
+    choice = choices.get(catalog.route_key)
+    if choice not in routes:
+        choice = None
+    results = {}
+    for quest in catalog.quests.values():
+        qid = seasonal_quest_id(mode, quest.key)
+        status = statuses.get(qid, NOT_STARTED)
+        blockers = catalog.pending_requirements(quest, done, choices, level)
+        unknown = []
+        wrong_route = bool(quest.route and choice and quest.route != choice)
+        if wrong_route:
+            blockers.append(f"{catalog.route_prompt}: {routes[choice]}")
+        elif quest.route and not choice:
+            unknown.append(f"{catalog.route_prompt} is unrecorded")
+        if not quest.objectives or quest.uncertain_start:
+            unknown.append(quest.note or "Start requirements are not fully verified")
+        prediction = "upcoming" if blockers else "needs_review" if unknown else "potentially_available"
+        results[qid] = QuestEvaluation(
+            qid, quest.title, prediction if status == NOT_STARTED else status,
+            reasons=tuple(blockers + unknown), uncertainties=tuple(unknown),
+            recorded_status=status, non_prerequisite_blockers=tuple(blockers),
+            alternative_quests=tuple(seasonal_quest_id(mode, key) for key in quest.after_any),
+            incompatible=wrong_route, predicted_state=prediction, has_known_blockers=bool(blockers),
         )
     return results

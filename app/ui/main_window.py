@@ -79,6 +79,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.models.seasonal_questline import with_seasonal_questline
 from app.models.quest import (
     extract_tasks,
     extract_translations,
@@ -557,7 +558,7 @@ class TarkovWikiLite(QMainWindow):
                 items_catalog=self.companion_items,
                 map_pins=self.maps_page.pins,
             )
-            self.companion_window.objective_progress_changed.connect(self.pmc_page.invalidate_needed_items)
+            self.companion_window.objective_progress_changed.connect(self._companion_objectives_changed)
             if self.is_sandbox:
                 self.companion_window.setWindowTitle(f"{COMPANION_TITLE} [SANDBOX]")
         else:
@@ -718,7 +719,7 @@ class TarkovWikiLite(QMainWindow):
             self.home_pins_layout.addWidget(empty)
             return
 
-        tasks = self.tasks or self.cache.load_tasks(mode) or []
+        tasks = self.tasks or with_seasonal_questline(mode, self.cache.load_tasks(mode) or [])
         tasks_by_id = {
             str(task["id"]): task
             for task in tasks
@@ -1456,8 +1457,9 @@ class TarkovWikiLite(QMainWindow):
                 self.status.setText(f"Loaded from {source}: {len(cached_tasks)} quests")
                 return
 
-        # Request fresh data if the cache is unavailable
+        # Local quests remain browsable while the API request is pending.
         if is_seasonal(mode):
+            self.set_tasks([])
             self.pmc_page.set_seasonal_quest_state(mode, GoalState.LOADING)
         self.status.setText("Downloading quest data...")
         self.refresh_home_pins()
@@ -1563,6 +1565,11 @@ class TarkovWikiLite(QMainWindow):
         if is_seasonal(mode):
             self.pmc_page.set_seasonal_quest_state(mode, GoalState.LOAD_ERROR)
         self.status.setText("Could not download quests")
+        if is_seasonal(mode):
+            self.set_tasks([])
+            if self.tasks:
+                self.status.setText(f"API catalog unavailable. Showing local Seasonal quests. {message}")
+                return
         self.details.setHtml(
             f"<h2>Connection error</h2><p>{esc(message)}</p>"
             "<p>Check your connection and click Refresh.</p>"
@@ -1572,7 +1579,7 @@ class TarkovWikiLite(QMainWindow):
 
     def set_tasks(self, tasks: list[dict]) -> None:
 
-        self.tasks = tasks
+        self.tasks = tasks = with_seasonal_questline(self.mode.currentData(), tasks)
 
         self.quest_by_id = {
             get_quest_id(task.get("id")): task
@@ -1603,7 +1610,13 @@ class TarkovWikiLite(QMainWindow):
         self._refresh_quest_rows()
 
         self.quest_list.blockSignals(False)
-        self.quest_result_count.setText(f"{len(self.filtered_tasks)} of {len(self.tasks)} quests")
+        local_count = sum(bool(task.get("seasonalQuestline")) for task in self.tasks)
+        if local_count:
+            self.quest_result_count.setText(
+                f"{len(self.filtered_tasks)} matches · {len(self.tasks) - local_count} API + {local_count} local"
+            )
+        else:
+            self.quest_result_count.setText(f"{len(self.filtered_tasks)} of {len(self.tasks)} quests")
 
         if self.filtered_tasks:
             selected = self._quest_selection_by_mode.get(self.mode.currentData())
@@ -1757,6 +1770,15 @@ class TarkovWikiLite(QMainWindow):
         self.progress.set_objective_progress(mode, quest_id, objective_id, value)
         self.pmc_page.invalidate_needed_items(mode)
         self._refresh_selected_quest_row()
+        task = self.quest_by_id.get(quest_id, {})
+        if task.get("seasonalQuestline"):
+            self.pmc_page.refresh()
+            self.refresh_home_pins()
+
+    def _companion_objectives_changed(self, mode):
+        self.pmc_page.invalidate_needed_items(mode)
+        if is_seasonal(mode):
+            self._refresh_progress_views()
 
     def _clear_item_cache(self, thumbnails):
         result = clear_downloaded_image_cache(self.cache.cache_dir)
@@ -1776,6 +1798,10 @@ class TarkovWikiLite(QMainWindow):
         self._refresh_home_pmc()
         self.refresh_home_pins()
         self.update_quest_actions()
+        task = self.get_selected_quest()
+        if task and task.get("seasonalQuestline"):
+            self.refresh_selected_reward_details()
+            self.render_objectives(task)
 
     def on_completed_toggled(self, checked: bool) -> None:
         """Save the completion state of a quest."""
@@ -1816,6 +1842,7 @@ class TarkovWikiLite(QMainWindow):
         if requirements:
             parts.append("<ul>")
 
+            alternatives = set(task.get("seasonalAlternatives", ()))
             for quest_id, statuses in requirements:
                 required_task = self.quest_by_id.get(quest_id)
 
@@ -1834,7 +1861,7 @@ class TarkovWikiLite(QMainWindow):
                 )
 
                 parts.append(
-                    f"<li>{label} — Required state: "
+                    f"<li>{'One of the alternatives: ' if quest_id in alternatives else ''}{label} — Required state: "
                     f"{esc(condition)}</li>"
                 )
 
@@ -1887,9 +1914,11 @@ class TarkovWikiLite(QMainWindow):
             parts.append("<p>No dependent quests listed.</p>")
 
         parts.append(
-            "<p><i>These are direct relationships from the API, "
+            ("<p><i>Relationships from the curated Seasonal questline.</i></p>"
+             if task.get("seasonalQuestline") else
+             "<p><i>These are direct relationships from the API, "
             "not a guarantee that a quest is currently unlocked."
-            "</i></p>"
+            "</i></p>")
         )
 
         return "".join(parts)
@@ -2094,13 +2123,13 @@ class TarkovWikiLite(QMainWindow):
         description = task.get("description")
         if isinstance(description, str) and description.strip():
             parts.append(f"<p>{esc(description)}</p>")
+        if task.get("seasonalQuestline"):
+            route = self.pmc_page.seasonal_route_summary(task)
+            if route:
+                parts.append(f"<p>{esc(route)}</p>")
 
-        parts.append(
-            render_reward_html(
-                task,
-                self.item_catalog.names,
-            )
-        )
+        if not task.get("seasonalQuestline"):
+            parts.append(render_reward_html(task, self.item_catalog.names))
 
         parts.append(
             self.render_dependencies_html(task)

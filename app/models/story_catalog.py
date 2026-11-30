@@ -1,10 +1,19 @@
 """Validated campaign facts and manual checklist evaluation."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import re
 
 from app.models.story_catalog_data import AQUAPADO, C1_OBJECTIVE, REVISION, ROWS, SECONDARY
+
+from app.models.game_modes import is_seasonal
+from app.models.pmc_visibility import TOUR_STAGES
+
+KORD_BREACH = "pvp-season-69e232a764dfe95549003f0f"
+SEASONAL_TOUR_SOURCE = "https://escapefromtarkov.party/en/guides/tour-quest-walkthrough/"
+KORD_CAMPAIGN_OVERVIEW = "https://tarkov-market.com/season-1/main"
+TOUR_COMPLETION = "tour/chapter-confirmed"
+EMPTY_STORY_PROGRESS = '{"done":[],"choices":{}}'
 
 STORY_PROGRESS_FIELD = "story/checklist"
 _ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -41,10 +50,11 @@ class Chapter:
     decisions: tuple[Decision, ...]
     sources: tuple[str, ...]
     revision: str = REVISION
+    availability: str = ""
 
     @property
     def coverage(self):
-        return "Partial coverage" if self.objectives else "Objectives not verified"
+        return self.availability or ("Partial coverage" if self.objectives else "Objectives not verified")
 
 
 def _qualified(chapter, value):
@@ -104,6 +114,70 @@ OBJECTIVES = {objective.key: objective for chapter in CHAPTERS.values() for obje
 DECISIONS = {decision.key: decision for chapter in CHAPTERS.values() for decision in chapter.decisions}
 
 
+# Match stable local objectives to the independently reviewed Kord Breach route.
+# Map visits, deliveries and searches are recorded individually by the player.
+_KORD_TOUR_IDS = frozenset(
+    "tour/" + key for key in (
+        "extract", "streets", "ragman", "interchange", "customs", "materials",
+        "factory", "weapon", "woods", "reserve", "dogtag", "lighthouse",
+        "mechanic-payment", "lab", "offices", "servers", "drainage",
+    )
+)
+_KORD_HAND_INS = {
+    "tour/materials": ("Deliver building materials or tools to Skier", "5 found-in-raid materials or tools"),
+    "tour/weapon": ("Deliver weapons to Mechanic", "2 found-in-raid weapons"),
+    "tour/dogtag": ("Submit PMC dogtags to Prapor", "5 PMC dogtags"),
+}
+_KORD_TOUR = replace(
+    CHAPTERS["tour"], objectives=tuple(
+        replace(obj, description=_KORD_HAND_INS[obj.key][0], items=_KORD_HAND_INS[obj.key][1])
+        if obj.key in _KORD_HAND_INS else obj
+        for obj in CHAPTERS["tour"].objectives if obj.key in _KORD_TOUR_IDS
+    ),
+    entry="Tour starts with the Ground Zero introduction.",
+    gaps="These are tracked milestones from the reviewed route. Check the game for current hand-in conditions and intermediate steps.",
+    sources=(SEASONAL_TOUR_SOURCE,), revision="Kord Breach, Tour review for patch 1.1.5.0",
+)
+_KORD_ENTRIES = {
+    "falling-skies": "The reported campaign route reaches Falling Skies after Tour.",
+    "the-ticket": "The reported campaign route reaches The Ticket after Falling Skies.",
+}
+_KORD_CHAPTERS = {
+    key: _KORD_TOUR if key == "tour" else replace(
+        chapter, objectives=(), decisions=(),
+        entry=_KORD_ENTRIES.get(key, "Community sources report the main campaign on Kord Breach."),
+        gaps="Seasonal objectives, prerequisites and branching rules for this chapter remain unverified.",
+        sources=(KORD_CAMPAIGN_OVERVIEW,), revision="Kord Breach, chapter-level evidence",
+        availability="Chapter reported / objectives unverified",
+    )
+    for key, chapter in CHAPTERS.items()
+}
+_SEASON_CHAPTERS = {KORD_BREACH: _KORD_CHAPTERS}
+
+
+def story_chapters(mode):
+    if not is_seasonal(mode):
+        return CHAPTERS
+    if mode in _SEASON_CHAPTERS:
+        return _SEASON_CHAPTERS[mode]
+    return {
+        key: replace(chapter, objectives=(), decisions=(), sources=(), revision="",
+                     entry="Campaign coverage has not been verified for this season.",
+                     gaps="Only objectives verified for this season are available for tracking.",
+                     availability="Seasonal coverage unknown")
+        for key, chapter in CHAPTERS.items()
+    }
+
+
+def seasonal_tour_progress(done, legacy_stage=None, completion_recorded=False):
+    count = len(_KORD_TOUR_IDS.intersection(done))
+    total = len(_KORD_TOUR_IDS)
+    complete = completion_recorded or TOUR_COMPLETION in done or legacy_stage == len(TOUR_STAGES) - 1
+    started = complete or count > 0 or (type(legacy_stage) is int and 0 < legacy_stage < len(TOUR_STAGES))
+    status = "Chapter completion recorded" if complete else "In progress" if started else "Not started"
+    return count, total, complete, started, status
+
+
 def load_progress(value):
     """Retain valid unknown IDs so a catalog revision does not erase history."""
     data = json.loads(value)
@@ -131,3 +205,23 @@ def blocked(objective, done):
 def next_objective(chapter, done, choices):
     return next((obj for obj in active_objectives(chapter, choices)
                  if not obj.optional and obj.key not in done and not blocked(obj, done)), None)
+
+
+def read_story_progress(profile, mode):
+    return load_progress(profile.value(f"pmc/{mode}/{STORY_PROGRESS_FIELD}", EMPTY_STORY_PROGRESS))
+
+
+def write_story_progress(profile, mode, done, choices):
+    profile.setValue(f"pmc/{mode}/{STORY_PROGRESS_FIELD}", json.dumps({"done": sorted(done), "choices": choices}))
+    profile.sync()
+
+
+def seasonal_tour_next(done, choices, legacy_stage=None):
+    """Return the next verified Tour milestone or the pending completion check."""
+    _, _, complete, _, _ = seasonal_tour_progress(done, legacy_stage)
+    if complete:
+        return None, ""
+    objective = next_objective(_KORD_TOUR, done, choices)
+    if objective is not None:
+        return objective, ""
+    return None, "Tracked steps are marked. Coverage is partial. Confirm Tour completion in game."

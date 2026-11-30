@@ -22,6 +22,7 @@ from app.models.pmc_special_rules import (
 from app.models.pmc_story_gates import BOREAS_C1_HANDOFF
 from app.models.pmc_trader_levels import evaluate_trader_gates, trader_name
 from app.models.pmc_visibility import TOUR_STAGES
+from app.models.story_catalog import KORD_BREACH, SEASONAL_TOUR_SOURCE, seasonal_tour_progress
 from app.models.quest import name_of
 from app.models.quest_dependencies import get_quest_id
 from app.models.quest_status import ACTIVE, COMPLETE, COMPLETED, FAILED, NOT_STARTED, status_matches
@@ -38,9 +39,7 @@ COLLECTOR = "5c51aac186f77432ea65c552"
 KAPPA_ITEM = "5c093ca986f7740a1867ab12"
 OLD_PATTERNS = "666314a50aa5c7436c00908a"
 SEASONAL_TASKS_URL = "https://json.tarkov.dev/pvp-season/tasks"
-KORD_BREACH = "pvp-season-69e232a764dfe95549003f0f"
 SEASONAL_PERKS_URL = "https://json.tarkov.dev/pvp-season/season_en"
-SEASONAL_TOUR_SOURCE = "https://escapefromtarkov.party/en/guides/tour-quest-walkthrough/"
 ENDING_IDS = ("survivor", "savior", "debtor", "fallen")
 
 
@@ -66,6 +65,7 @@ class CampaignObservations:
     armored_case: str | None = None  # kept / gave_to_prapor
     kerman_offer: str | None = None  # accepted / refused
     tour_checklist_started: bool = False
+    seasonal_story_done: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -955,18 +955,19 @@ def _seasonal_escape(ctx):
     if mode != KORD_BREACH:
         return seasonal_goal_notice(goal_id, mode, GoalState.UNKNOWN, detail)
     evidence = Evidence("partial", (SEASONAL_TOUR_SOURCE, SEASONAL_TASKS_URL))
-    tour = ctx.profile.tour_stage
-    if "tour" in ctx.observations.campaign.completed_chapters or tour == len(TOUR_STAGES) - 1:
-        state, reason = GoalState.COMPLETED, "Tour completion is recorded for this character."
-    elif ctx.observations.campaign.tour_checklist_started or (type(tour) is int and 0 < tour < len(TOUR_STAGES)):
-        state, reason = GoalState.IN_PROGRESS, "Tour progress is recorded in Story Quests."
-    else:
-        state, reason = GoalState.UNKNOWN, "Record Tour progress in Story Quests."
+    campaign = ctx.observations.campaign
+    count, total, complete, started, status = seasonal_tour_progress(
+        campaign.seasonal_story_done, ctx.profile.tour_stage, "tour" in campaign.completed_chapters,
+    )
+    if campaign.tour_checklist_started and not started:
+        started, status = True, "In progress"
+    state = GoalState.COMPLETED if complete else GoalState.IN_PROGRESS if started else GoalState.UNKNOWN
+    reason = f"{count}/{total} tracked steps marked. {status}."
     return GoalEvaluation(
         goal_id, GOAL_NAMES[goal_id], detail, mode,
         GoalState.IN_PROGRESS if state != GoalState.UNKNOWN else GoalState.VERIFY, evidence,
         (GoalStage("tour", "Tour", state, evidence, (reason,), chapter_id="tour"),), (),
         (GoalSubtotal("recorded_completed_chapters", int(state == GoalState.COMPLETED), None),),
         GoalCheck(goal_id, GOAL_NAMES[goal_id], GoalState.UNKNOWN, detail, evidence),
-        progress_limit="Tour is documented for KORD BREACH. Other chapter requirements and endings remain unverified.",
+        progress_limit="Tour coverage is partial for KORD BREACH. Other chapter objectives and endings remain unverified.",
     )

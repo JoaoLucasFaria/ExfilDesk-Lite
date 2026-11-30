@@ -18,11 +18,11 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QSplitter, QStyle, QTableWidget,
-    QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
+    QTableWidgetItem, QTabBar, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
 from app.models.game_modes import is_seasonal, mode_name
-from app.models.pmc_availability import evaluate_quests, QuestEvaluation
+from app.models.pmc_availability import evaluate_quests, evaluate_seasonal_questline, QuestEvaluation
 from app.models.pmc_main_goals import (
     GoalState, MainGoalsEvaluator, main_goal_hand_in_quests,
     main_goals_catalog_available, seasonal_goal_notice,
@@ -38,7 +38,11 @@ from app.models.pmc_story_gates import BOREAS_C1_HANDOFF
 from app.models.pmc_special_rules import read_prerequisite_groups, resolve_variant_requirements
 from app.models.quest_status import ACTIVE, COMPLETED, FAILED, NOT_STARTED, STATUS_LABELS, status_matches
 from app.models.pmc_visibility import TOUR_STAGES, lane_for
-from app.models.story_catalog import CHAPTERS, STORY_PROGRESS_FIELD, load_progress
+from app.models.seasonal_questline import seasonal_questline, with_seasonal_questline
+from app.models.story_catalog import (
+    CHAPTERS, KORD_BREACH, read_story_progress, seasonal_tour_next, story_chapters,
+)
+from app.ui.seasonal_quest_tracker import SeasonalQuestTracker
 from app.ui.story_checklist import StoryChecklist
 from app.ui.table_header_sorting import bind_sort_header
 from app.ui import desktop_theme as theme
@@ -102,6 +106,7 @@ class MyPMCPage(QWidget):
         self.download_catalogs = download_catalogs
         self.settings = settings
         self._profile_settings = PMCProfileSettings(progress, settings)
+        self.progress.story_profile = self._profile_settings
         self.hideout = MyPMCHideoutPage(
             progress, hideout_catalog, hideout_item_names or (lambda ids: {}),
             quest_name=self._display_name, progress_transfer=progress_transfer, item_thumbnails=item_thumbnails,
@@ -333,6 +338,10 @@ class MyPMCPage(QWidget):
         self.next_steps_label = self._muted("Quest candidates will appear after the profile loads.")
         self.next_steps_label.setProperty("role", "pmcLead")
         next_body.addWidget(self.next_steps_label)
+        self.next_seasonal_quest = self._muted("")
+        self.next_seasonal_quest.setProperty("role", "pmcLead")
+        self.next_seasonal_quest.hide()
+        next_body.addWidget(self.next_seasonal_quest)
         self.next_context = self._muted("")
         self.next_context.setProperty("role", "pmcContext")
         self.next_context.hide()
@@ -370,9 +379,8 @@ class MyPMCPage(QWidget):
         layout.setContentsMargins(6, 12, 6, 8)
         layout.setSpacing(9)
         layout.addWidget(self._muted(
-            "Available predicts tasks whose known gates are satisfied. "
-            "Upcoming contains blocked or uncertain tasks; Completed contains your hand-ins. "
-            "Story is tracked separately. Use manual corrections only when the game disagrees."
+            "Available includes active quests and predictions based on known requirements. "
+            "Upcoming includes blocked or uncertain quests."
         ))
         self.task_status = self._muted("")
         layout.addWidget(self.task_status)
@@ -536,7 +544,6 @@ class MyPMCPage(QWidget):
         splitter.setSizes([570, 360])
         layout.addWidget(splitter, 1)
         layout.addWidget(self._muted(
-            "Available and Upcoming show quests with no recorded progress. "
             "Availability overrides are saved separately from recorded status."
         ))
         return page
@@ -554,8 +561,18 @@ class MyPMCPage(QWidget):
     def _build_story(self):
         """Story progress is separate from trader side quests."""
         page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(8, 12, 8, 10)
+        root = QVBoxLayout(page)
+        root.setContentsMargins(8, 12, 8, 10)
+        root.setSpacing(10)
+        self.story_sections = QTabBar()
+        self.story_sections.setExpanding(False)
+        self.story_sections.addTab("Main Story")
+        self.story_sections.addTab("Seasonal Questline")
+        root.addWidget(self.story_sections)
+        self.main_story = QWidget()
+        root.addWidget(self.main_story)
+        layout = QVBoxLayout(self.main_story)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         chapter_row = QHBoxLayout()
         chapter_row.addWidget(QLabel("Chapter"))
@@ -570,7 +587,11 @@ class MyPMCPage(QWidget):
         chapter_row.addWidget(self.story_chapter_combo, 1)
         layout.addLayout(chapter_row)
         self.boreas_c1_checkbox = QCheckBox()
-        self.story_checklist = StoryChecklist(self._profile_settings, self._mode, self.boreas_c1_checkbox)
+        self.story_checklist = StoryChecklist(
+            self._profile_settings, self._mode, self.boreas_c1_checkbox, self._tour_stage,
+        )
+        self.story_checklist.progress_changed.connect(self._update_next_steps)
+        self.story_checklist.progress_changed.connect(self._refresh_main_goals)
         self.legacy_tour = QCheckBox("Show legacy Tour milestones")
         layout.addWidget(self.legacy_tour)
         self.story_tour_panel, body = self._panel("TOUR — MILESTONE TRACKER")
@@ -606,20 +627,47 @@ class MyPMCPage(QWidget):
         self.story_next_button.clicked.connect(self._advance_tour_step)
         steps_row.addWidget(self.story_next_button)
         body.addLayout(steps_row)
-        self.legacy_tour.toggled.connect(self.story_tour_panel.setVisible)
+        self.legacy_tour.toggled.connect(self._story_chapter_changed)
         self.story_tour_panel.hide()
         layout.addWidget(self.story_tour_panel)
         layout.addWidget(self.story_checklist)
-        layout.addStretch()
+        self.seasonal_tracker = SeasonalQuestTracker(self._profile_settings, self._mode, self.level_spin.value)
+        self.seasonal_tracker.progress_changed.connect(self.on_progress_changed or self.refresh)
+        root.addWidget(self.seasonal_tracker)
+        root.addStretch()
+        self.story_sections.currentChanged.connect(self._story_section_changed)
         self._story_chapter_changed()
         return self._scroll_widget(page)
 
     def _story_chapter_changed(self, *_):
+        mode = self._mode()
         chapter = self.story_chapter_combo.currentData()
-        is_tour = chapter == "tour"
-        self.legacy_tour.setVisible(is_tour)
-        self.story_tour_panel.setVisible(is_tour and self.legacy_tour.isChecked())
+        legacy_tour = chapter == "tour" and not is_seasonal(mode)
+        self.legacy_tour.setVisible(legacy_tour)
+        self.story_tour_panel.setVisible(legacy_tour and self.legacy_tour.isChecked())
+        chapters = story_chapters(mode)
+        for index in range(self.story_chapter_combo.count()):
+            entry = chapters[self.story_chapter_combo.itemData(index)]
+            tooltip = f"{entry.coverage} / {len(entry.objectives)} tracked objectives" if entry.objectives else entry.coverage
+            self.story_chapter_combo.setItemData(index, tooltip, Qt.ItemDataRole.ToolTipRole)
         self.story_checklist.show_chapter(chapter)
+        self._story_section_changed(refresh_main=False)
+
+    def _story_section_changed(self, _index=None, *, refresh_main=True):
+        catalog = seasonal_questline(self._mode())
+        self.story_sections.setVisible(catalog is not None)
+        if catalog:
+            self.story_sections.setTabText(1, catalog.title)
+        else:
+            with QSignalBlocker(self.story_sections):
+                self.story_sections.setCurrentIndex(0)
+        seasonal = catalog is not None and self.story_sections.currentIndex() == 1
+        self.main_story.setVisible(not seasonal)
+        self.seasonal_tracker.setVisible(seasonal)
+        if seasonal:
+            self.seasonal_tracker.refresh()
+        elif refresh_main:
+            self.story_checklist.refresh()
 
     def _boreas_checkpoint_changed(self, checked):
         self._profile_settings.setValue(
@@ -787,13 +835,12 @@ class MyPMCPage(QWidget):
 
     def _evaluate_main_goals(self, mode, observations):
         if is_seasonal(mode):
-            raw_story = self._profile_settings.value(f"pmc/{mode}/{STORY_PROGRESS_FIELD}")
             try:
-                done, _ = load_progress(raw_story)
+                done, _ = read_story_progress(self._profile_settings, mode)
             except (TypeError, ValueError, RecursionError):
                 done = ()
             observations = replace(observations, campaign=replace(
-                observations.campaign, tour_checklist_started=any(key.startswith("tour/") for key in done),
+                observations.campaign, seasonal_story_done=frozenset(done),
             ))
         catalog = (mode, self._needed_tasks, self._needed_enriched)
         if catalog != self._main_goals_catalog:
@@ -904,7 +951,7 @@ class MyPMCPage(QWidget):
             widget.blockSignals(False)
         self._refresh_profile_badge()
         self._update_tour_display()
-        self.story_checklist.refresh()
+        self._story_chapter_changed()
 
     def _load_trader_levels(self, mode):
         version_key = f"pmc/{mode}/ll_semantics_version"
@@ -1020,6 +1067,8 @@ class MyPMCPage(QWidget):
 
     def refresh(self):
         """Recalculate the complete progress snapshot without modifying SQLite."""
+        if self.story_sections.currentIndex() == 1:
+            self.seasonal_tracker.refresh()
         self._refresh_hideout()
         mode = self._mode()
         goal_catalog = self._main_goals_catalog
@@ -1037,7 +1086,9 @@ class MyPMCPage(QWidget):
         self.needed_items.invalidate(mode)
         bundle = None if is_seasonal(mode) else getattr(self.cache, "bundle", None)
         bad_bundle = getattr(self.cache, "bundle_error", "")
-        if not tasks:
+        api_count = len(tasks)
+        task_rows = with_seasonal_questline(mode, tasks)
+        if not task_rows:
             message = "Quest catalog unavailable. Use Download PMC Catalogs to recover."
             if bad_bundle:
                 message += f" Offline bundle could not be loaded ({bad_bundle})."
@@ -1063,19 +1114,28 @@ class MyPMCPage(QWidget):
                 story_flags=self._story_flags(),
                 mode=mode, tour_stage=self._tour_stage(), quest_statuses=statuses,
             )
+            if len(task_rows) > api_count:
+                done, choices = read_story_progress(self._profile_settings, mode)
+                evaluations.update(evaluate_seasonal_questline(
+                    mode, done, choices, self.level_spin.value(), statuses,
+                ))
         except (ValueError, OSError) as exc:
             self._show_empty(f"Could not evaluate PMC progress: {exc}")
             return
         self.tasks_by_id = {
             str(task["id"]): task
-            for task in tasks if isinstance(task, dict) and task.get("id")
+            for task in task_rows if isinstance(task, dict) and task.get("id")
         }
         self._quest_statuses = statuses
         completed = {qid for qid, status in statuses.items() if status == COMPLETED}
         self._completed_ids = completed
         self.enriched_by_id = resolve_variant_requirements(tasks, enriched)
         self.evaluations = evaluations
-        self.impacts = build_quest_impacts(tasks, enriched)
+        self.enriched_by_id.update({
+            task["id"]: {"requiresAnyOf": task["seasonalAlternatives"]}
+            for task in task_rows if task.get("seasonalQuestline")
+        })
+        self.impacts = build_quest_impacts(task_rows, None if is_seasonal(mode) else enriched)
         self._rows_by_state = {state: [] for state, _ in STATE_ORDER}
         for quest_id, entry in evaluations.items():
             if entry.state in self._rows_by_state:
@@ -1101,7 +1161,12 @@ class MyPMCPage(QWidget):
                    f"• Tour tracked in Story Quests")
         coverage = len(self.tasks_by_id.keys() - self.enriched_by_id.keys())
         notices = []
-        if coverage:
+        if is_seasonal(mode):
+            api_summary = f"{api_count} API quests" if api_count else "API catalog unavailable"
+            local_count = len(task_rows) - api_count
+            local_summary = f" · {local_count} local Kord Breach quests" if local_count else ""
+            message = f"{api_summary}{local_summary} · {len(completed)} completed · {available} in Available"
+        if coverage and not is_seasonal(mode):
             notices.append(f"{coverage} quests lack supplemental rules. Verify incomplete availability in game.")
         if bad_bundle:
             notices.append(f"Offline bundle unavailable ({bad_bundle}).")
@@ -1128,8 +1193,7 @@ class MyPMCPage(QWidget):
             message += f" Recorded progress: {len(self._quest_statuses)} quests, {len(self._completed_ids)} completed."
         self.status.setText(message)
         self.task_status.setText(message)
-        self.next_steps_label.setText("Quest data unavailable.")
-        self.next_context.hide()
+        self._update_next_steps()
         for state, label in self.count_labels.items():
             label.setText(str(len(self._completed_ids)) if state == "completed" else "0")
         for table in self._tables.values():
@@ -1148,20 +1212,42 @@ class MyPMCPage(QWidget):
     def _update_next_steps(self):
         available = sorted(
             (entry for entry in self.evaluations.values()
-             if entry.recorded_status != ACTIVE and self._lane(entry) == 'Available'),
+             if entry.recorded_status != ACTIVE and self._lane(entry) == 'Available'
+             and not self.tasks_by_id[entry.quest_id].get("seasonalQuestline")),
             key=lambda e: e.name.casefold(),
         )
-        story_stage = self._tour_stage()
+        mode = self._mode()
         parts = []
-        if story_stage < len(TOUR_STAGES) - 1:
-            title, guidance = TOUR_STAGES[story_stage]
-            parts.append(f"Story / Tour — {title}: {guidance}")
-        if available:
+        catalog = seasonal_questline(mode)
+        candidate = None
+        if mode == KORD_BREACH or catalog:
+            try:
+                done, choices = read_story_progress(self._profile_settings, mode)
+            except (TypeError, ValueError, RecursionError):
+                if mode == KORD_BREACH:
+                    parts.append("Story / Tour: Story progress is unreadable.")
+            else:
+                if mode == KORD_BREACH:
+                    objective, guidance = seasonal_tour_next(done, choices, self._tour_stage())
+                    if objective or guidance:
+                        parts.append(f"Story / Tour: {objective.description if objective else guidance}")
+                if catalog:
+                    candidate = catalog.next_quest(done, choices, self.level_spin.value())
+        elif not is_seasonal(mode) and self.tasks_by_id:
+            story_stage = self._tour_stage()
+            if story_stage < len(TOUR_STAGES) - 1:
+                title, guidance = TOUR_STAGES[story_stage]
+                parts.append(f"Story / Tour \u2014 {title}: {guidance}")
+        if not self._needed_tasks:
+            parts.append("Quest data unavailable.")
+        elif available:
             parts.append("Available side quests (predicted or corrected): "
                          + ", ".join(e.name for e in available[:3]))
         else:
             parts.append("No eligible side quests identified. "
                          "Review trader LL, level and prerequisites in Tasks.")
+        self.next_seasonal_quest.setText(f"Seasonal Questline / {catalog.title} \u00b7 {candidate.title}" if candidate else "")
+        self.next_seasonal_quest.setVisible(candidate is not None)
         self.next_steps_label.setText(parts[0] if parts else "")
         self.next_context.setText("\n".join(parts[1:]))
         self.next_context.setVisible(len(parts) > 1)
@@ -1345,7 +1431,8 @@ class MyPMCPage(QWidget):
             for row, entry in enumerate(entries):
                 trader_data = self.tasks_by_id.get(entry.quest_id, {}).get("trader")
                 trader = get_trader_name(trader_data) if trader_data else ""
-                quest = QTableWidgetItem(entry.name)
+                seasonal = self.tasks_by_id[entry.quest_id].get("seasonalQuestline")
+                quest = QTableWidgetItem(f"{entry.name} · Seasonal" if seasonal else entry.name)
                 quest.setToolTip(f"{entry.name}\n{trader}".strip())
                 quest.setData(Qt.ItemDataRole.UserRole, entry.quest_id)
                 table.setItem(row, 0, quest)
@@ -1388,10 +1475,18 @@ class MyPMCPage(QWidget):
         )
         self.quest_status_panel.setVisible(bool(entry))
         self.refresh_task_pin()
+        seasonal = bool(entry and self.tasks_by_id[qid].get("seasonalQuestline"))
+        min_action_height = self.open_quests_button.sizeHint().height() if seasonal else 0
+        self.task_pin_button.setMinimumHeight(min_action_height)
         for status, button in self.status_buttons.items():
+            if status != NOT_STARTED:
+                button.setMinimumHeight(min_action_height)
             available = bool(entry and entry.recorded_status != status)
             button.setEnabled(available)
             button.setVisible(available)
+            if status == NOT_STARTED:
+                seasonal_completion = seasonal and entry.recorded_status == COMPLETED
+                button.setText("Mark Incomplete" if seasonal_completion else "Reset Status")
         if entry:
             summary = (
                 f"Recorded Status | {STATUS_LABELS[entry.recorded_status]}\n"
@@ -1408,6 +1503,20 @@ class MyPMCPage(QWidget):
             return
         self._show_quest_details(qid)
 
+    def seasonal_route_summary(self, task):
+        if not (task.get("seasonalRoute") or task.get("seasonalAlternatives")):
+            return ""
+        mode = self._mode()
+        catalog = seasonal_questline(mode)
+        if catalog is None:
+            return ""
+        try:
+            _, choices = read_story_progress(self._profile_settings, mode)
+        except (TypeError, ValueError, RecursionError):
+            return "Laptop delivery choice could not be read."
+        selected = dict(catalog.route_options).get(choices.get(catalog.route_key), "Unrecorded")
+        return f"{catalog.route_prompt} (recorded): {selected}"
+
     def _show_quest_details(self, quest_id):
         entry = self.evaluations.get(quest_id)
         task = self.tasks_by_id.get(quest_id, {})
@@ -1419,6 +1528,10 @@ class MyPMCPage(QWidget):
             f"<p><b>Trader:</b> {esc(get_trader_name(task.get('trader')))}</p>",
             f"<p><b>Minimum level (known):</b> {esc(self._minimum_level(task))}</p>",
         ]
+        if task.get("seasonalQuestline"):
+            route = self.seasonal_route_summary(task)
+            if route:
+                lines.append(f"<p>{esc(route)}</p>")
         if quest_id in self._visible_ids:
             lines.append("<p>Display override: available</p>")
         elif quest_id in self._hidden_ids:
@@ -1468,9 +1581,11 @@ class MyPMCPage(QWidget):
             )
         impacts = self.impacts.get(quest_id)
         if impacts:
+            unlock_note = ("Other published or unresolved Seasonal requirements may still apply."
+                           if is_seasonal(self._mode()) else
+                           "Other requirements (LL, Tour, quest batches) may still apply.")
             for title, ids, qualifier in (
-                ("May unlock after completion", impacts.possible_unlocks,
-                 "Other requirements (LL, Tour, quest batches) may still apply."),
+                ("May unlock after completion", impacts.possible_unlocks, unlock_note),
                 ("May fail / block if completed", impacts.possible_failures,
                  "Only known exclusive-branch effects are shown."),
                 ("Other dependent quests", impacts.other_effects,
@@ -1569,15 +1684,22 @@ class MyPMCPage(QWidget):
             )
             if answer != QMessageBox.StandardButton.Yes:
                 return
-        self.progress.set_quest_status(mode, quest_id, status)
+        seasonal = self.tasks_by_id[quest_id].get("seasonalQuestline")
+        if seasonal and entry.recorded_status == COMPLETED and status == NOT_STARTED:
+            self.progress.set_completed(mode, quest_id, False)
+        else:
+            self.progress.set_quest_status(mode, quest_id, status)
         if callable(self.on_progress_changed):
             self.on_progress_changed()
         else:
             self.refresh()
         updated = self.evaluations.get(quest_id)
         if updated:
+            if seasonal:
+                self._focus_quest(quest_id)
             lane = self._lane(updated)
-            self.task_status.setText(f"{updated.name} recorded as {STATUS_LABELS[status]}. See {lane}.")
+            confirmation = f"{updated.name} recorded as {STATUS_LABELS[updated.recorded_status]}. See {lane}."
+            self.task_status.setText(f"{self.status.text()} {confirmation}" if is_seasonal(mode) else confirmation)
 
     def _focus_quest(self, quest_id):
         entry = self.evaluations.get(quest_id)
