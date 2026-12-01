@@ -5,7 +5,7 @@ import sqlite3
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyle, QToolButton,
+    QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyle, QToolButton,
     QVBoxLayout, QWidget,
 )
 
@@ -15,6 +15,7 @@ from app.models.pmc_special_rules import read_prerequisite_groups
 from app.models.pmc_trader_levels import trader_name
 from app.services.hideout_station_icons import HideoutStationIcons
 from app.ui.hideout_station_grid import HideoutStationGrid
+from app.ui.scroll_safe_controls import ScrollSafeComboBox
 
 
 def _bullets(rows):
@@ -163,7 +164,7 @@ class MyPMCHideoutPage(QWidget):
         self.level_controls = QWidget()
         controls = QHBoxLayout(self.level_controls)
         controls.setContentsMargins(0, 0, 0, 0)
-        self.level_choice = QComboBox()
+        self.level_choice = ScrollSafeComboBox()
         self.level_choice.setAccessibleName("Current station level")
         controls.addWidget(self.level_choice, 1)
         self.set_level_button = QPushButton("Set Current Level")

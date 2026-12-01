@@ -6,7 +6,7 @@ import sqlite3
 
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSplitter, QStyle, QTextBrowser,
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSplitter, QStyle, QTextBrowser,
     QVBoxLayout, QWidget,
 )
 
@@ -19,6 +19,7 @@ from app.models.pmc_item_verification import CONTEXT_REASONS, VERIFICATION_LABEL
 from app.models.pmc_needed_items import CONSUMABLE_KINDS, consumable_totals
 from app.ui.pmc_item_counts import ItemCountsEditor
 from app.ui.pmc_priority_grid import CurrencySection, PRIORITY_NAMES, PrioritySection
+from app.ui.scroll_safe_controls import ScrollSafeComboBox
 
 
 KIND_LABELS = {
@@ -126,17 +127,17 @@ class MyPMCNeededItemsPage(QWidget):
         self.search = QLineEdit(placeholderText="Search items by name or ID…")
         self.search.setAccessibleName("Search items")
         toolbar.addWidget(self.search, 1)
-        self.need_filter = QComboBox()
+        self.need_filter = ScrollSafeComboBox()
         self.need_filter.setAccessibleName("Filter by item need")
         self.need_filter.addItems(("All Needs", "P1 & P2", "Currency", "FIR required", "Missing",
                                    "Needs Verification", "Context & Equipment", "Recorded Counts"))
         toolbar.addWidget(self.need_filter)
-        self.origin = QComboBox()
+        self.origin = ScrollSafeComboBox()
         self.origin.setAccessibleName("Filter by source")
         self.origin.addItems(("All sources", "Quest", "Hideout"))
         toolbar.addWidget(self.origin)
         root.addLayout(toolbar)
-        self.reason_filter = QComboBox()
+        self.reason_filter = ScrollSafeComboBox()
         self.reason_filter.setAccessibleName("Verification reason")
         self.reason_filter.addItem("All verification reasons")
         for code, label in VERIFICATION_LABELS.items():

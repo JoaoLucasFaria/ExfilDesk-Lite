@@ -3,13 +3,14 @@
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtGui import QValidator
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QHBoxLayout, QLabel, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
+    QAbstractSpinBox, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget,
 )
 
 from app.models.pmc_item_inventory import ItemInventory, MAX_ITEM_COUNT
+from app.ui.scroll_safe_controls import ScrollSafeSpinBox
 
 
-class CountSpinBox(QSpinBox):
+class CountSpinBox(ScrollSafeSpinBox):
     """Use an internal unrecorded sentinel while accepting only nonnegative input."""
 
     def __init__(self, name):

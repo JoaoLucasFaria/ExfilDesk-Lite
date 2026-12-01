@@ -5,7 +5,7 @@ from html import escape
 from PySide6.QtCore import QSize, QSignalBlocker, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QBoxLayout, QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QBoxLayout, QCheckBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyle, QToolButton,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -17,6 +17,7 @@ from app.models.pmc_main_goals import (
 from app.models.quest_status import ACTIVE, STATUS_LABELS
 from app.ui.pmc_collector_gallery import CollectorGallery
 from app.ui.desktop_theme import PMC_STATUS_COLORS
+from app.ui.scroll_safe_controls import ScrollSafeComboBox
 
 
 STATE_LABELS = {
@@ -260,7 +261,7 @@ class MyPMCMainGoalsPage(QWidget):
 
     def _pocket_controls(self):
         page, form = self._form()
-        self.pocket_choice = QComboBox()
+        self.pocket_choice = ScrollSafeComboBox()
         self.pocket_choice.setAccessibleName("Expanded PMC pockets")
         self.pocket_choice.addItem("Not recorded", None)
         self.pocket_choice.addItem("Expanded pockets obtained", True)
@@ -299,7 +300,7 @@ class MyPMCMainGoalsPage(QWidget):
         self.save_observation(self.mode, "fence_reputation", reputation)
 
     def _ending_combo(self, first):
-        combo = QComboBox()
+        combo = ScrollSafeComboBox()
         combo.addItem(first, None)
         for key, name in self.endings.items():
             combo.addItem(name, key)

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFormLayout, QFrame, QGridLayout, QHeaderView, QHBoxLayout, QLabel,
+    QAbstractItemView, QFormLayout, QFrame, QGridLayout, QHeaderView, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QScrollArea, QSizePolicy, QStyle, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -18,6 +18,7 @@ from app.ui.quests_presentation import QuestBrowserSplitter
 from app.ui.market_labels import DASH, _quote_age, _rub, _utc
 from app.ui.pmc_item_usage_panel import PmcItemUsagePanel
 from app.ui.table_header_sorting import bind_sort_header
+from app.ui.scroll_safe_controls import ScrollSafeComboBox
 
 
 PAGE_SIZE = 40
@@ -93,7 +94,7 @@ class FleaMarketPage(QWidget):
         self.search.setPlaceholderText("Search name or short name")
         self.search.setAccessibleName("Search market items")
         filters.addWidget(self.search, 1)
-        self.sort = QComboBox()
+        self.sort = ScrollSafeComboBox()
         self.sort.setAccessibleName("Sort market items")
         for label, order in MARKET_SORTS:
             self.sort.addItem(label, order)

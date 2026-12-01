@@ -4,12 +4,13 @@ import sqlite3
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QScrollArea, QVBoxLayout, QWidget,
 )
 
 from app.services.pmc_onboarding import initialize_pmc
 from app.ui.settings_page import request_progress_replacement
+from app.ui.scroll_safe_controls import ScrollSafeComboBox
 
 
 class OnboardingPage(QScrollArea):
@@ -58,9 +59,9 @@ class OnboardingPage(QScrollArea):
 
         self.profile_name = QLineEdit()
         self.profile_name.setMaxLength(48)
-        self.faction = QComboBox()
+        self.faction = ScrollSafeComboBox()
         self.faction.addItems(("USEC", "BEAR"))
-        self.mode = QComboBox()
+        self.mode = ScrollSafeComboBox()
         self.mode.addItem("PvP", "regular")
         self.mode.addItem("PvE", "pve")
         for caption, field in (

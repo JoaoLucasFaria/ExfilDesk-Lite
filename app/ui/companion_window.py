@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QStackedWidget,
     QTabBar,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -37,6 +36,7 @@ from app.ui.companion_items_page import CompanionItemsPage
 from app.ui.companion_maps_page import CompanionMapsPage
 from app.ui.quest_completion_button import QuestCompletionButton
 from app.ui.guide_viewer import GuideDialog, ZoomView
+from app.ui.scroll_safe_controls import ScrollSafeSpinBox
 
 def pinned_tasks(progress, cache, mode):
     pinned = progress.get_pinned_quests(mode, include_completed=False)
@@ -563,7 +563,7 @@ class CompanionWindow(QWidget):
                 )
 
             if required > 1:
-                counter = QSpinBox()
+                counter = ScrollSafeSpinBox()
                 counter.setRange(0, required)
                 counter.setValue(min(saved, required))
                 counter.setSuffix(f" / {required}")

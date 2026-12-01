@@ -15,9 +15,9 @@ import sqlite3
 from PySide6.QtGui import QColor
 from PySide6.QtCore import Qt, QSettings, QSignalBlocker, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QFrame, QGridLayout,
+    QAbstractItemView, QCheckBox, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
-    QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QSplitter, QStyle, QTableWidget,
+    QScrollArea, QSizePolicy, QStackedWidget, QSplitter, QStyle, QTableWidget,
     QTableWidgetItem, QTabBar, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -56,6 +56,7 @@ from app.services.pmc_item_usage_index import NeededItemsInputs, PmcItemUsageInd
 from app.services.pmc_profile_settings import PMCProfileSettings
 from app.services.pmc_enriched import load_requirements, parse_requirements
 from app.services.traders import get_trader_name
+from app.ui.scroll_safe_controls import ScrollSafeComboBox, ScrollSafeSpinBox
 
 STATE_ORDER = (
     ("potentially_available", "Available"),
@@ -258,9 +259,9 @@ class MyPMCPage(QWidget):
         self.name_edit = QLineEdit()
         self.name_edit.setMaxLength(48)
         self.name_edit.setPlaceholderText("Optional PMC name")
-        self.faction_combo = QComboBox()
+        self.faction_combo = ScrollSafeComboBox()
         self.faction_combo.addItems(["USEC", "BEAR"])
-        self.level_spin = QSpinBox()
+        self.level_spin = ScrollSafeSpinBox()
         self.level_spin.setRange(1, 79)
         self.faction_combo.currentTextChanged.connect(self._refresh_profile_badge)
         self.level_spin.valueChanged.connect(self._refresh_profile_badge)
@@ -295,7 +296,7 @@ class MyPMCPage(QWidget):
             box.setContentsMargins(0, 0, 0, 0)
             box.setSpacing(5)
             label = QLabel(trader)
-            control = QComboBox()
+            control = ScrollSafeComboBox()
             control.addItem("Unknown trader", -1)
             control.addItem("LL0 - Locked", 0)
             for level in range(1, 5):
@@ -390,7 +391,7 @@ class MyPMCPage(QWidget):
         self.search.setPlaceholderText("Find a quest...")
         self.search.textChanged.connect(self._render_rows)
         search_row.addWidget(self.search, 0, 0, 1, 2)
-        self.sort_combo = QComboBox()
+        self.sort_combo = ScrollSafeComboBox()
         self.sort_combo.setAccessibleName("Sort tasks")
         self.sort_combo.addItem("Default (A–Z)", "alphabetical")
         self.sort_combo.addItem("Closest unlock", "unlock")
@@ -404,7 +405,7 @@ class MyPMCPage(QWidget):
             self.sort_combo.addItem(label, mode)
         self.sort_combo.currentIndexChanged.connect(self._render_rows)
         search_row.addWidget(self.sort_combo, 0, 2)
-        self.trader_filter = QComboBox()
+        self.trader_filter = ScrollSafeComboBox()
         self.trader_filter.addItem("All traders", "")
         for trader in LOYALTY_TRADERS:
             self.trader_filter.addItem(trader, trader)
@@ -576,7 +577,7 @@ class MyPMCPage(QWidget):
         layout.setSpacing(10)
         chapter_row = QHBoxLayout()
         chapter_row.addWidget(QLabel("Chapter"))
-        self.story_chapter_combo = QComboBox()
+        self.story_chapter_combo = ScrollSafeComboBox()
         for chapter in CHAPTERS.values():
             self.story_chapter_combo.addItem(chapter.title, chapter.id)
             self.story_chapter_combo.setItemData(
@@ -600,7 +601,7 @@ class MyPMCPage(QWidget):
             "Existing Tour progress is preserved per PvP/PvE profile; "
             "trader LL is configured separately in Overview."
         ))
-        self.tour_combo = QComboBox()
+        self.tour_combo = ScrollSafeComboBox()
         for index, (label, _) in enumerate(TOUR_STAGES):
             self.tour_combo.addItem(f"{index}. {label}", index)
         body.addWidget(self.tour_combo)

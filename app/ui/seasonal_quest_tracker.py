@@ -1,10 +1,11 @@
 """Manual Seasonal quest tracking with the existing story progress store."""
 
 from PySide6.QtCore import QSettings, QSignalBlocker, Qt, Signal
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from app.models.seasonal_questline import seasonal_questline
 from app.models.story_catalog import read_story_progress, write_story_progress
+from app.ui.scroll_safe_controls import ScrollSafeComboBox
 
 
 class SeasonalQuestTracker(QWidget):
@@ -25,9 +26,9 @@ class SeasonalQuestTracker(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self.progress = self._label("pmcProgress")
         self.recommendation = self._label("pmcLead")
-        self.route = QComboBox()
+        self.route = ScrollSafeComboBox()
         self.route.currentIndexChanged.connect(self._record_route)
-        self.quest = QComboBox()
+        self.quest = ScrollSafeComboBox()
         self.quest.setAccessibleName("Seasonal quest")
         self.quest.currentIndexChanged.connect(self._show_quest)
 

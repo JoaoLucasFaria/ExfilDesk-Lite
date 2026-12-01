@@ -59,13 +59,11 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QApplication,
     QStackedWidget,
-    QComboBox,
     QHBoxLayout,
     QLabel,
     QAbstractSpinBox,
     QCheckBox,
     QScrollArea,
-    QSpinBox,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -97,6 +95,7 @@ from app.models.quest_dependencies import (
     get_quest_id,
     get_task_requirements,
 )
+from app.ui.scroll_safe_controls import ScrollSafeComboBox, ScrollSafeSpinBox
 
 
 
@@ -386,7 +385,7 @@ class TarkovWikiLite(QMainWindow):
         title = self._theme_label("CURRENT PROFILE", "sidebarCaption")
         title.setFixedHeight(14)
         layout.addWidget(title)
-        self.mode = QComboBox()
+        self.mode = ScrollSafeComboBox()
         self.mode.setObjectName("SidebarMode")
         self.mode.setFixedHeight(32)
         self.mode.setAccessibleName("Active game mode")
@@ -1993,7 +1992,7 @@ class TarkovWikiLite(QMainWindow):
                 label.setTextFormat(Qt.TextFormat.PlainText)
                 row = QHBoxLayout()
                 row.addWidget(label, 1)
-                counter = QSpinBox()
+                counter = ScrollSafeSpinBox()
                 counter.setAccessibleName(str(description))
                 counter.setRange(0, required)
                 counter.setValue(min(saved, required))

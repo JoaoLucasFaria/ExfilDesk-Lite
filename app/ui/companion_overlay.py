@@ -7,7 +7,7 @@ from PySide6.QtCore import QEvent, QPointF, QRect, QSignalBlocker, Qt, QTimer, S
 from PySide6.QtGui import QColor, QCursor, QIcon, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QScrollArea, QSizePolicy,
-    QSlider, QStackedWidget, QStyle, QStyleOptionButton, QStylePainter, QTabBar, QVBoxLayout, QWidget,
+    QStackedWidget, QStyle, QStyleOptionButton, QStylePainter, QTabBar, QVBoxLayout, QWidget,
 )
 
 from app.branding import OVERLAY_TITLE
@@ -22,6 +22,7 @@ from app.ui.companion_maps_page import CompanionMapsPage
 from app.ui.quest_completion_button import QuestCompletionButton
 from app.ui.companion_window import pinned_tasks, quest_objectives
 from app.ui.guide_viewer import GuideGallery
+from app.ui.scroll_safe_controls import ScrollSafeSlider
 
 
 TAB_WIDTH = 34
@@ -359,7 +360,7 @@ class CompanionOverlay(QWidget):
         ):
             label = self._label(title)
             label.setProperty("role", "companionQuickValue")
-            slider = QSlider(Qt.Orientation.Horizontal)
+            slider = ScrollSafeSlider(Qt.Orientation.Horizontal)
             slider.setAccessibleName(title)
             slider.valueChanged.connect(lambda value, text=title, suffix=unit, target=label:
                                         target.setText(f"{text}  {value}{suffix}"))

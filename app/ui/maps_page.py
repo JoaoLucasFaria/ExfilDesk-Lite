@@ -18,6 +18,7 @@ from app.services.local_map_images import LocalMapImages, LocalMapPreview, read_
 from app.services.map_images import load_map
 from app.services.map_pins import MapPins, PinnedMap
 from app.ui.guide_viewer import ZoomView
+from app.ui.scroll_safe_controls import ScrollSafeComboBox
 
 
 class MapView(ZoomView):
@@ -101,12 +102,12 @@ class MapsPage(QWidget):
         self.pin_button.clicked.connect(self._toggle_pin)
         self.pins.changed.connect(self._reflect_pin)
         selection = QHBoxLayout()
-        self.location = QComboBox()
+        self.location = ScrollSafeComboBox()
         self.location.setAccessibleName("Location")
         self.location.addItems(catalog)
-        self.edition = QComboBox()
+        self.edition = ScrollSafeComboBox()
         self.edition.setAccessibleName("Map edition")
-        self.images = QComboBox()
+        self.images = ScrollSafeComboBox()
         self.images.setAccessibleName("Installed map image")
         self.images.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.images.setMinimumContentsLength(10)

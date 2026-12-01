@@ -14,6 +14,7 @@ from app.models.game_modes import stored_season
 from app.models.pmc_main_goals import main_goals_catalog_available, main_goals_catalog_bytes
 from app.services.companion_preferences import RANGES, WINDOW_FIELDS
 from app.services.pmc_profile_settings import PMCProfileSettings
+from app.ui.scroll_safe_controls import ScrollSafeComboBox, ScrollSafeSpinBox
 
 
 PLACEMENT_FIELDS = {
@@ -378,7 +379,7 @@ class SettingsPage(QWidget):
         layout.addWidget(self.active_profile)
         layout.addWidget(self._note("Select the PMC profile whose recorded progress you want to clear."))
         controls = QHBoxLayout()
-        self.reset_mode = QComboBox()
+        self.reset_mode = ScrollSafeComboBox()
         self.reset_mode.setAccessibleName("Mode to reset")
         self.reset_mode.addItem("Select a mode", None)
         self.reset_mode.addItem("PvP", "regular")
@@ -519,7 +520,7 @@ class SettingsPage(QWidget):
         self.active_profile.setText(f"Active profile | {mode.currentText()}")
 
     def _choice(self, form, key, label, choices):
-        field = QComboBox()
+        field = ScrollSafeComboBox()
         for text, value in choices:
             field.addItem(text, value)
         self.controls[key] = field
@@ -527,7 +528,7 @@ class SettingsPage(QWidget):
         return field
 
     def _number(self, form, key, label, suffix, hint=""):
-        field = QSpinBox()
+        field = ScrollSafeSpinBox()
         field.setRange(*RANGES[key])
         field.setSuffix(suffix)
         if hint:

@@ -1,13 +1,14 @@
 """Manual chapter objectives, branches, and coverage details."""
 
 from PySide6.QtCore import QSettings, QSignalBlocker, Qt, Signal
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from app.models.story_catalog import (
     C1_OBJECTIVE, DECISIONS, EMPTY_STORY_PROGRESS, KORD_BREACH, OBJECTIVES,
     TOUR_COMPLETION, TOUR_STAGES, read_story_progress, seasonal_tour_next, seasonal_tour_progress, story_chapters,
     active_objectives, blocked, next_objective, write_story_progress,
 )
+from app.ui.scroll_safe_controls import ScrollSafeComboBox
 
 EMPTY_PROGRESS = EMPTY_STORY_PROGRESS
 
@@ -190,7 +191,7 @@ class StoryChecklist(QWidget):
             self.content.addWidget(self._label("sectionTitle", "Decisions"))
         for decision in chapter.decisions:
             self.content.addWidget(self._label("sectionTitle", decision.prompt))
-            choice = QComboBox()
+            choice = ScrollSafeComboBox()
             choice.setAccessibleName(decision.prompt)
             choice.addItem("Not recorded", "")
             for key, label in decision.options:
